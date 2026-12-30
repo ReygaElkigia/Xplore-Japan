@@ -266,6 +266,7 @@ const swatches = {
       });
     }
   }),
+  slabs: swatch(8, "#cfcac0", tiles(32, 16, ["#d3cec4", "#cac5ba", "#d8d3ca", "#c4beb3"], "#a39d92")),
   ballast: swatch(7, "#8c8379", blobs(["#7b7269", "#9b9288", "#6d655d", "#a79e93"], 9000, 1.6)),
 };
 type Material = keyof typeof swatches;
@@ -328,6 +329,33 @@ function remember<T>(limit: number, make: (z: number, x: number, y: number) => P
 }
 const mapTile = remember(40, (_, x, y) => readMap(x, y));
 const photoTile = remember(40, readPhoto);
+
+/**
+ * Where people walk on stone, but the map has roads for cars: Senso-ji and the street
+ * of shops in front of it. Corners are metres to the right of its axis and along it,
+ * from the point the axis is measured from. See sensoji.ts.
+ */
+const PAVED = {
+  lon: 139.796398,
+  lat: 35.711374,
+  turn: 4.68,
+  areas: [
+    { material: "plaza", corners: [[-38, 262], [44, 262], [44, 428], [-38, 428]] },
+    { material: "plaza", corners: [[-9, -38], [9, -38], [9, 262], [-9, 262]] },
+    { material: "slabs", corners: [[-4.4, -38], [4.4, -38], [4.4, 348], [-4.4, 348]] },
+  ] as { material: Material; corners: Point[] }[],
+};
+/** Those areas in map units. */
+const stones = (() => {
+  const x = ((PAVED.lon + 180) / 360) * 2 ** MAP;
+  const y = ((1 - Math.asinh(Math.tan((PAVED.lat * Math.PI) / 180)) / Math.PI) / 2) * 2 ** MAP;
+  const metre = 1 / metresPerUnit(y);
+  const [cos, sin] = [Math.cos((PAVED.turn * Math.PI) / 180), Math.sin((PAVED.turn * Math.PI) / 180)];
+  return PAVED.areas.map(({ material, corners }) => ({
+    material,
+    corners: corners.map(([a, b]): Point => [x + (a * cos + b * sin) * metre, y - (b * cos - a * sin) * metre]),
+  }));
+})();
 
 // ---- Painting -------------------------------------------------------------
 
@@ -514,6 +542,14 @@ async function paint({ x, y, level }: GroundRequest): Promise<ImageBitmap> {
       // Bars run along the road, half a metre wide and half a metre apart.
       for (let s = -width / 2 + 0.75; s < width / 2 - 0.4; s += 1) line(piece(road.points, start * metre, (start + 4) * metre, s * metre), "#f4f2ec", 0.5);
     }
+  }
+
+  for (const { material, corners } of stones) {
+    if (!close(corners, 0)) continue;
+    c.fillStyle = fill[material];
+    c.beginPath();
+    trace(corners);
+    c.fill();
   }
 
   return createImageBitmap(canvas, { imageOrientation: "flipY" });

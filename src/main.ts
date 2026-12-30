@@ -16,6 +16,7 @@ import { Markers } from "./markers";
 import { Minimap } from "./minimap";
 import { setupPanel } from "./panel";
 import { type Place, PLACES } from "./places";
+import { SensoJi } from "./sensoji";
 import { castSunShadows, setCityStyle, shareShaders } from "./shaders";
 import { CityStreamer } from "./streaming";
 import { AdaptiveQuality } from "./quality";
@@ -49,6 +50,7 @@ async function start(): Promise<void> {
   const walker = new Walker(scene, input);
   const atmosphere = new Atmosphere(scene);
   const quality = new AdaptiveQuality(widget, atmosphere);
+  const sensoJi = new SensoJi(scene);
   const minimap = new Minimap($("minimap"), $("compass"));
   const markers = new Markers(scene, $("markers"), (p) => go(p));
   if (import.meta.env.DEV) Object.assign(window, { xplore: { scene, city, walker, atmosphere, widget } });
@@ -79,6 +81,7 @@ async function start(): Promise<void> {
     quality.sharp();
     scene.screenSpaceCameraController.enableInputs = true;
     city.clear();
+    sensoJi.exit();
     setMode("map");
     history.replaceState(null, "", location.pathname + location.search);
     if (lon === undefined || lat === undefined) viewJapan(0);
@@ -95,6 +98,8 @@ async function start(): Promise<void> {
     // Tiles already loaded may carry photos of the wrong size for this place.
     city.clear();
     city.range = Math.min(range, 1_000);
+    const temple = SensoJi.isNear(lon, lat);
+    city.leaveOut(temple ? SensoJi.replaced : new Set());
     const photos = place?.photos !== undefined;
     city.detail = photos ? 1.6 : 1;
     keepPhotos(photos);
@@ -111,7 +116,11 @@ async function start(): Promise<void> {
     camera.cancelFlight();
     camera.setView({ destination: Cartesian3.fromDegrees(lon, lat, 2_000), orientation: { heading: 0, pitch: -Math.PI / 2, roll: 0 } });
     city.update(lon, lat);
-    const spots = await sampleTerrainMostDetailed(scene.terrainProvider, Walker.spotsAround(lon, lat), true);
+    if (!temple) sensoJi.exit();
+    const [spots] = await Promise.all([
+      sampleTerrainMostDetailed(scene.terrainProvider, Walker.spotsAround(lon, lat), true),
+      temple && sensoJi.enter(),
+    ]);
     if (cancelled()) return;
     let startNow = false;
     $("loading-start").onclick = () => (startNow = true);
@@ -168,7 +177,7 @@ async function start(): Promise<void> {
     let calm = 0;
     while (calm < 4 && !stop() && performance.now() - start < limit) {
       await wait(80);
-      const left = city.pending + (scene.globe.tilesLoaded ? 0 : 3);
+      const left = city.pending + (scene.globe.tilesLoaded ? 0 : 3) + (sensoJi.ready ? 0 : 1);
       most = Math.max(most, left);
       done = Math.max(done, 1 - left / most);
       if (!stop()) progress(from + (to - from) * done, note);

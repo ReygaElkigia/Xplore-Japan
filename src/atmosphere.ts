@@ -1,5 +1,5 @@
 import { Cartesian3, Material, Matrix4, PostProcessStage, type Scene, Transforms } from "cesium";
-import { setEyeHeight, SKY } from "./shaders";
+import { lookFrom, setEyeHeight, SKY } from "./shaders";
 import { EYE } from "./walker";
 
 const NOISE = /* glsl */ `
@@ -167,5 +167,6 @@ export class Atmosphere {
     offset.x = Cartesian3.dot(this.moved, this.east);
     offset.y = Cartesian3.dot(this.moved, this.north);
     setEyeHeight(Cartesian3.dot(this.moved, this.up) + EYE);
+    lookFrom(this.scene.camera.viewMatrix);
   }
 }

@@ -1,7 +1,10 @@
 import {
+  Cartesian3,
+  Cartesian4,
   CustomShader,
   GeometryPipelineStage,
   LightingModel,
+  Matrix4,
   ShadowMapShader,
   TextureMinificationFilter,
   TextureUniform,
@@ -76,6 +79,17 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
   bool old = u_timber_to > 0.0;
   vec3 p = fsInput.attributes.positionMC;
   float id = float(fsInput.featureIds.featureId_0);
+  // Temple buildings: red timber, white plaster and green windows up to the roof.
+  bool temple = distance(fsInput.attributes.positionEC, u_precinct.xyz) < u_precinct.w;
+  old = old || temple;
+  if (temple) {
+    // Measured from the middle of the temple, so that small errors stay small.
+    vec3 q = fsInput.attributes.positionEC;
+    p = q - u_precinct.xyz;
+    n = normalize(cross(dFdx(q), dFdy(q)));
+    n *= dot(n, q) > 0.0 ? -1.0 : 1.0;
+    up = normalize(mat3(czm_modelView) * up);
+  }
   float flatness = abs(dot(n, up));
   vec3 base = palette(hash(id + 7.0));
   vec3 across = flatness > 0.99 ? vec3(1, 0, 0) : normalize(cross(up, n));
@@ -104,6 +118,10 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
 #else
   vec3 real = base;
 #endif
+  if (temple) {
+    base = vec3(0.80, 0.76, 0.68);
+    if (flatness > 0.5) return roof(vec3(0.17, 0.19, 0.23), p, up, n, min(flatness, 0.96), 0.0);
+  }
   if (flatness > 0.5) return roof(real, p, up, n, flatness, id);
 
   vec2 cell = s / size;
@@ -119,7 +137,7 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
   float glass = 0.0;
 
   // Old towns are timber up to the second floor. What stands above is newer.
-  bool timber = h < u_timber_to;
+  bool timber = temple || h < u_timber_to;
   if (old) style *= 0.58;
   if (timber) {
     // Timber frame with plaster between, and lattice windows.
@@ -127,8 +145,8 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
     float open = box(q, vec2(0.16, 0.30), vec2(0.84, 0.80), soft) * step(0.3, room);
     float bars = soft.x * 14.0;
     float slat = mix(smoothstep(0.25 - bars, 0.25 + bars, abs(fract(q.x * 14.0) - 0.5)), 0.5, smoothstep(0.2, 0.6, bars));
-    wall = mix(wall, vec3(0.13, 0.075, 0.04), post * 0.9);
-    wall = mix(wall, mix(vec3(0.10, 0.06, 0.035), vec3(0.74, 0.60, 0.38), slat), open);
+    wall = mix(wall, temple ? vec3(0.55, 0.055, 0.02) : vec3(0.13, 0.075, 0.04), post * 0.9);
+    wall = mix(wall, temple ? mix(vec3(0.02), vec3(0.05, 0.21, 0.12), slat) : mix(vec3(0.10, 0.06, 0.035), vec3(0.74, 0.60, 0.38), slat), open);
     wall = mix(base * 0.72, wall, seenAs);
   } else if (style < 0.36) {
     // Offices: framed windows with a sill.
@@ -162,6 +180,7 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
     pane = mix(pane, base * 0.6, 0.45);
     wall = mix(vec3(0.42, 0.45, 0.48), base * 0.8, panel);
   }
+  if (temple) return wall;
   if (timber) wall = mix(wall, vec3(0.15, 0.17, 0.20), step(u_timber_to - 0.45, h));
   else {
     pane *= 0.75 + 0.25 * smoothstep(0.80, 0.70, q.y);
@@ -218,9 +237,21 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
 }
 `;
 
-const source = (kind: TilesetKind) => {
-  const building = kind === "base" || kind === "bldg";
-  return /* glsl */ `
+const isBuilding = (kind: TilesetKind) => kind === "base" || kind === "bldg";
+
+interface Surface {
+  /** GLSL functions that `color` needs. */
+  helpers: string;
+  /** GLSL for the colour of a spot, in linear light. */
+  color: string;
+  /** GLSL condition for showing the photo itself. */
+  photo?: string;
+  /** The model has good normals, also for round shapes. */
+  smooth?: boolean;
+}
+
+/** Everything in the city stands in the same light; only the surface differs. */
+const source = ({ helpers, color, photo = "false", smooth = false }: Surface) => /* glsl */ `
 #ifdef HAS_BASE_COLOR_TEXTURE
 #define HAS_PHOTO 1
 #else
@@ -237,7 +268,7 @@ float noise(vec3 p) {
   return mix(mix(mix(hash3(i), hash3(i + vec3(1, 0, 0)), f.x), mix(hash3(i + vec3(0, 1, 0)), hash3(i + vec3(1, 1, 0)), f.x), f.y),
              mix(mix(hash3(i + vec3(0, 0, 1)), hash3(i + vec3(1, 0, 1)), f.x), mix(hash3(i + vec3(0, 1, 1)), hash3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
-${building ? FACADE : ""}
+${helpers}
 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
   vec3 upEC = normalize((czm_view * vec4(normalize(czm_viewerPositionWC), 0.0)).xyz);
   vec3 toEye = -normalize(fsInput.attributes.positionEC);
@@ -248,7 +279,7 @@ void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
   // the origin of its tile, and then the smallest error moves the windows.
   vec3 given = fsInput.attributes.normalEC;
   float agree = dot(given, nEC);
-  if (abs(agree) > 0.9 && dot(fwidth(given), vec3(1.0)) < 1e-4) nEC = normalize(given) * sign(agree);
+  ${smooth ? "nEC = normalize(given) * (dot(given, toEye) < 0.0 ? -1.0 : 1.0);" : "if (abs(agree) > 0.9 && dot(fwidth(given), vec3(1.0)) < 1e-4) nEC = normalize(given) * sign(agree);"}
   mat3 toModel = transpose(mat3(czm_modelView));
   vec3 up = normalize(toModel * upEC);
   vec3 n = normalize(toModel * nEC);
@@ -257,11 +288,11 @@ void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
   float gloss = 0.0;
   vec3 real = material.diffuse;
   vec3 color;
-  if (${building ? "HAS_PHOTO > 0 && h > u_photos_from" : "false"}) {
+  if (${photo}) {
     float grey = dot(real, vec3(0.2126, 0.7152, 0.0722));
     // Takes the haze out: blue-grey light that lies over dark parts and dulls colours.
     color = pow(max(mix(vec3(grey), real, 1.45) - vec3(0.010, 0.014, 0.022), 0.0), vec3(0.80)) * 0.92;
-  } else color = ${building ? "facade(fsInput, up, n, h, gloss)" : COLOR[kind]};
+  } else color = ${color};
 
   float facing = dot(nEC, upEC);
   float sun = max(dot(nEC, czm_lightDirectionEC), 0.0);
@@ -282,16 +313,33 @@ void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
   material.diffuse = light;
 }
 `;
-};
 
 const cache = new Map<TilesetKind, CustomShader>();
 let style: CityStyle = { photosFrom: Infinity, timberTo: 0 };
 let signs: string | undefined;
+const precinct = { at: new Cartesian3(), radius: 0, seen: new Cartesian4() };
+
+const sheet = (url: string) => ({
+  type: UniformType.SAMPLER_2D,
+  value: new TextureUniform({ url, repeat: false, minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR, maximumAnisotropy: 8 }),
+});
+
+/** A surface for models of our own. `sheets` are pictures by the name they have in the GLSL. */
+export function paintedShader(helpers: string, color: string, sheets: Record<string, string>): CustomShader {
+  return new CustomShader({
+    lightingModel: LightingModel.UNLIT,
+    uniforms: {
+      u_eye: { type: UniformType.FLOAT, value: 0 },
+      ...Object.fromEntries(Object.entries(sheets).map(([name, url]) => [name, sheet(url)])),
+    },
+    fragmentShaderText: source({ helpers, color, smooth: true }),
+  });
+}
 
 export function shaderFor(kind: TilesetKind): CustomShader {
   let shader = cache.get(kind);
   if (!shader || shader.isDestroyed()) {
-    const building = kind === "base" || kind === "bldg";
+    const building = isBuilding(kind);
     signs ??= paintSigns();
     shader = new CustomShader({
       lightingModel: LightingModel.UNLIT,
@@ -300,18 +348,15 @@ export function shaderFor(kind: TilesetKind): CustomShader {
         ...(building && {
           u_photos_from: { type: UniformType.FLOAT, value: Math.min(style.photosFrom, 1e6) },
           u_timber_to: { type: UniformType.FLOAT, value: style.timberTo },
-          u_signs: {
-            type: UniformType.SAMPLER_2D,
-            value: new TextureUniform({
-              url: signs,
-              repeat: false,
-              minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR,
-              maximumAnisotropy: 8,
-            }),
-          },
+          u_precinct: { type: UniformType.VEC4, value: Cartesian4.clone(precinct.seen) },
+          u_signs: sheet(signs),
         }),
       },
-      fragmentShaderText: source(kind),
+      fragmentShaderText: source(
+        building
+          ? { helpers: FACADE, color: "facade(fsInput, up, n, h, gloss)", photo: "HAS_PHOTO > 0 && h > u_photos_from" }
+          : { helpers: "", color: COLOR[kind]! },
+      ),
     });
     cache.set(kind, shader);
   }
@@ -325,6 +370,24 @@ export function setCityStyle(next: CityStyle): void {
     if (!shader || shader.isDestroyed()) continue;
     shader.setUniform("u_photos_from", Math.min(next.photosFrom, 1e6));
     shader.setUniform("u_timber_to", next.timberTo);
+  }
+}
+
+/** Buildings around this point belong to a temple. A radius of 0 is for everywhere else. */
+export function setPrecinct(at: Cartesian3, radius: number): void {
+  Cartesian3.clone(at, precinct.at);
+  precinct.radius = radius;
+}
+
+/** Tells the shaders, which work from the camera, where the temple is now. */
+export function lookFrom(view: Matrix4): void {
+  const { at, radius, seen } = precinct;
+  if (radius === 0 && seen.w === 0) return;
+  const { x, y, z } = Matrix4.multiplyByPoint(view, at, new Cartesian3());
+  Cartesian4.fromElements(x, y, z, radius, seen);
+  for (const kind of ["base", "bldg"] as const) {
+    const shader = cache.get(kind);
+    if (shader && !shader.isDestroyed()) shader.setUniform("u_precinct", seen);
   }
 }
 

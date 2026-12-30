@@ -28,6 +28,7 @@ npm run dev
 
 - The city is drawn in the style of a game. Building shapes, streets and their widths are real. Windows, shops, signs and road markings are made up.
 - Wall colours come from real photos where the data has them. A few landmarks, such as Osaka Castle, show the photos themselves.
+- The gates, hall, pagoda and Nakamise shops of Senso-ji are models made for this app. Their position and size are close to the real ones, the details are simplified, and the shop signs are made up.
 - You can see about 240 metres, so that it runs on laptops without a graphics card. Some landmarks have a longer view. Set this per place with `view` in `src/places.ts`.
 - PLATEAU's streaming service is run as a trial, without a guarantee that it stays available.
 - Most laptops with two graphics chips run browsers on the slower one. On Windows, set your browser to "High performance" under Settings > System > Display > Graphics for a sharper picture.
@@ -41,6 +42,8 @@ npm run dev
 | `src/streaming.ts` | Loads and unloads city data around the player |
 | `src/ground.ts`, `src/ground.worker.ts` | Paint roads, pavements, grass and water from the official vector map |
 | `src/signs.ts` | The shop signs |
+| `src/sensoji.ts` | Puts our own models of Senso-ji in place of the plain blocks in the city data |
+| `src/temple.ts`, `src/temple-paint.ts`, `src/mesh.ts` | The shapes, patterns and lettering of those models |
 | `src/textures.ts`, `src/compress.worker.ts` | Take wall colours from photos, and compress the photos of landmarks |
 | `src/shaders.ts` | Walls, windows, shops and roofs, with sunlight and shadows |
 | `src/atmosphere.ts` | Sky, clouds, and the mist where the view ends |

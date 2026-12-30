@@ -58,6 +58,8 @@ class DuplicateFilter {
   private readonly detailed = new Map<string, number>();
   private readonly simple = new Map<string, Set<Cesium3DTileFeature>>();
   private readonly tiles = new Map<Cesium3DTileset, Map<Cesium3DTile, Found>>();
+  /** Buildings that are never shown, because a model stands there instead. */
+  replaced: ReadonlySet<string> = new Set();
 
   watch(tileset: Cesium3DTileset, kind: "base" | "bldg"): void {
     this.tiles.set(tileset, new Map());
@@ -77,7 +79,8 @@ class DuplicateFilter {
     for (let i = 0; i < content.featuresLength; i++) {
       const feature = content.getFeature(i);
       const id = feature.getProperty("gml_id") as string | undefined;
-      if (id) found.push([id, feature]);
+      if (id && this.replaced.has(id)) feature.show = false;
+      else if (id) found.push([id, feature]);
     }
     this.tiles.get(tileset)?.set(tile, found);
     if (kind !== "base") return;
@@ -164,6 +167,11 @@ export class CityStreamer {
       if (d <= this.range && !this.active.has(info.id) && !this.failed.has(info.id)) void this.load(info);
       else if (d > UNLOAD_BEYOND && this.active.has(info.id)) this.unload(info.id);
     }
+  }
+
+  /** Leaves these buildings out of everything that is loaded from now on. */
+  leaveOut(ids: ReadonlySet<string>): void {
+    this.duplicates.replaced = ids;
   }
 
   clear(): void {
