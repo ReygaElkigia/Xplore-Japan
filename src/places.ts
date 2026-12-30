@@ -25,7 +25,7 @@ const all: Season[] = [...SEASONS];
 /** Ordered by importance: when map labels collide, the earlier place keeps its label. */
 export const PLACES: Place[] = [
   { id: "shibuya-crossing", name: "Shibuya Crossing", ja: "渋谷スクランブル交差点", city: "Tokyo", category: "City life", seasons: all, about: "The scramble crossing outside Shibuya Station, ringed by screens and department stores.", lat: 35.6595, lon: 139.70055, heading: 320 },
-  { id: "osaka-castle", name: "Osaka Castle", ja: "大阪城", city: "Osaka", category: "History", seasons: ["Spring", "Autumn"], about: "A white and gold keep above wide moats and plum and cherry trees.", lat: 34.6866, lon: 135.5262, heading: 330 },
+  { id: "osaka-castle", name: "Osaka Castle", ja: "大阪城", city: "Osaka", category: "History", seasons: ["Spring", "Autumn"], about: "A white and gold keep above wide moats and plum and cherry trees.", lat: 34.68648, lon: 135.52593, heading: 355 },
   { id: "dotonbori", name: "Dotonbori", ja: "道頓堀", city: "Osaka", category: "Food & nightlife", seasons: all, about: "Osaka's canal-side food street, known for takoyaki and giant signboards.", lat: 34.66865, lon: 135.5023, heading: 270, plain: true },
   { id: "gion", name: "Gion", ja: "祇園", city: "Kyoto", category: "History", seasons: ["Spring", "Autumn"], about: "Kyoto's old entertainment district, leading east along Shijo Street to Yasaka Shrine.", lat: 35.00375, lon: 135.7757, heading: 90 },
   { id: "sapporo-odori", name: "Odori Park", ja: "大通公園", city: "Sapporo", category: "Nature", seasons: ["Summer", "Winter"], about: "A long green strip through central Sapporo that hosts the Snow Festival in February.", lat: 43.06065, lon: 141.3538, heading: 90 },
@@ -48,5 +48,5 @@ export const PLACES: Place[] = [
   { id: "umeda", name: "Umeda", ja: "梅田", city: "Osaka", category: "City life", seasons: all, about: "Skyscrapers and department stores around Osaka Station.", lat: 34.7008, lon: 135.4968, heading: 0, plain: true },
   { id: "himeji-castle", name: "Himeji Castle", ja: "姫路城", city: "Himeji", category: "History", seasons: ["Spring", "Autumn"], about: "The white hilltop castle, a World Heritage Site.", lat: 34.8362, lon: 134.6935, heading: 0 },
   { id: "kamakura", name: "Kamakura", ja: "鎌倉", city: "Kamakura", category: "Temples & shrines", seasons: ["Spring", "Summer"], about: "Wakamiya Avenue, leading to Tsurugaoka Hachimangu Shrine.", lat: 35.3225, lon: 139.5535, heading: 30 },
-  { id: "mount-fuji", name: "Mount Fuji", ja: "富士山", city: "Yamanashi", category: "Nature", seasons: ["Summer"], about: "The slopes above the Fuji Subaru Line 5th Station. Terrain only, no buildings.", lat: 35.3925, lon: 138.7330, heading: 180 },
+  { id: "mount-fuji", name: "Mount Fuji", ja: "富士山", city: "Yamanashi", category: "Nature", seasons: ["Summer"], about: "The slopes below the Fuji Subaru Line 5th Station. Terrain only, no buildings.", lat: 35.39568, lon: 138.73241, heading: 178 },
 ];
