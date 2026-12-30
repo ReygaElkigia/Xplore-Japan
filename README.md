@@ -4,6 +4,8 @@ Walk through a 3D map of Japan in the browser. Pick a place from the list, or cl
 
 The buildings, signs and trees come from [Project PLATEAU](https://www.mlit.go.jp/plateau/), the Japanese government's open 3D city data. They are streamed live around the player, so nothing has to be downloaded first and no API key is needed.
 
+**Try it: https://reygaelkigia.github.io/Xplore-Japan/**
+
 ## Run it
 
 ```sh
@@ -11,7 +13,7 @@ npm install
 npm run dev
 ```
 
-`npm run build` writes a static site to `dist`, which any web host can serve.
+`npm run build` writes a static site to `dist`, which any web host can serve. Every push to `main` publishes the site to GitHub Pages.
 
 ## Controls
 
