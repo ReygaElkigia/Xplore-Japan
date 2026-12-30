@@ -1,0 +1,52 @@
+export const CATEGORIES = ["City life", "Temples & shrines", "History", "Food & nightlife", "Nature"] as const;
+export const SEASONS = ["Spring", "Summer", "Autumn", "Winter"] as const;
+
+export type Category = (typeof CATEGORIES)[number];
+export type Season = (typeof SEASONS)[number];
+
+export interface Place {
+  id: string;
+  name: string;
+  ja: string;
+  city: string;
+  category: Category;
+  seasons: Season[];
+  about: string;
+  lat: number;
+  lon: number;
+  /** Compass direction the visitor faces on arrival, in degrees. */
+  heading: number;
+  /** The public data has no facade photos here, so buildings get generic windows. */
+  plain?: boolean;
+}
+
+const all: Season[] = [...SEASONS];
+
+/** Ordered by importance: when map labels collide, the earlier place keeps its label. */
+export const PLACES: Place[] = [
+  { id: "shibuya-crossing", name: "Shibuya Crossing", ja: "渋谷スクランブル交差点", city: "Tokyo", category: "City life", seasons: all, about: "The scramble crossing outside Shibuya Station, ringed by screens and department stores.", lat: 35.6595, lon: 139.70055, heading: 320 },
+  { id: "osaka-castle", name: "Osaka Castle", ja: "大阪城", city: "Osaka", category: "History", seasons: ["Spring", "Autumn"], about: "A white and gold keep above wide moats and plum and cherry trees.", lat: 34.6866, lon: 135.5262, heading: 330 },
+  { id: "dotonbori", name: "Dotonbori", ja: "道頓堀", city: "Osaka", category: "Food & nightlife", seasons: all, about: "Osaka's canal-side food street, known for takoyaki and giant signboards.", lat: 34.66865, lon: 135.5023, heading: 270, plain: true },
+  { id: "gion", name: "Gion", ja: "祇園", city: "Kyoto", category: "History", seasons: ["Spring", "Autumn"], about: "Kyoto's old entertainment district, leading east along Shijo Street to Yasaka Shrine.", lat: 35.00375, lon: 135.7757, heading: 90 },
+  { id: "sapporo-odori", name: "Odori Park", ja: "大通公園", city: "Sapporo", category: "Nature", seasons: ["Summer", "Winter"], about: "A long green strip through central Sapporo that hosts the Snow Festival in February.", lat: 43.06065, lon: 141.3538, heading: 90 },
+  { id: "hiroshima-peace", name: "Peace Memorial Park", ja: "平和記念公園", city: "Hiroshima", category: "History", seasons: ["Spring", "Summer"], about: "The riverside park and preserved dome that remember the 1945 bombing.", lat: 34.3937, lon: 132.4528, heading: 10 },
+  { id: "fukuoka-tenjin", name: "Tenjin", ja: "天神", city: "Fukuoka", category: "City life", seasons: all, about: "Kyushu's busiest shopping district, with food stalls appearing at dusk.", lat: 33.5911, lon: 130.3990, heading: 0, plain: true },
+  { id: "kokusai-dori", name: "Kokusai Street", ja: "国際通り", city: "Naha", category: "Food & nightlife", seasons: ["Spring", "Summer"], about: "Naha's main street, lined with Okinawan food and craft shops.", lat: 26.2152, lon: 127.6853, heading: 60 },
+  { id: "sendai-jozenji", name: "Jozenji Avenue", ja: "定禅寺通", city: "Sendai", category: "Nature", seasons: ["Summer", "Winter"], about: "A zelkova-lined avenue that glows with lights every December.", lat: 38.2661, lon: 140.8705, heading: 270 },
+  { id: "kanazawa-higashi", name: "Higashi Chaya", ja: "ひがし茶屋街", city: "Kanazawa", category: "History", seasons: ["Autumn", "Winter"], about: "Wooden teahouses from the Edo period near the Asano River.", lat: 36.5723, lon: 136.6665, heading: 60, plain: true },
+  { id: "nagoya-sakae", name: "Sakae", ja: "栄", city: "Nagoya", category: "City life", seasons: all, about: "Nagoya's downtown, beside the TV tower and Hisaya Odori Park.", lat: 35.1709, lon: 136.9084, heading: 0 },
+  { id: "matsue-castle", name: "Matsue Castle", ja: "松江城", city: "Matsue", category: "History", seasons: ["Spring", "Autumn"], about: "One of the few castles in Japan with its original wooden keep.", lat: 35.47477, lon: 133.05042, heading: 39 },
+  { id: "senso-ji", name: "Senso-ji", ja: "浅草寺", city: "Tokyo", category: "Temples & shrines", seasons: ["Spring", "Winter"], about: "Tokyo's oldest temple, reached through the shops of Nakamise Street.", lat: 35.7134, lon: 139.79662, heading: 0 },
+  { id: "kiyomizu-zaka", name: "Kiyomizu-zaka", ja: "清水坂", city: "Kyoto", category: "Temples & shrines", seasons: ["Spring", "Autumn"], about: "The sloping street of shops that climbs to Kiyomizu-dera temple.", lat: 34.99549, lon: 135.78298, heading: 280 },
+  { id: "minato-mirai", name: "Minato Mirai", ja: "みなとみらい", city: "Yokohama", category: "City life", seasons: ["Summer", "Winter"], about: "Yokohama's waterfront, with Landmark Tower and the red-brick warehouses.", lat: 35.45332, lon: 139.63311, heading: 315 },
+  { id: "shinjuku-kabukicho", name: "Kabukicho", ja: "歌舞伎町", city: "Tokyo", category: "Food & nightlife", seasons: all, about: "Shinjuku's neon nightlife district, north of Yasukuni Street.", lat: 35.69385, lon: 139.7014, heading: 0 },
+  { id: "tokyo-station", name: "Tokyo Station", ja: "東京駅", city: "Tokyo", category: "History", seasons: all, about: "The red-brick Marunouchi station building from 1914.", lat: 35.6815, lon: 139.7655, heading: 100 },
+  { id: "akihabara", name: "Akihabara", ja: "秋葉原", city: "Tokyo", category: "City life", seasons: all, about: "Electronics, anime and arcade shops along Chuo Street.", lat: 35.6997, lon: 139.7712, heading: 0 },
+  { id: "tokyo-tower", name: "Tokyo Tower", ja: "東京タワー", city: "Tokyo", category: "City life", seasons: ["Spring", "Winter"], about: "The orange lattice tower that has stood over Minato since 1958.", lat: 35.6573, lon: 139.7466, heading: 315 },
+  { id: "skytree", name: "Tokyo Skytree", ja: "東京スカイツリー", city: "Tokyo", category: "City life", seasons: ["Summer", "Winter"], about: "At 634 metres, the tallest structure in Japan.", lat: 35.70916, lon: 139.80849, heading: 60 },
+  { id: "ginza", name: "Ginza", ja: "銀座", city: "Tokyo", category: "City life", seasons: all, about: "Flagship stores around the clock tower at Ginza 4-chome.", lat: 35.6714, lon: 139.7653, heading: 220 },
+  { id: "umeda", name: "Umeda", ja: "梅田", city: "Osaka", category: "City life", seasons: all, about: "Skyscrapers and department stores around Osaka Station.", lat: 34.7008, lon: 135.4968, heading: 0, plain: true },
+  { id: "himeji-castle", name: "Himeji Castle", ja: "姫路城", city: "Himeji", category: "History", seasons: ["Spring", "Autumn"], about: "The white hilltop castle, a World Heritage Site.", lat: 34.8362, lon: 134.6935, heading: 0 },
+  { id: "kamakura", name: "Kamakura", ja: "鎌倉", city: "Kamakura", category: "Temples & shrines", seasons: ["Spring", "Summer"], about: "Wakamiya Avenue, leading to Tsurugaoka Hachimangu Shrine.", lat: 35.3225, lon: 139.5535, heading: 30 },
+  { id: "mount-fuji", name: "Mount Fuji", ja: "富士山", city: "Yamanashi", category: "Nature", seasons: ["Summer"], about: "The slopes above the Fuji Subaru Line 5th Station. Terrain only, no buildings.", lat: 35.3925, lon: 138.7330, heading: 180 },
+];

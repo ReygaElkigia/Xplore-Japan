@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="Walk through a 3D map of Japan in your browser." />
+    <meta name="theme-color" content="#0a4a9e" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <title>Xplore Japan</title>
+    <script>
+      window.CESIUM_BASE_URL = new URL("./cesium/", document.baseURI).href;
+    </script>
+  </head>
+  <body data-mode="map">
+    <main id="view" aria-label="3D view of Japan"></main>
+    <div id="markers" aria-label="Places on the map" role="group"></div>
+
+    <section id="panel" aria-label="Find a place">
+      <header class="sign">
+        <h1>Xplore Japan</h1>
+        <p>Pick a place, or click anywhere on the map, and start walking.</p>
+      </header>
+      <div class="filters">
+        <label class="search">
+          <span class="visually-hidden">Search places</span>
+          <input id="search" type="search" placeholder="Search a place or city" autocomplete="off" />
+        </label>
+        <div class="selects">
+          <label>City <select id="city"></select></label>
+          <label>Type <select id="category"></select></label>
+          <label>Best in <select id="season"></select></label>
+        </div>
+      </div>
+      <p id="count" role="status"></p>
+      <ul id="list"></ul>
+      <div id="empty" hidden>
+        <p>No places match these filters.</p>
+        <button type="button" id="clear" class="button">Clear filters</button>
+      </div>
+    </section>
+
+    <div id="zoom">
+      <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+      <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+    </div>
+
+    <div id="drop" role="dialog" aria-label="Walk from this point" hidden>
+      <p id="drop-detail"></p>
+      <button type="button" id="drop-go" class="button">Walk here</button>
+    </div>
+
+    <div id="hud">
+      <div class="sign place-sign">
+        <h2 id="place-name"></h2>
+        <p id="place-ja" lang="ja"></p>
+        <p id="place-about"></p>
+      </div>
+      <button type="button" id="leave" class="button">Back to map</button>
+      <p id="notice" role="status" hidden></p>
+      <figure id="minimap">
+        <canvas width="360" height="360" role="img" aria-label="Map of the streets around you"></canvas>
+        <figcaption id="compass"></figcaption>
+      </figure>
+      <p id="keys">
+        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk
+        <kbd>Shift</kbd> run <kbd>Space</kbd> jump
+        <span>Drag to look, or click to use the mouse</span>
+      </p>
+      <div id="stick" aria-hidden="true"><span></span></div>
+    </div>
+
+    <div id="loading" role="status" hidden>
+      <div class="sign">
+        <p id="loading-title"></p>
+        <p id="loading-note"></p>
+      </div>
+      <button type="button" id="loading-cancel" class="button">Cancel</button>
+    </div>
+
+    <div id="credits"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
