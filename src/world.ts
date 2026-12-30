@@ -11,6 +11,7 @@ import {
   UrlTemplateImageryProvider,
 } from "cesium";
 import { PaintedGround } from "./ground";
+import { Land } from "./land";
 
 const JAPAN = Rectangle.fromDegrees(122, 20, 154, 46);
 
@@ -24,6 +25,7 @@ export interface World {
   /** Clean basemap for the zoomed-out view, where satellite photos are patchy. */
   overview: ImageryLayer[];
   satellite: ImageryLayer;
+  land: Land;
 }
 
 export async function createWorld(container: HTMLElement, credits: HTMLElement): Promise<World> {
@@ -36,11 +38,11 @@ export async function createWorld(container: HTMLElement, credits: HTMLElement):
   });
 
   const satellite = new ImageryLayer(gsi);
+  const terrainProvider = await CesiumTerrainProvider.fromUrl("https://tile.plateauview.mlit.go.jp/terrain", { requestVertexNormals: true });
+  const land = new Land(terrainProvider);
   const widget = new CesiumWidget(container, {
     baseLayer: satellite,
-    terrainProvider: await CesiumTerrainProvider.fromUrl("https://tile.plateauview.mlit.go.jp/terrain", {
-      requestVertexNormals: true,
-    }),
+    terrainProvider,
     creditContainer: credits,
     msaaSamples: 2,
     scene3DOnly: true,
@@ -93,5 +95,5 @@ export async function createWorld(container: HTMLElement, credits: HTMLElement):
   shadowMap.maximumDistance = 140;
   shadowMap.darkness = 0;
   shadowMap.fadingEnabled = false;
-  return { widget, painted, overview, satellite };
+  return { widget, painted, overview, satellite, land };
 }

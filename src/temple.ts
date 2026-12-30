@@ -7,7 +7,7 @@ import { PICTURE, SIGNS } from "./temple-paint";
  * the hall 29.4 and the pagoda 53. The front is at y < 0.
  */
 
-const paint = (stuff: number, r: number, g: number, b: number): Paint => ({ stuff, color: [r, g, b] });
+export const paint = (stuff: number, r: number, g: number, b: number): Paint => ({ stuff, color: [r, g, b] });
 const RED = paint(Stuff.Plain, 200, 62, 38);
 const DARK_RED = paint(Stuff.Plain, 132, 40, 28);
 const WHITE = paint(Stuff.Plain, 238, 231, 217);
@@ -18,7 +18,6 @@ const LAMP = paint(Stuff.Plain, 255, 226, 172);
 const RIDGE = paint(Stuff.Plain, 84, 89, 98);
 const STRAW = paint(Stuff.Plain, 206, 172, 104);
 const TILES = paint(Stuff.Tiles, 116, 122, 133);
-const TILE_ENDS = paint(Stuff.TileEnds, 116, 122, 133);
 const RAFTERS = paint(Stuff.Rafters, 200, 62, 38);
 const LATTICE = paint(Stuff.Lattice, 62, 128, 98);
 const RED_BARS = paint(Stuff.Lattice, 200, 62, 38);
@@ -31,12 +30,12 @@ const SHUTTER = paint(Stuff.Shutter, 206, 204, 196);
 const SHEET = paint(Stuff.Sheet, 255, 255, 255);
 const PAPER = paint(Stuff.Paper, 255, 255, 255);
 
-const spread = (from: number, to: number, parts: number) => Array.from({ length: parts + 1 }, (_, i) => from + ((to - from) * i) / parts);
-const SIDES = [-1, 1] as const;
+export const spread = (from: number, to: number, parts: number) => Array.from({ length: parts + 1 }, (_, i) => from + ((to - from) * i) / parts);
+export const SIDES = [-1, 1] as const;
 
 // ---- Parts ----------------------------------------------------------------
 
-interface Roof {
+export interface Roof {
   /** Size at the eaves. */
   w: number;
   d: number;
@@ -52,10 +51,22 @@ interface Roof {
   /** Size of the ridges and ornaments. */
   scale: number;
   tiles?: Paint;
+  trim?: Trim;
 }
+/** Colours of everything on a roof that is not a tile. */
+export interface Trim {
+  edge: Paint;
+  under: Paint;
+  timber: Paint;
+  board: Paint;
+  gable: Paint;
+  ridge: Paint;
+  ornament: Paint;
+}
+const TEMPLE_TRIM: Trim = { edge: RED, under: RAFTERS, timber: RED, board: DARK_RED, gable: WHITE, ridge: RIDGE, ornament: GOLD };
 
 /** A Japanese temple roof: hollow slopes, turned-up corners, and a gable in the upper part. */
-function roof(m: Mesh, { w, d, z, rise, hip, lift, walls, scale, tiles = TILES }: Roof): void {
+export function roof(m: Mesh, { w, d, z, rise, hip, lift, walls, scale, tiles = TILES, trim = TEMPLE_TRIM }: Roof): void {
   const [hw, hd] = [w / 2, d / 2];
   const gabled = hip < hd - 0.01;
   const up = (t: number) => {
@@ -79,7 +90,7 @@ function roof(m: Mesh, { w, d, z, rise, hip, lift, walls, scale, tiles = TILES }
         const spots = x.map(([u, t]) => [u, slope(t)]) as [P2, P2, P2, P2];
         m.quad(tiles, x.map(([u, t]) => on(u, side * (hd - t), t)) as [P3, P3, P3, P3], spots);
         // A plain gable is open below, so one sees the rafters.
-        if (hip === 0) m.quad(RAFTERS, x.map(([u, t]) => on(u, side * (hd - t), t, 0.3)) as [P3, P3, P3, P3], x.map(([u, t]) => [u, t]) as [P2, P2, P2, P2]);
+        if (hip === 0) m.quad(trim.under, x.map(([u, t]) => on(u, side * (hd - t), t, 0.3)) as [P3, P3, P3, P3], x.map(([u, t]) => [u, t]) as [P2, P2, P2, P2]);
       }
   const rows = spread(-1, 1, Math.max(8, Math.round(d / 1.8)));
   if (hip > 0)
@@ -99,13 +110,13 @@ function roof(m: Mesh, { w, d, z, rise, hip, lift, walls, scale, tiles = TILES }
       const [a, b] = [points[i - 1], points[i]];
       const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
       const at = (p: P2, below: number): P3 => on(p[0], p[1], 0, below);
-      m.quad(TILE_ENDS, [at(a, 0.24), at(b, 0.24), at(b, -0.02), at(a, -0.02)], [[walked, 0], [walked + l, 0], [walked + l, 0.26], [walked, 0.26]]);
-      m.quad(RED, [at(a, thick), at(b, thick), at(b, 0.24), at(a, 0.24)]);
+      m.quad({ ...tiles, stuff: Stuff.TileEnds }, [at(a, 0.24), at(b, 0.24), at(b, -0.02), at(a, -0.02)], [[walked, 0], [walked + l, 0], [walked + l, 0.26], [walked, 0.26]]);
+      m.quad(trim.edge, [at(a, thick), at(b, thick), at(b, 0.24), at(a, 0.24)]);
       if (hip > 0) {
         const [c, e] = [inner(a), inner(b)];
         const deep = Math.hypot(a[0] - c[0], a[1] - c[1]);
         const under = (p: P2): P3 => [p[0], p[1], z - thick + 0.05 * deep];
-        m.quad(RAFTERS, [at(a, thick), at(b, thick), under(e), under(c)], [[walked, 0], [walked + l, 0], [walked + l, deep], [walked, deep]]);
+        m.quad(trim.under, [at(a, thick), at(b, thick), under(e), under(c)], [[walked, 0], [walked + l, 0], [walked + l, deep], [walked, deep]]);
       }
       walked += l;
     }
@@ -125,36 +136,36 @@ function roof(m: Mesh, { w, d, z, rise, hip, lift, walls, scale, tiles = TILES }
       const ys = spread(-half, half, 10);
       for (let i = 1; i < ys.length; i++) {
         const [a, b] = [ys[i - 1], ys[i]];
-        m.quad(WHITE, [[x, a, low], [x, b, low], [x, b, top(b)], [x, a, top(a)]]);
+        m.quad(trim.gable, [[x, a, low], [x, b, low], [x, b, top(b)], [x, a, top(a)]]);
       }
       const out = x + side * 0.12;
-      for (const y of spread(-half * 0.6, half * 0.6, 4)) m.box(RED, out - 0.12, y - 0.13 * scale, low, out + 0.12, y + 0.13 * scale, top(y));
+      for (const y of spread(-half * 0.6, half * 0.6, 4)) m.box(trim.timber, out - 0.12, y - 0.13 * scale, low, out + 0.12, y + 0.13 * scale, top(y));
       const beamAt = low + (top(half * 0.55) - low) * 0.55;
-      m.box(RED, out - 0.14, -half * 0.62, beamAt, out + 0.14, half * 0.62, beamAt + 0.3 * scale);
+      m.box(trim.timber, out - 0.14, -half * 0.62, beamAt, out + 0.14, half * 0.62, beamAt + 0.3 * scale);
       // Boards that follow the edge of the roof, and the ornament below the top.
       const edge = side * (end - 0.08);
       for (const way of SIDES)
-        m.beam(DARK_RED, spread(hip, hd, 8).map((t): P3 => [edge, way * (hd - t), z + up(t) - 0.55 * scale]), 0.14, 0.5 * scale);
-      m.box(GOLD, edge - 0.1, -0.35 * scale, z + rise - 1.5 * scale, edge + 0.1, 0.35 * scale, z + rise - 0.45 * scale, true);
-      m.box(RIDGE, side * end - 0.22, -0.45 * scale, z + rise - 0.3, side * end + 0.22, 0.45 * scale, z + rise + 1.15 * scale);
-      m.box(GOLD, side * (end + 0.12) - 0.13, -0.2 * scale, z + rise + 0.35 * scale, side * (end + 0.12) + 0.13, 0.2 * scale, z + rise + 0.75 * scale, true);
+        m.beam(trim.board, spread(hip, hd, 8).map((t): P3 => [edge, way * (hd - t), z + up(t) - 0.55 * scale]), 0.14, 0.5 * scale);
+      m.box(trim.ornament, edge - 0.1, -0.35 * scale, z + rise - 1.5 * scale, edge + 0.1, 0.35 * scale, z + rise - 0.45 * scale, true);
+      m.box(trim.ridge, side * end - 0.22, -0.45 * scale, z + rise - 0.3, side * end + 0.22, 0.45 * scale, z + rise + 1.15 * scale);
+      m.box(trim.ornament, side * (end + 0.12) - 0.13, -0.2 * scale, z + rise + 0.35 * scale, side * (end + 0.12) + 0.13, 0.2 * scale, z + rise + 0.75 * scale, true);
       for (const way of SIDES)
-        m.beam(RIDGE, spread(hd, hip, 8).map((t): P3 => [side * (end - 0.45 * scale), way * (hd - t), z + up(t) - 0.05]), 0.36 * scale, 0.42 * scale);
+        m.beam(trim.ridge, spread(hd, hip, 8).map((t): P3 => [side * (end - 0.45 * scale), way * (hd - t), z + up(t) - 0.05]), 0.36 * scale, 0.42 * scale);
     }
-    m.beam(RIDGE, [[-end, 0, z + rise - 0.15], [end, 0, z + rise - 0.15]], 0.5 * scale, 0.95 * scale);
-    m.beam(TILES, [[-end, 0, z + rise + 0.8 * scale], [end, 0, z + rise + 0.8 * scale]], 0.62 * scale, 0.12 * scale);
+    m.beam(trim.ridge, [[-end, 0, z + rise - 0.15], [end, 0, z + rise - 0.15]], 0.5 * scale, 0.95 * scale);
+    m.beam(tiles, [[-end, 0, z + rise + 0.8 * scale], [end, 0, z + rise + 0.8 * scale]], 0.62 * scale, 0.12 * scale);
   }
   if (hip > 0)
     for (const a of SIDES)
       for (const b of SIDES) {
-        m.beam(RIDGE, spread(hip, 0, 8).map((t): P3 => on(a * (hw - t), b * (hd - t), t, 0.05)), 0.36 * scale, 0.36 * scale);
+        m.beam(trim.ridge, spread(hip, 0, 8).map((t): P3 => on(a * (hw - t), b * (hd - t), t, 0.05)), 0.36 * scale, 0.36 * scale);
         const [x, y, h] = on(a * (hw - 0.15), b * (hd - 0.15), 0);
-        m.box(RIDGE, x - 0.2 * scale, y - 0.2 * scale, h, x + 0.2 * scale, y + 0.2 * scale, h + 0.7 * scale);
+        m.box(trim.ridge, x - 0.2 * scale, y - 0.2 * scale, h, x + 0.2 * scale, y + 0.2 * scale, h + 0.7 * scale);
       }
 }
 
 /** `z` is the bottom. The picture shows in front and at the back. */
-function lantern(m: Mesh, x: number, y: number, z: number, height: number, radius: number, region: Region): void {
+export function lantern(m: Mesh, x: number, y: number, z: number, height: number, radius: number, region: Region): void {
   const big = radius > 0.5;
   const cap = height * 0.09;
   const paper = spread(0, 1, big ? 10 : 5).map((t): P2 => [radius * (0.8 + 0.2 * Math.sqrt(Math.sin(Math.PI * Math.min(0.999, Math.max(0.001, t))))), z + cap + t * (height - 2 * cap)]);
@@ -402,7 +413,7 @@ export function hall(): Mesh {
     }
     for (const s of SIDES) m.quad(RED, [[s * half, y0, z0 - 0.5], [s * half, y1, z1 - 0.5], [s * half, y1, z1], [s * half, y0, z0]]);
   }
-  m.wall(TILE_ENDS, [-half, tip], [half, tip], 9.66, 9.92);
+  m.wall({ ...TILES, stuff: Stuff.TileEnds }, [-half, tip], [half, tip], 9.66, 9.92);
   m.wall(RED, [-half, tip], [half, tip], 9.4, 9.66);
   for (const s of SIDES) m.beam(RIDGE, line.map(([y, z]): P3 => [s * (half - 0.4), y, z]), 0.55, 0.5);
   const porch = foot - 0.5;

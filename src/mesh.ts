@@ -1,4 +1,4 @@
-/** What a surface is made of. The numbers are read by the shader in temple-paint.ts. */
+/** What a surface is made of. The numbers are read by the shader in model-paint.ts. */
 export const Stuff = {
   Plain: 0,
   Tiles: 1,
@@ -12,6 +12,19 @@ export const Stuff = {
   Paper: 9,
   Panels: 10,
   Shutter: 11,
+  Boulders: 12,
+  Boards: 13,
+  Brick: 14,
+  Slate: 15,
+  Panes: 16,
+  Leaves: 17,
+  Glow: 18,
+  Lacquer: 19,
+  Screen: 20,
+  Glass: 21,
+  /** A picture from the sheet with light behind it. */
+  LitSheet: 22,
+  Wire: 23,
 } as const;
 
 export interface Paint {
@@ -129,6 +142,17 @@ export class Mesh {
 
   post(paint: Paint, x: number, y: number, z0: number, z1: number, radius: number, sides = 10): void {
     this.round(paint, x, y, [[radius, z0], [radius, z1]], sides);
+  }
+
+  /** A square bar between any two points. */
+  bar(paint: Paint, a: P3, b: P3, thick: number): void {
+    const along = unit(sub(b, a));
+    const side = unit(cross(along, Math.abs(along[2]) > 0.95 ? [1, 0, 0] : [0, 0, 1]));
+    const top = cross(side, along);
+    const h = thick / 2;
+    const corner = (p: P3, s: number, t: number): P3 => [p[0] + (side[0] * s + top[0] * t) * h, p[1] + (side[1] * s + top[1] * t) * h, p[2] + (side[2] * s + top[2] * t) * h];
+    for (const [s, t, u, v] of [[-1, -1, 1, -1], [1, -1, 1, 1], [1, 1, -1, 1], [-1, 1, -1, -1]])
+      this.quad(paint, [corner(a, s, t), corner(b, s, t), corner(b, u, v), corner(a, u, v)]);
   }
 
   /** A beam along a line of points, which are in the middle of its bottom. */

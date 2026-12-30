@@ -5,23 +5,24 @@ import {
   Cartesian3,
   Cartographic,
   Math as CesiumMath,
-  sampleTerrainMostDetailed,
   ScreenSpaceEventHandler,
   ScreenSpaceEventType,
   SceneTransforms,
 } from "cesium";
 import { Atmosphere } from "./atmosphere";
 import { WalkInput } from "./input";
+import { Landmarks } from "./landmarks";
 import { Markers } from "./markers";
 import { Minimap } from "./minimap";
 import { setupPanel } from "./panel";
 import { type Place, PLACES } from "./places";
-import { SensoJi } from "./sensoji";
-import { castSunShadows, setCityStyle, shareShaders } from "./shaders";
+import { castSunShadows, GROUND, setCityStyle, setGround, shareShaders } from "./shaders";
+import { Street } from "./street";
 import { CityStreamer } from "./streaming";
-import { AdaptiveQuality } from "./quality";
+import { Quality } from "./quality";
+import { detectDevice, SettingsMenu } from "./settings";
 import { Walker } from "./walker";
-import { keepPhotos, prepareTextures } from "./textures";
+import { prepareTextures } from "./textures";
 import { createWorld } from "./world";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -41,19 +42,38 @@ async function start(): Promise<void> {
   prepareTextures();
   castSunShadows();
   shareShaders();
-  const { widget, painted, overview, satellite } = await createWorld($("view"), $("credits"));
+  const { widget, painted, overview, satellite, land } = await createWorld($("view"), $("credits"));
   const { scene, camera } = widget;
   // Without this the picture would just freeze.
   scene.renderError.addEventListener((_: unknown, err: unknown) => fail(err));
   const city = await CityStreamer.create(scene);
+  land.leaveBridges(city.bridges);
   const input = new WalkInput(scene.canvas, $("stick"));
   const walker = new Walker(scene, input);
   const atmosphere = new Atmosphere(scene);
-  const quality = new AdaptiveQuality(widget, atmosphere);
-  const sensoJi = new SensoJi(scene);
+  const menu = new SettingsMenu(detectDevice(scene.canvas), () => {
+    quality.apply();
+    input.speed = menu.value.look;
+    if (here.set) see(here.view);
+    street.reach = menu.options.street;
+  });
+  input.speed = menu.value.look;
+  /** The view that a place asks for by itself, such as one from which you see a tower. */
+  const here = { set: false, view: 0 };
+  /** Shows as much of the surroundings as the settings and the place ask for. */
+  const see = (own: number) => {
+    const range = Math.max(own, menu.options.view);
+    city.range = Math.min(range, 1_000);
+    walker.see(range);
+    atmosphere.view = range;
+    return range;
+  };
+  const quality = new Quality(widget, atmosphere, menu);
+  const street = new Street(scene, land);
+  const landmarks = new Landmarks(scene, land);
   const minimap = new Minimap($("minimap"), $("compass"));
   const markers = new Markers(scene, $("markers"), (p) => go(p));
-  if (import.meta.env.DEV) Object.assign(window, { xplore: { scene, city, walker, atmosphere, widget } });
+  if (import.meta.env.DEV) Object.assign(window, { xplore: { scene, city, street, landmarks, menu, quality, walker, atmosphere, widget } });
   let trip = 0; // Goes up with every trip, so a cancelled one knows to stop.
 
   const mode = () => document.body.dataset.mode as "map" | "travel" | "walk";
@@ -76,12 +96,14 @@ async function start(): Promise<void> {
 
   const showMap = (lon?: number, lat?: number) => {
     trip++;
+    here.set = false;
+    street.clear();
     walker.exit();
     atmosphere.exit();
     quality.sharp();
     scene.screenSpaceCameraController.enableInputs = true;
     city.clear();
-    sensoJi.exit();
+    landmarks.exit();
     setMode("map");
     history.replaceState(null, "", location.pathname + location.search);
     if (lon === undefined || lat === undefined) viewJapan(0);
@@ -94,16 +116,14 @@ async function start(): Promise<void> {
     const mine = ++trip;
     const cancelled = () => mine !== trip;
     // Without buildings the view is the attraction, and light enough to show it all.
-    const range = place?.view ?? (city.hasBuildings(lon, lat) ? 240 : 8_000);
-    // Tiles already loaded may carry photos of the wrong size for this place.
+    Object.assign(here, { set: true, view: place?.view ?? (city.hasBuildings(lon, lat) ? 0 : 8_000) });
+    const range = Math.max(here.view, menu.options.view);
+    // Tiles already loaded may hold buildings that a model replaces here.
     city.clear();
     city.range = Math.min(range, 1_000);
-    const temple = SensoJi.isNear(lon, lat);
-    city.leaveOut(temple ? SensoJi.replaced : new Set());
-    const photos = place?.photos !== undefined;
-    city.detail = photos ? 1.6 : 1;
-    keepPhotos(photos);
-    setCityStyle({ photosFrom: place?.photos ?? Infinity, timberTo: place?.timber ?? 0 });
+    city.leaveOut(...Landmarks.replaced(lon, lat));
+    const shops = place?.shops ?? 1;
+    setCityStyle({ shops, timberTo: place?.timber ?? 0 });
     setMode("travel");
     $("loading-title").textContent = place ? `On the way to ${place.name}` : "On the way";
     $("loading-ja").textContent = place?.ja ?? "";
@@ -116,10 +136,12 @@ async function start(): Promise<void> {
     camera.cancelFlight();
     camera.setView({ destination: Cartesian3.fromDegrees(lon, lat, 2_000), orientation: { heading: 0, pitch: -Math.PI / 2, roll: 0 } });
     city.update(lon, lat);
-    if (!temple) sensoJi.exit();
+    street.clear();
+    street.reach = menu.options.street;
+    street.style = { old: (place?.timber ?? 0) > 0, shops, lamps: !city.has("frn", lon, lat), trees: !city.has("veg", lon, lat) };
     const [spots] = await Promise.all([
-      sampleTerrainMostDetailed(scene.terrainProvider, Walker.spotsAround(lon, lat), true),
-      temple && sensoJi.enter(),
+      land.sample(Walker.spotsAround(lon, lat)),
+      landmarks.enter(lon, lat),
     ]);
     if (cancelled()) return;
     let startNow = false;
@@ -130,10 +152,9 @@ async function start(): Promise<void> {
     // First load the city around the exact point, in all directions at once.
     walker.enter(range);
     walker.place(lon, lat, spots[0].height, heading);
-    // Nobody sees these frames, and the graphics chip is needed for unpacking
-    // photos. Which tiles get loaded does not depend on the resolution.
+    // Nobody sees these frames, so they can be small. Which tiles get loaded does not depend on the resolution.
     widget.resolutionScale = 0.15;
-    await settled(0, 0.6, "Loading the city", photos ? 60_000 : 22_000, stop);
+    await settled(0, 0.6, "Loading the city", 22_000, stop);
     // After a cancel the map is back, and must keep its own camera and light.
     if (cancelled()) return clearTimeout(slow);
     // Now it is clear which spots have open sky. Look in every direction from
@@ -142,12 +163,16 @@ async function start(): Promise<void> {
     walker.faceOpenView();
     const facing = walker.heading;
     atmosphere.enter(camera.positionWC, range);
+    start = { lon: walker.lon, lat: walker.lat, height: walker.height };
+    await learnGround(walker.lon, walker.lat);
+    if (cancelled()) return clearTimeout(slow);
     for (let i = 1; i <= 4; i++) {
       walker.face(facing + i * 90);
-      await settled(0.5 + i * 0.1, 0.6 + i * 0.1, "Adding street detail", photos ? 15_000 : 4_000, stop);
+      await settled(0.5 + i * 0.1, 0.6 + i * 0.1, "Adding street detail", 4_000, stop);
       if (cancelled()) return clearTimeout(slow);
     }
     walker.face(facing);
+    walker.tilt(place?.tilt ?? 2);
     clearTimeout(slow);
     if (cancelled()) return;
     quality.reset();
@@ -164,6 +189,23 @@ async function start(): Promise<void> {
     scene.canvas.focus();
   }
 
+  /** Where the shaders know the height of the ground, seen from the spot of arrival. */
+  let start = { lon: 0, lat: 0, height: 0 };
+  let known = { lon: 0, lat: 0 };
+  async function learnGround(lon: number, lat: number): Promise<void> {
+    known = { lon, lat };
+    const { cells, step } = GROUND;
+    const [perLon, perLat] = [111_320 * Math.cos(CesiumMath.toRadians(start.lat)), 110_950];
+    const east = Math.round((lon - start.lon) * perLon - (cells * step) / 2);
+    const north = Math.round((lat - start.lat) * perLat - (cells * step) / 2);
+    const points: number[] = [];
+    for (let j = 0; j < cells; j++)
+      for (let i = 0; i < cells; i++) points.push(start.lon + (east + i * step) / perLon, start.lat + (north + j * step) / perLat);
+    const from = start;
+    const heights = await land.heights(points).catch(() => null);
+    if (heights && from === start) setGround(heights.map((h) => (Number.isNaN(h) ? 0 : h - from.height)), east, north);
+  }
+
   const progress = (share: number, note: string) => {
     $("loading-note").textContent = note;
     $<HTMLProgressElement>("loading-bar").value = share;
@@ -177,7 +219,8 @@ async function start(): Promise<void> {
     let calm = 0;
     while (calm < 4 && !stop() && performance.now() - start < limit) {
       await wait(80);
-      const left = city.pending + (scene.globe.tilesLoaded ? 0 : 3) + (sensoJi.ready ? 0 : 1);
+      street.update(walker.lon, walker.lat);
+      const left = city.pending + (scene.globe.tilesLoaded ? 0 : 3) + (landmarks.ready ? 0 : 1) + (street.ready ? 0 : 1);
       most = Math.max(most, left);
       done = Math.max(done, 1 - left / most);
       if (!stop()) progress(from + (to - from) * done, note);
@@ -216,9 +259,12 @@ async function start(): Promise<void> {
   $("drop-go").onclick = () => drop && travel({ lon: drop.lon, lat: drop.lat, heading: 0 });
   addEventListener("keydown", (e) => {
     if (e.key === "Escape") $("drop").hidden = true;
+    if (e.code === "KeyO" && mode() === "walk" && !e.ctrlKey && !e.metaKey && !e.altKey) menu.open();
   });
 
   quality.sharp();
+  quality.apply();
+  scene.postRender.addEventListener(() => quality.count());
 
   // One loop for everything that follows the camera.
   let last = performance.now();
@@ -248,6 +294,8 @@ async function start(): Promise<void> {
       if (now - slowTick > 100) {
         slowTick = now;
         city.update(walker.lon, walker.lat);
+        if (Math.hypot((walker.lon - known.lon) * 0.82, walker.lat - known.lat) * 111_000 > 90) void learnGround(walker.lon, walker.lat);
+        street.update(walker.lon, walker.lat);
         minimap.draw(walker.lon, walker.lat, walker.heading);
       }
     } else if (mode() === "map") {

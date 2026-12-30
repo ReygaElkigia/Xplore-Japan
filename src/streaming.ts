@@ -60,6 +60,8 @@ class DuplicateFilter {
   private readonly tiles = new Map<Cesium3DTileset, Map<Cesium3DTile, Found>>();
   /** Buildings that are never shown, because a model stands there instead. */
   replaced: ReadonlySet<string> = new Set();
+  /** Those of which only the simple version is shown. */
+  simplified: ReadonlySet<string> = new Set();
 
   watch(tileset: Cesium3DTileset, kind: "base" | "bldg"): void {
     this.tiles.set(tileset, new Map());
@@ -73,13 +75,22 @@ class DuplicateFilter {
     this.tiles.delete(tileset);
   }
 
+  /** Hides what a model replaces among things that are not buildings. */
+  clean({ content }: Cesium3DTile): void {
+    if (this.replaced.size === 0) return;
+    for (let i = 0; i < content.featuresLength; i++) {
+      const feature = content.getFeature(i);
+      if (this.replaced.has(feature.getProperty("gml_id"))) feature.show = false;
+    }
+  }
+
   private add(tileset: Cesium3DTileset, tile: Cesium3DTile, kind: "base" | "bldg"): void {
     const { content } = tile;
     const found: Found = [];
     for (let i = 0; i < content.featuresLength; i++) {
       const feature = content.getFeature(i);
       const id = feature.getProperty("gml_id") as string | undefined;
-      if (id && this.replaced.has(id)) feature.show = false;
+      if (id && (this.replaced.has(id) || (kind === "bldg" && this.simplified.has(id)))) feature.show = false;
       else if (id) found.push([id, feature]);
     }
     this.tiles.get(tileset)?.set(tile, found);
@@ -143,8 +154,6 @@ export class CityStreamer {
   private readonly surroundings = new BoundingSphere();
   /** How far the player can see, in metres. Nothing beyond is loaded. */
   range = 240;
-  /** More than 1 keeps buildings detailed farther away, for landmarks shown with photos. */
-  detail = 1;
 
   private constructor(
     private readonly scene: Scene,
@@ -161,6 +170,16 @@ export class CityStreamer {
     return this.catalog.some((t) => (t.kind === "base" || t.kind === "bldg") && distanceTo(t.bbox, lon, lat) === 0);
   }
 
+  /** The areas that have bridges, as west, south, east and north. */
+  get bridges(): number[][] {
+    return this.catalog.filter((t) => t.kind === "brid").map((t) => t.bbox);
+  }
+
+  /** Whether the city data has things of this kind here. */
+  has(kind: TilesetKind, lon: number, lat: number): boolean {
+    return this.catalog.some((t) => t.kind === kind && distanceTo(t.bbox, lon, lat) === 0);
+  }
+
   update(lon: number, lat: number): void {
     for (const info of this.catalog) {
       const d = distanceTo(info.bbox, lon, lat);
@@ -169,9 +188,10 @@ export class CityStreamer {
     }
   }
 
-  /** Leaves these buildings out of everything that is loaded from now on. */
-  leaveOut(ids: ReadonlySet<string>): void {
-    this.duplicates.replaced = ids;
+  /** Leaves buildings out of everything that is loaded from now on: altogether, or only their detailed version. */
+  leaveOut(all: ReadonlySet<string>, detailed: ReadonlySet<string>): void {
+    this.duplicates.replaced = all;
+    this.duplicates.simplified = detailed;
   }
 
   clear(): void {
@@ -220,7 +240,7 @@ export class CityStreamer {
     this.active.set(info.id, entry);
     try {
       const tileset = await Cesium3DTileset.fromUrl(info.url, {
-        maximumScreenSpaceError: (info.error * PIXELS_PER_RADIAN) / (FULL_DETAIL[info.kind] * SHARE * (info.kind === "bldg" ? this.detail : 1)),
+        maximumScreenSpaceError: (info.error * PIXELS_PER_RADIAN) / (FULL_DETAIL[info.kind] * SHARE),
         cacheBytes: CACHE[info.kind] * SHARE * 1024 * 1024,
         maximumCacheOverflowBytes: 256 * SHARE * 1024 * 1024,
         // Each of these saves work by leaving things out at the edges of the view,
@@ -236,6 +256,7 @@ export class CityStreamer {
         return;
       }
       if (info.kind === "base" || info.kind === "bldg") this.duplicates.watch(tileset, info.kind);
+      else tileset.tileLoad.addEventListener((tile: Cesium3DTile) => this.duplicates.clean(tile));
       this.scene.primitives.add(tileset);
       entry.tileset = tileset;
     } catch (err) {

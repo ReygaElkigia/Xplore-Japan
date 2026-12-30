@@ -1,25 +1,6 @@
-import { Axis, Cartesian3, Cartographic, Math as CesiumMath, Matrix3, Matrix4, Model, sampleTerrainMostDetailed, type Scene, Transforms } from "cesium";
-import type { Mesh } from "./mesh";
-import { paintedShader, setPrecinct } from "./shaders";
+import type { Building, Site } from "./landmarks";
 import { burner, hall, hozomon, kaminarimon, pagoda, shops } from "./temple";
-import { paintSheet, TEMPLE } from "./temple-paint";
-
-/** All positions are metres east and north of this point, on the way to the temple. */
-const CENTRE = { lon: 139.79662, lat: 35.7134 };
-const EAST = 111_320 * Math.cos(CesiumMath.toRadians(CENTRE.lat));
-const NORTH = 110_950;
-/** The temple and its street point this many degrees to the right of north. */
-const AXIS = 4.68;
-
-interface Building {
-  /** Its number in the city data, where it is a plain block. */
-  id: string;
-  east: number;
-  north: number;
-  make(): Mesh;
-  /** Turns the front away from the street gate, in degrees to the left. */
-  turn?: number;
-}
+import { paintSheet } from "./temple-paint";
 
 const row = (id: string, east: number, north: number, width: number, length: number, side: "west" | "east"): Building => ({
   id,
@@ -49,59 +30,13 @@ const BUILDINGS: Building[] = [
   row("bldg_7e20c875-c8d4-49c2-a6e2-8cef92f57ee4", 3.6, -20.4, 4.6, 16.8, "east"),
   row("bldg_76c269cf-88fe-4640-b443-2762c7e3e7a5", 5.5, 3, 4.6, 26.5, "east"),
 ];
-/** Temple buildings without a model of their own lie within this circle. */
-const PRECINCT = { east: -12, north: 110, radius: 95 };
-/** Beyond this many metres nothing of the temple can be seen. */
-const NEARBY = 900;
 
-const point = (east: number, north: number) => Cartographic.fromDegrees(CENTRE.lon + east / EAST, CENTRE.lat + north / NORTH);
-
-/** Models of Senso-ji that take the place of the blocks in the city data. */
-export class SensoJi {
-  /** Buildings the city should leave out. */
-  static readonly replaced: ReadonlySet<string> = new Set(BUILDINGS.map((b) => b.id));
-  private models: Model[] = [];
-  private visit = 0;
-
-  constructor(private readonly scene: Scene) {}
-
-  static isNear(lon: number, lat: number): boolean {
-    return Math.hypot((lon - CENTRE.lon) * EAST, (lat - CENTRE.lat) * NORTH) < NEARBY;
-  }
-
-  async enter(): Promise<void> {
-    this.exit();
-    const visit = ++this.visit;
-    const spots = await sampleTerrainMostDetailed(this.scene.terrainProvider, [...BUILDINGS, PRECINCT].map((b) => point(b.east, b.north)), true);
-    if (visit !== this.visit) return;
-    const middle = spots.pop()!;
-    setPrecinct(Cartographic.toCartesian(middle), PRECINCT.radius);
-    const customShader = paintedShader(TEMPLE, "temple(fsInput, gloss)", { u_sheet: paintSheet() });
-    await Promise.all(
-      BUILDINGS.map(async ({ make, turn = 0 }, i) => {
-        const url = URL.createObjectURL(make().toFile());
-        const frame = Transforms.eastNorthUpToFixedFrame(Cartographic.toCartesian(spots[i]));
-        const modelMatrix = Matrix4.multiplyByMatrix3(frame, Matrix3.fromRotationZ(CesiumMath.toRadians(turn - AXIS)), new Matrix4());
-        const model = await Model.fromGltfAsync({ url, modelMatrix, customShader, upAxis: Axis.Z, forwardAxis: Axis.X });
-        const release = () => URL.revokeObjectURL(url);
-        model.readyEvent.addEventListener(release);
-        model.errorEvent.addEventListener(release);
-        // The player may have left in the meantime.
-        if (visit !== this.visit) model.destroy();
-        else this.models.push(this.scene.primitives.add(model));
-      }),
-    );
-  }
-
-  /** True once every model can be drawn. */
-  get ready(): boolean {
-    return this.models.every((m) => m.ready);
-  }
-
-  exit(): void {
-    this.visit++;
-    for (const model of this.models) this.scene.primitives.remove(model);
-    this.models = [];
-    setPrecinct(Cartesian3.ZERO, 0);
-  }
-}
+/** The temple with its gates, and the shops on the way there. */
+export const SENSO_JI: Site = {
+  lon: 139.79662,
+  lat: 35.7134,
+  axis: 4.68,
+  buildings: BUILDINGS,
+  precinct: { east: -12, north: 110, radius: 95 },
+  sheet: paintSheet,
+};

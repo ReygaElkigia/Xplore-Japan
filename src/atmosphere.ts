@@ -1,5 +1,6 @@
 import { Cartesian3, Material, Matrix4, PostProcessStage, type Scene, Transforms } from "cesium";
-import { lookFrom, setEyeHeight, SKY } from "./shaders";
+import type { Options } from "./settings";
+import { lookFrom, setCompass, setEyeHeight, SKY } from "./shaders";
 import { EYE } from "./walker";
 
 const NOISE = /* glsl */ `
@@ -110,7 +111,7 @@ export class Atmosphere {
   private readonly look: PostProcessStage;
   private readonly ground: Material;
   private range = 240;
-  private sunShadows = true;
+  private sunShadows: Options["shadows"] = "soft";
 
   constructor(private readonly scene: Scene) {
     const { east, north, up } = this;
@@ -143,12 +144,20 @@ export class Atmosphere {
     Cartesian3.clone(at, this.origin);
     this.look.enabled = true;
     scene.globe.material = this.ground;
-    scene.shadowMap.enabled = this.sunShadows;
+    this.shadows = this.sunShadows;
   }
 
-  set shadows(on: boolean) {
-    this.sunShadows = on;
-    this.scene.shadowMap.enabled = on && this.look.enabled;
+  set shadows(kind: Options["shadows"]) {
+    this.sunShadows = kind;
+    const { shadowMap } = this.scene;
+    shadowMap.enabled = kind !== "off" && this.look.enabled;
+    const size = kind === "sharp" ? 4096 : 2048;
+    if (shadowMap.size !== size) shadowMap.size = size;
+  }
+
+  /** How far one can see, in metres. */
+  set view(range: number) {
+    this.range = range;
   }
 
   exit(): void {
@@ -168,5 +177,6 @@ export class Atmosphere {
     offset.y = Cartesian3.dot(this.moved, this.north);
     setEyeHeight(Cartesian3.dot(this.moved, this.up) + EYE);
     lookFrom(this.scene.camera.viewMatrix);
+    setCompass(this.scene.camera.viewMatrix, this.east, this.north, this.moved);
   }
 }

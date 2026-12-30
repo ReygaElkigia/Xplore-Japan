@@ -1,62 +1,102 @@
 import type { CesiumWidget } from "cesium";
 import type { Atmosphere } from "./atmosphere";
+import type { Options, SettingsMenu } from "./settings";
+
+type Level = Pick<Options, "scale" | "samples" | "shadows">;
 
 /** From best to fastest. Resolution goes down first, because that shows the least. */
-const LEVELS = [
-  { scale: 1, samples: 2, shadows: true },
-  { scale: 0.9, samples: 2, shadows: true },
-  { scale: 0.8, samples: 2, shadows: true },
-  { scale: 0.8, samples: 1, shadows: true },
-  { scale: 0.7, samples: 1, shadows: true },
-  { scale: 0.6, samples: 1, shadows: false },
+const LEVELS: Level[] = [
+  { scale: 1, samples: 4, shadows: "sharp" },
+  { scale: 1, samples: 2, shadows: "soft" },
+  { scale: 0.9, samples: 2, shadows: "soft" },
+  { scale: 0.8, samples: 2, shadows: "soft" },
+  { scale: 0.8, samples: 1, shadows: "soft" },
+  { scale: 0.7, samples: 1, shadows: "soft" },
+  { scale: 0.6, samples: 1, shadows: "off" },
+  { scale: 0.5, samples: 1, shadows: "off" },
 ];
-/** What a laptop without a separate graphics card can keep up with. */
-const START = 2;
+const FIRST = { ultra: 0, high: 1, medium: 3, low: 6 };
 
-/** Makes the picture simpler when frames take too long, and restores it when they don't. */
-export class AdaptiveQuality {
+/** Applies the graphics settings. On "Auto" it also adjusts them to how fast frames come. */
+export class Quality {
   private average = 1 / 40;
   private since = 0;
-  private level = START;
+  private level: number;
   /** Phones have far more pixels than anyone can see while walking. */
   private readonly full = Math.min(1, 1.5 / devicePixelRatio);
   /** The best level that turned out too slow here, so it is not tried over and over. */
   private tooSlow = -1;
+  private walking = false;
+  private frames = 0;
+  private counted = performance.now();
+  private readonly counter = document.getElementById("fps")!;
 
   constructor(
     private readonly widget: CesiumWidget,
     private readonly atmosphere: Atmosphere,
-  ) {}
+    private readonly menu: SettingsMenu,
+  ) {
+    this.level = FIRST[menu.device.tier];
+  }
+
+  /** Frames per second to aim for: worse than `low` is too slow, better than `high` leaves room. */
+  private get aim(): { low: number; high: number } {
+    const { fps } = this.menu.value;
+    return fps === 30 ? { low: 25, high: 28.5 } : fps === "auto" ? { low: 36, high: 54 } : { low: 48, high: 57 };
+  }
 
   update(dt: number): void {
     // A hidden or stalled tab says nothing about the graphics chip.
     if (dt >= 0.1) return;
     this.average += (dt - this.average) * 0.04;
     this.since += dt;
-    if (this.since < 1.5) return;
-    if (this.average > 1 / 36 && this.level < LEVELS.length - 1) {
+    if (this.menu.value.graphics !== "auto" || this.since < 1.5) return;
+    const { low, high } = this.aim;
+    if (this.average > 1 / low && this.level < LEVELS.length - 1) {
       this.tooSlow = this.level;
       this.set(this.level + 1);
-    } else if (this.average < 1 / 54 && this.level > this.tooSlow + 1) this.set(this.level - 1);
+    } else if (this.average < 1 / high && this.level > this.tooSlow + 1) this.set(this.level - 1);
+  }
+
+  /** Called for every frame that is drawn. */
+  count(): void {
+    this.frames++;
+    const now = performance.now();
+    if (now - this.counted < 500) return;
+    if (!this.counter.hidden) this.counter.textContent = `${Math.round((this.frames * 1000) / (now - this.counted))} FPS`;
+    this.frames = 0;
+    this.counted = now;
   }
 
   /** The map is light work, so it is always sharp. */
   sharp(): void {
+    this.walking = false;
     this.widget.resolutionScale = this.full;
   }
 
   /** For the start in a new place. */
   reset(): void {
+    this.walking = true;
     this.average = 1 / 40;
     this.set(this.level);
   }
 
+  /** After a change in the settings. */
+  apply(): void {
+    const { fps } = this.menu.value;
+    this.widget.targetFrameRate = fps === 30 || fps === 60 ? fps : (undefined as unknown as number);
+    this.tooSlow = -1;
+    if (this.walking) this.reset();
+  }
+
   private set(level: number): void {
     this.level = level;
-    const { scale, samples, shadows } = LEVELS[level];
+    const auto = this.menu.value.graphics === "auto";
+    const { scale, samples, shadows } = auto ? LEVELS[level] : this.menu.options;
     this.widget.resolutionScale = scale * this.full;
     if (this.widget.scene.msaaSamples !== samples) this.widget.scene.msaaSamples = samples;
     this.atmosphere.shadows = shadows;
     this.since = 0;
+    this.menu.report(auto ? `Now: ${Math.round(scale * 100)}% resolution, shadows ${shadows === "off" ? "off" : "on"}.` : "");
   }
 }

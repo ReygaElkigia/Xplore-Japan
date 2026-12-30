@@ -59,6 +59,8 @@ export class Walker {
 
   get lon(): number { return CesiumMath.toDegrees(this.carto.longitude); }
   get lat(): number { return CesiumMath.toDegrees(this.carto.latitude); }
+  /** Height of the feet. */
+  get height(): number { return this.carto.height; }
   get heading(): number { return (((this.yaw * 180) / Math.PI) % 360 + 360) % 360; }
 
   /** Stands the player at a point, with `height` as the height of the feet. */
@@ -79,6 +81,12 @@ export class Walker {
     this.applyCamera();
   }
 
+  /** Looks up by this many degrees. */
+  tilt(degrees: number): void {
+    this.pitch = CesiumMath.toRadians(degrees);
+    this.applyCamera();
+  }
+
   /** `range` is how far you can see, in metres. */
   enter(range: number): void {
     const frustum = this.scene.camera.frustum as PerspectiveFrustum;
@@ -89,6 +97,11 @@ export class Walker {
     this.scene.screenSpaceCameraController.enableInputs = false;
     // Meant for the map: it would lift the camera to the minimum zoom distance.
     this.scene.screenSpaceCameraController.enableCollisionDetection = false;
+  }
+
+  /** Changes how far you can see. */
+  see(range: number): void {
+    if (this.savedFrustum) (this.scene.camera.frustum as PerspectiveFrustum).far = range * 1.1;
   }
 
   exit(): void {

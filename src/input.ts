@@ -8,6 +8,8 @@ const TURN_KEYS: Record<string, number> = { ArrowLeft: -1, KeyQ: -1, ArrowRight:
 /** Collects keyboard, mouse and touch input for walking. */
 export class WalkInput {
   enabled = false;
+  /** Times the normal speed of looking around. */
+  speed = 1;
   private readonly keys = new Set<string>();
   private lookX = 0;
   private lookY = 0;
@@ -19,7 +21,7 @@ export class WalkInput {
     stickArea: HTMLElement,
   ) {
     addEventListener("keydown", (e) => {
-      if (!this.enabled || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!this.enabled || document.querySelector("dialog[open]") || e.ctrlKey || e.metaKey || e.altKey) return;
       const onControl = (e.target as HTMLElement).closest?.("button, a, input, select");
       if (e.code === "Space") {
         if (onControl) return;
@@ -69,7 +71,7 @@ export class WalkInput {
   }
 
   takeLook(): [number, number] {
-    const look: [number, number] = [this.lookX, this.lookY];
+    const look: [number, number] = [this.lookX * this.speed, this.lookY * this.speed];
     this.lookX = this.lookY = 0;
     return look;
   }
