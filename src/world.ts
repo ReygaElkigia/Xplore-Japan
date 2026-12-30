@@ -10,6 +10,7 @@ import {
   Rectangle,
   UrlTemplateImageryProvider,
 } from "cesium";
+import { PaintedGround } from "./ground";
 
 const JAPAN = Rectangle.fromDegrees(122, 20, 154, 46);
 
@@ -18,8 +19,8 @@ const link = (href: string, text: string) =>
 
 export interface World {
   widget: CesiumWidget;
-  /** High-resolution aerial photos, only worth loading at street level. */
-  streetImagery: ImageryLayer;
+  /** Roads, grass and water painted in the browser, for the view on foot. */
+  painted: ImageryLayer;
   /** Clean basemap for the zoomed-out view, where satellite photos are patchy. */
   overview: ImageryLayer[];
   satellite: ImageryLayer;
@@ -32,12 +33,6 @@ export async function createWorld(container: HTMLElement, credits: HTMLElement):
     maximumLevel: 18,
     rectangle: JAPAN,
     credit: link("https://maps.gsi.go.jp/development/ichiran.html", "GSI Japan (地理院タイル)"),
-  });
-  const ortho = new UrlTemplateImageryProvider({
-    url: "https://tile.plateauview.mlit.go.jp/tiles/ortho-all/{z}/{x}/{y}.webp",
-    maximumLevel: 20,
-    rectangle: JAPAN,
-    credit: link("https://www.mlit.go.jp/plateau/", "Project PLATEAU, MLIT (CC BY 4.0)"),
   });
 
   const satellite = new ImageryLayer(gsi);
@@ -72,10 +67,10 @@ export async function createWorld(container: HTMLElement, credits: HTMLElement):
       }),
     ),
   );
-  const streetImagery = widget.scene.imageryLayers.addImageryProvider(ortho);
-  streetImagery.show = false;
-  // The Kyoto photos in this set are infrared, with red trees. Use GSI's there.
-  streetImagery.cutoutRectangle = Rectangle.fromDegrees(135.55, 34.87, 135.88, 35.33);
+  const painted = widget.scene.imageryLayers.addImageryProvider(new PaintedGround(JAPAN));
+  painted.show = false;
+  widget.creditDisplay.addStaticCredit(link("https://maps.gsi.go.jp/development/ichiran.html", "GSI Japan (地理院タイル)"));
+  widget.creditDisplay.addStaticCredit(link("https://www.mlit.go.jp/plateau/", "Project PLATEAU, MLIT (CC BY 4.0)"));
 
   // Every pixel of the screen, also when Windows scales the desktop to 125%.
   widget.useBrowserRecommendedResolution = false;
@@ -91,15 +86,12 @@ export async function createWorld(container: HTMLElement, credits: HTMLElement):
   scene.screenSpaceCameraController.minimumZoomDistance = 150;
   // The air on foot has its own look, see atmosphere.ts.
   scene.fog.renderable = false;
-  // Still used to draw the ground coarser far away, where haze hides it.
-  scene.fog.density = 0.003;
-  scene.fog.screenSpaceErrorFactor = 6;
   const { shadowMap } = scene;
   shadowMap.enabled = false;
   shadowMap.softShadows = true;
   shadowMap.size = 2048;
-  shadowMap.maximumDistance = 220;
+  shadowMap.maximumDistance = 140;
   shadowMap.darkness = 0;
   shadowMap.fadingEnabled = false;
-  return { widget, streetImagery, overview, satellite };
+  return { widget, painted, overview, satellite };
 }

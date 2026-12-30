@@ -1,0 +1,30 @@
+import { type ImageryTypes, type Rectangle, type Request, UrlTemplateImageryProvider } from "cesium";
+import type { GroundReply, GroundRequest } from "./ground.worker";
+
+/** Ground that is painted in the browser, see ground.worker.ts. */
+export class PaintedGround extends UrlTemplateImageryProvider {
+  private readonly worker = new Worker(new URL("./ground.worker.ts", import.meta.url), { type: "module" });
+  private readonly waiting = new Map<number, { resolve(image: ImageBitmap): void; reject(err: Error): void }>();
+  private next = 0;
+
+  constructor(rectangle: Rectangle) {
+    super({ url: "painted", tileWidth: 512, tileHeight: 512, minimumLevel: 5, maximumLevel: 20, rectangle });
+    this.worker.onmessage = ({ data }: MessageEvent<GroundReply>) => {
+      const asked = this.waiting.get(data.id);
+      this.waiting.delete(data.id);
+      if (data.image) asked?.resolve(data.image);
+      else asked?.reject(new Error("Could not paint this piece of ground"));
+    };
+  }
+
+  override requestImage(x: number, y: number, level: number, _request?: Request): Promise<ImageryTypes> | undefined {
+    // Returning nothing makes Cesium ask again later, with the most needed tiles first.
+    if (this.waiting.size >= 12) return undefined;
+    const id = this.next++;
+    return new Promise((resolve, reject) => {
+      this.waiting.set(id, { resolve, reject });
+      const request: GroundRequest = { id, x, y, level };
+      this.worker.postMessage(request);
+    });
+  }
+}

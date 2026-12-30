@@ -19,6 +19,9 @@ declare module "cesium" {
   export const ShadowMapShader: {
     createShadowReceiveFragmentShader(fs: unknown, map: unknown, cast: boolean, isTerrain: boolean, hasNormal: boolean): { sources: string[] };
   };
+  export const GeometryPipelineStage: {
+    process(resources: unknown, primitive: { attributes: { name: string }[] }, frameState: unknown): void;
+  };
   interface Scene {
     preloadFlightCamera: Camera;
     preloadFlightCullingVolume: CullingVolume | undefined;

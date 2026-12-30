@@ -26,8 +26,9 @@ npm run dev
 
 ## Good to know
 
-- Detail varies by city. PLATEAU covers about 260 municipalities in detail. Buildings without photos in the data get generic windows, which are not real.
-- Facade photos were taken from aircraft, so signs and shopfronts at eye level can be blurry.
+- The city is drawn in the style of a game. Building shapes, streets and their widths are real. Windows, shops, signs and road markings are made up.
+- Wall colours come from real photos where the data has them. A few landmarks, such as Osaka Castle, show the photos themselves.
+- You can see about 240 metres, so that it runs on laptops without a graphics card. Some landmarks have a longer view. Set this per place with `view` in `src/places.ts`.
 - PLATEAU's streaming service is run as a trial, without a guarantee that it stays available.
 - Most laptops with two graphics chips run browsers on the slower one. On Windows, set your browser to "High performance" under Settings > System > Display > Graphics for a sharper picture.
 
@@ -38,9 +39,11 @@ npm run dev
 | `src/places.ts` | The places in the list. Add new ones here |
 | `src/walker.ts` | Walking, gravity and collisions |
 | `src/streaming.ts` | Loads and unloads city data around the player |
-| `src/textures.ts`, `src/compress.worker.ts` | Compress facade photos for the graphics chip, so they stay sharp and fit in memory |
-| `src/shaders.ts` | Sunlight and shadows on the city, and windows for buildings without photos |
-| `src/atmosphere.ts` | Sky, clouds, haze, contact shadows and asphalt |
+| `src/ground.ts`, `src/ground.worker.ts` | Paint roads, pavements, grass and water from the official vector map |
+| `src/signs.ts` | The shop signs |
+| `src/textures.ts`, `src/compress.worker.ts` | Take wall colours from photos, and compress the photos of landmarks |
+| `src/shaders.ts` | Walls, windows, shops and roofs, with sunlight and shadows |
+| `src/atmosphere.ts` | Sky, clouds, and the mist where the view ends |
 | `src/quality.ts` | Lowers resolution and effects when frames take too long |
 | `src/world.ts` | Globe, terrain and imagery |
 | `src/main.ts` | Connects the map, travel and walking |
@@ -48,4 +51,4 @@ npm run dev
 
 ## Data credits
 
-3D city models, terrain and aerial photos: Project PLATEAU, Ministry of Land, Infrastructure, Transport and Tourism (CC BY 4.0). Maps and aerial photos: [GSI tiles](https://maps.gsi.go.jp/development/ichiran.html), Geospatial Information Authority of Japan. The credits shown in the app are required and must stay visible.
+3D city models, terrain and aerial photos: Project PLATEAU, Ministry of Land, Infrastructure, Transport and Tourism (CC BY 4.0). Maps, road data and aerial photos: [GSI tiles](https://maps.gsi.go.jp/development/ichiran.html), Geospatial Information Authority of Japan. The credits shown in the app are required and must stay visible.

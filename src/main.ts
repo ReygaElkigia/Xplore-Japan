@@ -16,18 +16,18 @@ import { Markers } from "./markers";
 import { Minimap } from "./minimap";
 import { setupPanel } from "./panel";
 import { type Place, PLACES } from "./places";
-import { castSunShadows } from "./shaders";
+import { castSunShadows, setCityStyle, shareShaders } from "./shaders";
 import { CityStreamer } from "./streaming";
 import { AdaptiveQuality } from "./quality";
 import { Walker } from "./walker";
-import { prepareTextures } from "./textures";
+import { keepPhotos, prepareTextures } from "./textures";
 import { createWorld } from "./world";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const describe = (hasBuildings: boolean) =>
-  hasBuildings ? "This area has 3D buildings." : "Terrain and aerial photos only. No 3D buildings here.";
+  hasBuildings ? "This area has 3D buildings." : "Terrain only. No 3D buildings here.";
 
 interface Destination {
   lon: number;
@@ -39,7 +39,8 @@ interface Destination {
 async function start(): Promise<void> {
   prepareTextures();
   castSunShadows();
-  const { widget, streetImagery, overview, satellite } = await createWorld($("view"), $("credits"));
+  shareShaders();
+  const { widget, painted, overview, satellite } = await createWorld($("view"), $("credits"));
   const { scene, camera } = widget;
   // Without this the picture would just freeze.
   scene.renderError.addEventListener((_: unknown, err: unknown) => fail(err));
@@ -89,6 +90,15 @@ async function start(): Promise<void> {
     const { lon, lat, heading } = to;
     const mine = ++trip;
     const cancelled = () => mine !== trip;
+    // Without buildings the view is the attraction, and light enough to show it all.
+    const range = place?.view ?? (city.hasBuildings(lon, lat) ? 240 : 8_000);
+    // Tiles already loaded may carry photos of the wrong size for this place.
+    city.clear();
+    city.range = Math.min(range, 1_000);
+    const photos = place?.photos !== undefined;
+    city.detail = photos ? 1.6 : 1;
+    keepPhotos(photos);
+    setCityStyle({ photosFrom: place?.photos ?? Infinity, timberTo: place?.timber ?? 0 });
     setMode("travel");
     $("loading-title").textContent = place ? `On the way to ${place.name}` : "On the way";
     $("loading-ja").textContent = place?.ja ?? "";
@@ -105,16 +115,16 @@ async function start(): Promise<void> {
     if (cancelled()) return;
     let startNow = false;
     $("loading-start").onclick = () => (startNow = true);
-    const slow = setTimeout(() => mine === trip && ($("loading-start").hidden = false), 30_000);
+    const slow = setTimeout(() => mine === trip && ($("loading-start").hidden = false), 15_000);
     const stop = () => cancelled() || startNow;
 
     // First load the city around the exact point, in all directions at once.
-    walker.enter();
+    walker.enter(range);
     walker.place(lon, lat, spots[0].height, heading);
     // Nobody sees these frames, and the graphics chip is needed for unpacking
     // photos. Which tiles get loaded does not depend on the resolution.
     widget.resolutionScale = 0.15;
-    await settled(0, 0.6, "Loading the city", 60_000, stop);
+    await settled(0, 0.6, "Loading the city", photos ? 60_000 : 22_000, stop);
     // After a cancel the map is back, and must keep its own camera and light.
     if (cancelled()) return clearTimeout(slow);
     // Now it is clear which spots have open sky. Look in every direction from
@@ -122,10 +132,10 @@ async function start(): Promise<void> {
     walker.placeInOpen(spots, heading);
     walker.faceOpenView();
     const facing = walker.heading;
-    atmosphere.enter(camera.positionWC);
+    atmosphere.enter(camera.positionWC, range);
     for (let i = 1; i <= 4; i++) {
       walker.face(facing + i * 90);
-      await settled(0.5 + i * 0.1, 0.6 + i * 0.1, "Adding street detail", 15_000, stop);
+      await settled(0.5 + i * 0.1, 0.6 + i * 0.1, "Adding street detail", photos ? 15_000 : 4_000, stop);
       if (cancelled()) return clearTimeout(slow);
     }
     walker.face(facing);
@@ -214,7 +224,10 @@ async function start(): Promise<void> {
     // Transparent rather than hidden: Cesium smears the lowest visible layer
     // across the rest of the globe, and that must not be the basemap.
     satellite.alpha = fade < 1 ? 1 : 0;
-    streetImagery.show = fade === 0 && mode() !== "map";
+    painted.show = mode() !== "map";
+    satellite.show = mode() === "map";
+    // The painted tiles are twice as fine as photos, so coarser ground will do.
+    scene.globe.maximumScreenSpaceError = mode() === "map" ? 2 : 4;
     const now = performance.now();
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;

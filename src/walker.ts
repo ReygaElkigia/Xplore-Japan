@@ -10,7 +10,7 @@ import {
 } from "cesium";
 import type { WalkInput } from "./input";
 
-const EYE = 1.65;
+export const EYE = 1.65;
 const BODY_RADIUS = 0.45;
 const STEP_UP = 0.65;
 const WALK_SPEED = 3;
@@ -39,7 +39,7 @@ export class Walker {
   private pitch = 0;
   private fallSpeed = 0;
   private bob = 0;
-  private savedFrustum: { near: number; fov: number } | null = null;
+  private savedFrustum: { near: number; far: number; fov: number } | null = null;
 
   // A ray cast redraws part of the city and takes about 10 ms on a laptop, so
   // there is at most one per frame and the answers are kept for a moment.
@@ -79,10 +79,12 @@ export class Walker {
     this.applyCamera();
   }
 
-  enter(): void {
+  /** `range` is how far you can see, in metres. */
+  enter(range: number): void {
     const frustum = this.scene.camera.frustum as PerspectiveFrustum;
-    this.savedFrustum = { near: frustum.near, fov: frustum.fov! };
+    this.savedFrustum = { near: frustum.near, far: frustum.far, fov: frustum.fov! };
     frustum.near = 0.15;
+    frustum.far = range * 1.1;
     frustum.fov = CesiumMath.toRadians(72);
     this.scene.screenSpaceCameraController.enableInputs = false;
     // Meant for the map: it would lift the camera to the minimum zoom distance.

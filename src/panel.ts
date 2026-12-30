@@ -34,7 +34,7 @@ export function setupPanel(onFilter: (matches: Place[]) => void, onPick: (place:
         const name = Object.assign(document.createElement("strong"), { textContent: p.name });
         const ja = Object.assign(document.createElement("span"), { textContent: p.ja, lang: "ja" });
         const meta = Object.assign(document.createElement("small"), {
-          textContent: `${p.city}, ${p.category.toLowerCase()}${p.plain ? ". Plain buildings, no photos" : ""}`,
+          textContent: `${p.city}, ${p.category.toLowerCase()}`,
         });
         const button = Object.assign(document.createElement("button"), { type: "button", onclick: () => onPick(p) });
         button.append(name, ja, meta);

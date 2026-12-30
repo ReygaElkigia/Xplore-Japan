@@ -16,7 +16,7 @@ export interface TilesetInfo {
 }
 
 /** How far from the player each layer keeps its full detail, in metres. */
-const FULL_DETAIL: Record<TilesetKind, number> = { base: 700, bldg: 260, brid: 220, frn: 130, veg: 200 };
+const FULL_DETAIL: Record<TilesetKind, number> = { base: 260, bldg: 150, brid: 150, frn: 70, veg: 110 };
 /** Phones have far less memory, and a browser tab that uses too much is closed. */
 const SHARE = matchMedia("(pointer: coarse)").matches ? 0.5 : 1;
 /** Screen height over twice the tangent of half the field of view: 900 px at 72 degrees. */
@@ -30,7 +30,6 @@ const CACHE: Record<TilesetKind, number> = { base: 192, bldg: 640, brid: 384, fr
 /** `Cesium3DTile.refine` of tiles whose children take their place. */
 const REPLACE = 1;
 
-const LOAD_WITHIN = 500;
 const UNLOAD_BEYOND = 1500;
 
 interface TilesetInternals {
@@ -139,6 +138,10 @@ export class CityStreamer {
   private readonly failed = new Set<string>();
   private readonly duplicates = new DuplicateFilter();
   private readonly surroundings = new BoundingSphere();
+  /** How far the player can see, in metres. Nothing beyond is loaded. */
+  range = 240;
+  /** More than 1 keeps buildings detailed farther away, for landmarks shown with photos. */
+  detail = 1;
 
   private constructor(
     private readonly scene: Scene,
@@ -158,7 +161,7 @@ export class CityStreamer {
   update(lon: number, lat: number): void {
     for (const info of this.catalog) {
       const d = distanceTo(info.bbox, lon, lat);
-      if (d <= LOAD_WITHIN && !this.active.has(info.id) && !this.failed.has(info.id)) void this.load(info);
+      if (d <= this.range && !this.active.has(info.id) && !this.failed.has(info.id)) void this.load(info);
       else if (d > UNLOAD_BEYOND && this.active.has(info.id)) this.unload(info.id);
     }
   }
@@ -181,7 +184,7 @@ export class CityStreamer {
     if (!on) return;
     scene.preloadFlightCamera = camera;
     this.surroundings.center = camera.positionWC;
-    this.surroundings.radius = LOAD_WITHIN;
+    this.surroundings.radius = this.range;
     scene.preloadFlightCullingVolume = CullingVolume.fromBoundingSphere(this.surroundings, scene.preloadFlightCullingVolume);
   }
 
@@ -209,7 +212,7 @@ export class CityStreamer {
     this.active.set(info.id, entry);
     try {
       const tileset = await Cesium3DTileset.fromUrl(info.url, {
-        maximumScreenSpaceError: (info.error * PIXELS_PER_RADIAN) / (FULL_DETAIL[info.kind] * SHARE),
+        maximumScreenSpaceError: (info.error * PIXELS_PER_RADIAN) / (FULL_DETAIL[info.kind] * SHARE * (info.kind === "bldg" ? this.detail : 1)),
         cacheBytes: CACHE[info.kind] * SHARE * 1024 * 1024,
         maximumCacheOverflowBytes: 256 * SHARE * 1024 * 1024,
         // Each of these saves work by leaving things out at the edges of the view,
