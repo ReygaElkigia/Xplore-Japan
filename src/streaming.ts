@@ -1,4 +1,4 @@
-import { type Cesium3DTile, type Cesium3DTileFeature, Cesium3DTileset, type Scene } from "cesium";
+import { BoundingSphere, type Cesium3DTile, type Cesium3DTileFeature, Cesium3DTileset, CullingVolume, type Scene } from "cesium";
 import { shaderFor } from "./shaders";
 
 /** `base` is the simple version of every building; `bldg` the detailed version of some. */
@@ -16,12 +16,26 @@ export interface TilesetInfo {
 }
 
 /** How far from the player each layer keeps its full detail, in metres. */
-const FULL_DETAIL: Record<TilesetKind, number> = { base: 400, bldg: 300, brid: 200, frn: 120, veg: 200 };
+const FULL_DETAIL: Record<TilesetKind, number> = { base: 700, bldg: 260, brid: 220, frn: 130, veg: 200 };
+/** Phones have far less memory, and a browser tab that uses too much is closed. */
+const SHARE = matchMedia("(pointer: coarse)").matches ? 0.5 : 1;
 /** Screen height over twice the tangent of half the field of view: 900 px at 72 degrees. */
 const PIXELS_PER_RADIAN = 620;
+/**
+ * Megabytes each layer may keep. With less than the surroundings need, tiles are
+ * thrown out and unpacked again without end, which shows as stutter and flicker.
+ */
+const CACHE: Record<TilesetKind, number> = { base: 192, bldg: 640, brid: 384, frn: 192, veg: 192 };
+
+/** `Cesium3DTile.refine` of tiles whose children take their place. */
+const REPLACE = 1;
 
 const LOAD_WITHIN = 500;
 const UNLOAD_BEYOND = 1500;
+
+interface TilesetInternals {
+  _statistics: { numberOfPendingRequests: number; numberOfTilesProcessing: number; numberOfAttemptedRequests: number };
+}
 
 /** Metres from a point to a bounding box; 0 when the point is inside it. */
 function distanceTo([w, s, e, n]: TilesetInfo["bbox"], lon: number, lat: number): number {
@@ -30,16 +44,27 @@ function distanceTo([w, s, e, n]: TilesetInfo["bbox"], lon: number, lat: number)
   return Math.hypot(dx, dy);
 }
 
-/** Hides the simple version of a building while its detailed version is loaded. */
+type Found = [string, Cesium3DTileFeature][];
+
+/**
+ * Hides the simple version of a building while its detailed version is drawn.
+ *
+ * Drawn, not just loaded: coarse tiles leave small buildings out, so a tile with
+ * more detail can be in memory while a coarser one is on screen. Going by what is
+ * loaded made buildings vanish altogether.
+ */
 class DuplicateFilter {
+  /** Detailed tiles that were on screen when last in view. */
+  private readonly drawn = new Set<Cesium3DTile>();
   private readonly detailed = new Map<string, number>();
   private readonly simple = new Map<string, Set<Cesium3DTileFeature>>();
-  private readonly tiles = new Map<Cesium3DTileset, Map<Cesium3DTile, [string, Cesium3DTileFeature][]>>();
+  private readonly tiles = new Map<Cesium3DTileset, Map<Cesium3DTile, Found>>();
 
   watch(tileset: Cesium3DTileset, kind: "base" | "bldg"): void {
     this.tiles.set(tileset, new Map());
     tileset.tileLoad.addEventListener((tile: Cesium3DTile) => this.add(tileset, tile, kind));
     tileset.tileUnload.addEventListener((tile: Cesium3DTile) => this.remove(tileset, tile, kind));
+    if (kind === "bldg") tileset.tileVisible.addEventListener((tile: Cesium3DTile) => this.draw(tileset, tile));
   }
 
   forget(tileset: Cesium3DTileset, kind: "base" | "bldg"): void {
@@ -49,40 +74,59 @@ class DuplicateFilter {
 
   private add(tileset: Cesium3DTileset, tile: Cesium3DTile, kind: "base" | "bldg"): void {
     const { content } = tile;
-    const found: [string, Cesium3DTileFeature][] = [];
+    const found: Found = [];
     for (let i = 0; i < content.featuresLength; i++) {
       const feature = content.getFeature(i);
       const id = feature.getProperty("gml_id") as string | undefined;
       if (id) found.push([id, feature]);
     }
     this.tiles.get(tileset)?.set(tile, found);
+    if (kind !== "base") return;
     for (const [id, feature] of found) {
-      if (kind === "base") {
-        if (!this.simple.has(id)) this.simple.set(id, new Set());
-        this.simple.get(id)!.add(feature);
-        if (this.detailed.has(id)) feature.show = false;
-      } else {
-        const count = this.detailed.get(id) ?? 0;
-        this.detailed.set(id, count + 1);
-        if (count === 0) this.simple.get(id)?.forEach((f) => (f.show = false));
+      if (!this.simple.has(id)) this.simple.set(id, new Set());
+      this.simple.get(id)!.add(feature);
+      if (this.detailed.has(id)) feature.show = false;
+    }
+  }
+
+  /** Called every frame for each detailed tile on screen. */
+  private draw(tileset: Cesium3DTileset, tile: Cesium3DTile): void {
+    if (this.drawn.has(tile)) return;
+    const found = this.tiles.get(tileset)?.get(tile);
+    if (!found) return;
+    this.drawn.add(tile);
+    for (const [id] of found) {
+      const count = this.detailed.get(id) ?? 0;
+      this.detailed.set(id, count + 1);
+      if (count === 0) this.simple.get(id)?.forEach((f) => (f.show = false));
+    }
+    // It took the place of a coarser tile, or of the finer ones below it.
+    for (let up = tile.parent; up; up = up.parent) if (up.refine === REPLACE) this.undraw(tileset, up);
+    if (tile.refine !== REPLACE) return;
+    for (const other of [...this.drawn])
+      for (let up = other.parent; up; up = up.parent) if (up === tile) this.undraw(tileset, other);
+  }
+
+  private undraw(tileset: Cesium3DTileset, tile: Cesium3DTile): void {
+    if (!this.drawn.delete(tile)) return;
+    for (const [id] of this.tiles.get(tileset)?.get(tile) ?? []) {
+      const count = this.detailed.get(id)! - 1;
+      if (count > 0) this.detailed.set(id, count);
+      else {
+        this.detailed.delete(id);
+        this.simple.get(id)?.forEach((f) => (f.show = true));
       }
     }
   }
 
   private remove(tileset: Cesium3DTileset, tile: Cesium3DTile, kind: "base" | "bldg"): void {
     const tiles = this.tiles.get(tileset);
-    for (const [id, feature] of tiles?.get(tile) ?? []) {
-      if (kind === "base") {
+    if (kind === "bldg") this.undraw(tileset, tile);
+    else {
+      for (const [id, feature] of tiles?.get(tile) ?? []) {
         const features = this.simple.get(id);
         features?.delete(feature);
         if (features?.size === 0) this.simple.delete(id);
-      } else {
-        const count = this.detailed.get(id)! - 1;
-        if (count > 0) this.detailed.set(id, count);
-        else {
-          this.detailed.delete(id);
-          this.simple.get(id)?.forEach((f) => (f.show = true));
-        }
       }
     }
     tiles?.delete(tile);
@@ -94,6 +138,7 @@ export class CityStreamer {
   private readonly active = new Map<string, { info: TilesetInfo; tileset: Cesium3DTileset | null }>();
   private readonly failed = new Set<string>();
   private readonly duplicates = new DuplicateFilter();
+  private readonly surroundings = new BoundingSphere();
 
   private constructor(
     private readonly scene: Scene,
@@ -123,6 +168,33 @@ export class CityStreamer {
     this.failed.clear();
   }
 
+  /**
+   * Also loads what is behind and beside the player, so that turning around
+   * never shows a half-built street.
+   */
+  lookAround(on: boolean): void {
+    const { scene } = this;
+    const { camera } = scene;
+    // Cesium has a pass that loads tiles for where a camera flight will end. It
+    // takes any volume, so it gets everything around the player.
+    camera.canPreloadFlight = () => on;
+    if (!on) return;
+    scene.preloadFlightCamera = camera;
+    this.surroundings.center = camera.positionWC;
+    this.surroundings.radius = LOAD_WITHIN;
+    scene.preloadFlightCullingVolume = CullingVolume.fromBoundingSphere(this.surroundings, scene.preloadFlightCullingVolume);
+  }
+
+  /** How many files are still to be fetched or unpacked. */
+  get pending(): number {
+    let n = 0;
+    for (const { tileset } of this.active.values()) {
+      const s = (tileset as unknown as TilesetInternals | null)?._statistics;
+      n += s ? s.numberOfPendingRequests + s.numberOfTilesProcessing + s.numberOfAttemptedRequests : 5;
+    }
+    return n;
+  }
+
   /** True once everything needed for the current view has arrived. */
   get ready(): boolean {
     return [...this.active.values()].every(({ tileset }) => tileset?.tilesLoaded);
@@ -137,11 +209,14 @@ export class CityStreamer {
     this.active.set(info.id, entry);
     try {
       const tileset = await Cesium3DTileset.fromUrl(info.url, {
-        maximumScreenSpaceError: (info.error * PIXELS_PER_RADIAN) / FULL_DETAIL[info.kind],
-        cacheBytes: (info.kind === "bldg" ? 384 : 64) * 1024 * 1024,
-        maximumCacheOverflowBytes: (info.kind === "bldg" ? 512 : 192) * 1024 * 1024,
-        // Facades are viewed from both sides at street level.
-        backFaceCulling: false,
+        maximumScreenSpaceError: (info.error * PIXELS_PER_RADIAN) / (FULL_DETAIL[info.kind] * SHARE),
+        cacheBytes: CACHE[info.kind] * SHARE * 1024 * 1024,
+        maximumCacheOverflowBytes: 256 * SHARE * 1024 * 1024,
+        // Each of these saves work by leaving things out at the edges of the view,
+        // in the distance or while moving. On foot that shows as buildings popping in.
+        foveatedScreenSpaceError: false,
+        dynamicScreenSpaceError: false,
+        cullRequestsWhileMoving: false,
       });
       tileset.customShader = shaderFor(info.kind);
       // The player may have left, or left and come back, in the meantime.

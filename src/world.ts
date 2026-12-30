@@ -1,11 +1,9 @@
 import {
   Cartesian2,
-  Cartesian3,
   CesiumTerrainProvider,
   CesiumWidget,
   Color,
   Credit,
-  DirectionalLight,
   DiscardMissingTileImagePolicy,
   ImageryLayer,
   JulianDate,
@@ -79,19 +77,29 @@ export async function createWorld(container: HTMLElement, credits: HTMLElement):
   // The Kyoto photos in this set are infrared, with red trees. Use GSI's there.
   streetImagery.cutoutRectangle = Rectangle.fromDegrees(135.55, 34.87, 135.88, 35.33);
 
+  // Every pixel of the screen, also when Windows scales the desktop to 125%.
+  widget.useBrowserRecommendedResolution = false;
   const { scene, clock } = widget;
-  // Late morning in Japan, so facades are lit and shadows stay short.
-  clock.currentTime = JulianDate.fromIso8601("2026-04-10T01:30:00Z");
+  // A spring morning in Japan: high enough to reach the streets, low enough for shadows.
+  clock.currentTime = JulianDate.fromIso8601("2026-04-10T00:20:00Z");
   clock.shouldAnimate = false;
   scene.globe.baseColor = Color.fromCssColorString("#bebebe");
   scene.globe.depthTestAgainstTerrain = true;
-  // Slightly coarser hills in the distance, so the ground nearby arrives sooner.
-  scene.globe.maximumScreenSpaceError = 3;
+  // Keeps the ground behind the player, instead of fetching it again on every turn.
+  scene.globe.tileCacheSize = 1200;
   scene.screenSpaceCameraController.enableCollisionDetection = true;
   scene.screenSpaceCameraController.minimumZoomDistance = 150;
-  scene.light = new DirectionalLight({
-    direction: Cartesian3.normalize(new Cartesian3(0.62, -0.1, -0.78), new Cartesian3()),
-    intensity: 2.2,
-  });
+  // The air on foot has its own look, see atmosphere.ts.
+  scene.fog.renderable = false;
+  // Still used to draw the ground coarser far away, where haze hides it.
+  scene.fog.density = 0.003;
+  scene.fog.screenSpaceErrorFactor = 6;
+  const { shadowMap } = scene;
+  shadowMap.enabled = false;
+  shadowMap.softShadows = true;
+  shadowMap.size = 2048;
+  shadowMap.maximumDistance = 220;
+  shadowMap.darkness = 0;
+  shadowMap.fadingEnabled = false;
   return { widget, streetImagery, overview, satellite };
 }

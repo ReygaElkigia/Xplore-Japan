@@ -74,6 +74,11 @@ export class Walker {
     this.applyCamera();
   }
 
+  face(heading: number): void {
+    this.yaw = CesiumMath.toRadians(heading);
+    this.applyCamera();
+  }
+
   enter(): void {
     const frustum = this.scene.camera.frustum as PerspectiveFrustum;
     this.savedFrustum = { near: frustum.near, fov: frustum.fov! };

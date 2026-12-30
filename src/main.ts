@@ -10,15 +10,17 @@ import {
   ScreenSpaceEventType,
   SceneTransforms,
 } from "cesium";
+import { Atmosphere } from "./atmosphere";
 import { WalkInput } from "./input";
 import { Markers } from "./markers";
 import { Minimap } from "./minimap";
 import { setupPanel } from "./panel";
 import { type Place, PLACES } from "./places";
+import { castSunShadows } from "./shaders";
 import { CityStreamer } from "./streaming";
 import { AdaptiveQuality } from "./quality";
 import { Walker } from "./walker";
-import { limitTextureSize } from "./textures";
+import { prepareTextures } from "./textures";
 import { createWorld } from "./world";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -35,16 +37,20 @@ interface Destination {
 }
 
 async function start(): Promise<void> {
-  limitTextureSize();
+  prepareTextures();
+  castSunShadows();
   const { widget, streetImagery, overview, satellite } = await createWorld($("view"), $("credits"));
   const { scene, camera } = widget;
+  // Without this the picture would just freeze.
+  scene.renderError.addEventListener((_: unknown, err: unknown) => fail(err));
   const city = await CityStreamer.create(scene);
   const input = new WalkInput(scene.canvas, $("stick"));
   const walker = new Walker(scene, input);
-  const quality = new AdaptiveQuality(widget);
+  const atmosphere = new Atmosphere(scene);
+  const quality = new AdaptiveQuality(widget, atmosphere);
   const minimap = new Minimap($("minimap"), $("compass"));
   const markers = new Markers(scene, $("markers"), (p) => go(p));
-  if (import.meta.env.DEV) Object.assign(window, { xplore: { scene, city, walker } });
+  if (import.meta.env.DEV) Object.assign(window, { xplore: { scene, city, walker, atmosphere, widget } });
   let trip = 0; // Goes up with every trip, so a cancelled one knows to stop.
 
   const mode = () => document.body.dataset.mode as "map" | "travel" | "walk";
@@ -67,7 +73,9 @@ async function start(): Promise<void> {
 
   const showMap = (lon?: number, lat?: number) => {
     trip++;
-    if (mode() === "walk") walker.exit();
+    walker.exit();
+    atmosphere.exit();
+    quality.sharp();
     scene.screenSpaceCameraController.enableInputs = true;
     city.clear();
     setMode("map");
@@ -83,39 +91,50 @@ async function start(): Promise<void> {
     const cancelled = () => mine !== trip;
     setMode("travel");
     $("loading-title").textContent = place ? `On the way to ${place.name}` : "On the way";
-    $("loading-note").textContent = "Finding the ground";
+    $("loading-ja").textContent = place?.ja ?? "";
+    $("loading-start").hidden = true;
+    progress(0, "Finding the ground");
     $("loading-cancel").focus();
     scene.screenSpaceCameraController.enableInputs = false;
 
+    // Leave the map at once, so that it stops asking for tiles of all Japan.
+    camera.cancelFlight();
+    camera.setView({ destination: Cartesian3.fromDegrees(lon, lat, 2_000), orientation: { heading: 0, pitch: -Math.PI / 2, roll: 0 } });
+    city.update(lon, lat);
     const spots = await sampleTerrainMostDetailed(scene.terrainProvider, Walker.spotsAround(lon, lat), true);
     if (cancelled()) return;
-    const groundHeight = spots[0].height;
+    let startNow = false;
+    $("loading-start").onclick = () => (startNow = true);
+    const slow = setTimeout(() => mine === trip && ($("loading-start").hidden = false), 30_000);
+    const stop = () => cancelled() || startNow;
 
-    city.update(lon, lat);
-    $("loading-note").textContent = "Loading the city";
-    await new Promise<void>((done) =>
-      camera.flyTo({
-        destination: Cartesian3.fromDegrees(lon, lat, groundHeight + 350),
-        orientation: { heading: 0, pitch: -Math.PI / 2, roll: 0 },
-        duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 3,
-        complete: done,
-        cancel: done,
-      }),
-    );
-    await settled(8_000, cancelled);
-    if (cancelled()) return;
-
-    // Start on open ground, then wait again for the street-level view to sharpen.
+    // First load the city around the exact point, in all directions at once.
     walker.enter();
+    walker.place(lon, lat, spots[0].height, heading);
+    // Nobody sees these frames, and the graphics chip is needed for unpacking
+    // photos. Which tiles get loaded does not depend on the resolution.
+    widget.resolutionScale = 0.15;
+    await settled(0, 0.6, "Loading the city", 60_000, stop);
+    // After a cancel the map is back, and must keep its own camera and light.
+    if (cancelled()) return clearTimeout(slow);
+    // Now it is clear which spots have open sky. Look in every direction from
+    // there, so that nothing is left to appear once you start walking.
     walker.placeInOpen(spots, heading);
-    $("loading-note").textContent = "Adding street detail";
-    await settled(12_000, cancelled, 25_000);
-    if (cancelled()) {
-      walker.exit();
-      return;
-    }
-
     walker.faceOpenView();
+    const facing = walker.heading;
+    atmosphere.enter(camera.positionWC);
+    for (let i = 1; i <= 4; i++) {
+      walker.face(facing + i * 90);
+      await settled(0.5 + i * 0.1, 0.6 + i * 0.1, "Adding street detail", 15_000, stop);
+      if (cancelled()) return clearTimeout(slow);
+    }
+    walker.face(facing);
+    clearTimeout(slow);
+    if (cancelled()) return;
+    quality.reset();
+    // The first frames compile the shaders for the full picture.
+    await wait(400);
+    if (cancelled()) return;
 
     $("place-name").textContent = place?.name ?? "Your own route";
     $("place-ja").textContent = place?.ja ?? "";
@@ -126,19 +145,24 @@ async function start(): Promise<void> {
     scene.canvas.focus();
   }
 
-  /**
-   * Waits until the view has finished loading, or the time is up. The ground may
-   * get longer than the city: missing facades are fine, a hole underfoot is not.
-   */
-  async function settled(limit: number, cancelled: () => boolean, groundLimit = limit): Promise<void> {
+  const progress = (share: number, note: string) => {
+    $("loading-note").textContent = note;
+    $<HTMLProgressElement>("loading-bar").value = share;
+  };
+
+  /** Waits until everything in view has arrived, while the bar goes from one share to the next. */
+  async function settled(from: number, to: number, note: string, limit: number, stop: () => boolean): Promise<void> {
     const start = performance.now();
+    let most = 1;
+    let done = 0;
     let calm = 0;
-    while (calm < 3 && !cancelled()) {
-      await wait(200);
-      const elapsed = performance.now() - start;
-      const cityDone = city.ready || elapsed > limit;
-      const groundDone = scene.globe.tilesLoaded || elapsed > groundLimit;
-      calm = cityDone && groundDone ? calm + 1 : 0;
+    while (calm < 4 && !stop() && performance.now() - start < limit) {
+      await wait(80);
+      const left = city.pending + (scene.globe.tilesLoaded ? 0 : 3);
+      most = Math.max(most, left);
+      done = Math.max(done, 1 - left / most);
+      if (!stop()) progress(from + (to - from) * done, note);
+      calm = left === 0 && city.ready ? calm + 1 : 0;
     }
   }
 
@@ -152,7 +176,6 @@ async function start(): Promise<void> {
   setupPanel((matches) => markers.show(matches), travel);
   $("leave").onclick = () => showMap(walker.lon, walker.lat);
   $("loading-cancel").onclick = () => {
-    camera.cancelFlight();
     showMap();
   };
   $("zoom-in").onclick = () => camera.zoomIn(camera.positionCartographic.height * 0.4);
@@ -176,6 +199,8 @@ async function start(): Promise<void> {
     if (e.key === "Escape") $("drop").hidden = true;
   });
 
+  quality.sharp();
+
   // One loop for everything that follows the camera.
   let last = performance.now();
   let slowTick = 0;
@@ -193,6 +218,8 @@ async function start(): Promise<void> {
     const now = performance.now();
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
+    atmosphere.update();
+    city.lookAround(mode() !== "map");
     if (mode() === "walk") {
       walker.update(dt);
       quality.update(dt);
@@ -225,14 +252,17 @@ async function start(): Promise<void> {
   }
 }
 
-start().catch((err) => {
+function fail(err: unknown): void {
   console.error(err);
+  if (document.getElementById("fatal")) return;
   const box = document.createElement("div");
   box.id = "fatal";
   box.setAttribute("role", "alert");
   const text = document.createElement("p");
-  text.textContent = "The 3D map could not start. Check your connection, and that your browser has WebGL turned on.";
+  text.textContent = "The 3D map stopped working. Check your connection, and that your browser has WebGL turned on.";
   const retry = Object.assign(document.createElement("button"), { className: "button", textContent: "Try again", onclick: () => location.reload() });
   box.append(text, retry);
   document.body.append(box);
-});
+}
+
+start().catch(fail);

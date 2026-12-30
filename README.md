@@ -29,6 +29,7 @@ npm run dev
 - Detail varies by city. PLATEAU covers about 260 municipalities in detail. Buildings without photos in the data get generic windows, which are not real.
 - Facade photos were taken from aircraft, so signs and shopfronts at eye level can be blurry.
 - PLATEAU's streaming service is run as a trial, without a guarantee that it stays available.
+- Most laptops with two graphics chips run browsers on the slower one. On Windows, set your browser to "High performance" under Settings > System > Display > Graphics for a sharper picture.
 
 ## Code
 
@@ -37,7 +38,10 @@ npm run dev
 | `src/places.ts` | The places in the list. Add new ones here |
 | `src/walker.ts` | Walking, gravity and collisions |
 | `src/streaming.ts` | Loads and unloads city data around the player |
-| `src/shaders.ts` | Lighting, and windows for buildings without photos |
+| `src/textures.ts`, `src/compress.worker.ts` | Compress facade photos for the graphics chip, so they stay sharp and fit in memory |
+| `src/shaders.ts` | Sunlight and shadows on the city, and windows for buildings without photos |
+| `src/atmosphere.ts` | Sky, clouds, haze, contact shadows and asphalt |
+| `src/quality.ts` | Lowers resolution and effects when frames take too long |
 | `src/world.ts` | Globe, terrain and imagery |
 | `src/main.ts` | Connects the map, travel and walking |
 | `scripts/build-catalog.mjs` | Rebuilds `public/data/tilesets.json` with `npm run catalog` |

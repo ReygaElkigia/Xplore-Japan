@@ -72,9 +72,14 @@
     <div id="loading" role="status" hidden>
       <div class="sign">
         <p id="loading-title"></p>
+        <p id="loading-ja" lang="ja"></p>
+        <progress id="loading-bar" max="1" value="0" aria-label="Loading"></progress>
         <p id="loading-note"></p>
       </div>
-      <button type="button" id="loading-cancel" class="button">Cancel</button>
+      <div class="actions">
+        <button type="button" id="loading-start" class="button" hidden>Start now</button>
+        <button type="button" id="loading-cancel" class="button quiet">Cancel</button>
+      </div>
     </div>
 
     <div id="credits"></div>
