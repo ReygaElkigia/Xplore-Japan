@@ -1,6 +1,7 @@
 import { avenueOf, isSouthern, randomAt } from "./avenue";
 import { lightsAt } from "./climate";
 import { type Crown, crownsOn } from "./crowns";
+import { Footprints, MARGIN } from "./footprints";
 import { kiosksNear } from "./kiosks";
 import { castleAt, crowdOn, GSI, isUnpaved, latOf, lonOf, MAP, mapTile, metresPerDegree, onLot, pavementOf, type Point, raisedAt, remember, xOf, yOf } from "./map-data";
 import { Mesh, type P2, type Parted } from "./mesh";
@@ -153,14 +154,23 @@ const plantsIn = remember(60, async (_, px, py): Promise<Planted | null> => {
   return { plants: plants.map((plant, i) => ({ ...plant, z: level(plant, heights.subarray(i * 3, i * 3 + 3)) + up(plant.at) })), lon, lat, height: middle[0] };
 });
 
-/** Everything that grows in a square: every tree in full, or all of them in a simple shape for far away. */
-export async function grow({ x, y }: Square, far: boolean): Promise<Wood | null> {
+/**
+ * Everything that grows in a square: every tree in full, or all of them in a simple shape for far away. The
+ * `walls` are those of the 3D city around, see `CityStreamer.wallsAround`.
+ */
+export async function grow({ x, y }: Square, far: boolean, walls?: Float32Array): Promise<Wood | null> {
   const found = await plantsIn(0, x, y);
   if (!found) return null;
+  const { lon, lat, height } = found;
+  const metres = metresPerDegree(lat);
+  const real = await Footprints.of(walls, lon, lat, ((lonOf(1 / PARTS) - lonOf(0)) / 2) * metres[0] + MARGIN, metres);
   const m = new Mesh();
   const solids: number[] = [];
-  for (const { at, name, wide, room, lit, z } of found.plants) {
+  for (const { at, name, wide, room: most, lit, z } of found.plants) {
     const r = randomAt(at[0] + 17, at[1] - 5);
+    // Neither does a trunk stand in a wall, nor do branches reach through one.
+    if (real?.blocks(...at, name === "bush" ? wide * 0.7 : 0.7)) continue;
+    const room = Math.min(most, Math.max(0.9, (real?.nearest(...at, 7)?.far ?? 10) * 0.9));
     m.together(at[0], at[1], () =>
       m.at(at[0], at[1], z, r() * 6, () => {
         if (name === "bush") bush(m, r, wide, far);
@@ -169,6 +179,5 @@ export async function grow({ x, y }: Square, far: boolean): Promise<Wood | null>
     );
     solids.push(...at, name === "bush" ? wide * 0.5 : 0.3);
   }
-  const { lon, lat, height } = found;
-  return { model: m.toParts(GROUP), lon, lat, height, solids };
+  return m.triangles ? { model: m.toParts(GROUP), lon, lat, height, solids } : null;
 }

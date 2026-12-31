@@ -41,3 +41,21 @@ export function widthOf(rings: P2[][]): number {
   });
   return area / (edge || 1);
 }
+
+/** Cuts a triangle at some height: both ends of the line, seen from above, and the way out of the house. */
+export function lineAt(t: ArrayLike<number>, i: number, z: number): [ax: number, ay: number, bx: number, by: number, nx: number, ny: number] | undefined {
+  const cross: number[] = [];
+  for (let k = 0; k < 3 && cross.length < 4; k++) {
+    const [a, b] = [i + k * 3, i + ((k + 1) % 3) * 3];
+    const [za, zb] = [t[a + 2] - z, t[b + 2] - z];
+    if (za >= 0 === zb >= 0) continue;
+    const f = za / (za - zb);
+    cross.push(t[a] + (t[b] - t[a]) * f, t[a + 1] + (t[b + 1] - t[a + 1]) * f);
+  }
+  if (cross.length < 4) return;
+  const [ux, uy, uz] = [t[i + 3] - t[i], t[i + 4] - t[i + 1], t[i + 5] - t[i + 2]];
+  const [vx, vy, vz] = [t[i + 6] - t[i], t[i + 7] - t[i + 1], t[i + 8] - t[i + 2]];
+  const [nx, ny] = [uy * vz - uz * vy, uz * vx - ux * vz];
+  const l = Math.hypot(nx, ny) || 1;
+  return [cross[0], cross[1], cross[2], cross[3], nx / l, ny / l];
+}

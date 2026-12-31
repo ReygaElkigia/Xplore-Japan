@@ -34,6 +34,8 @@ interface Walker extends Stroller {
   /** Seconds that they have not got ahead although they want to, and metres per second that they do. */
   stuck: number;
   went: number;
+  /** Seconds for which they are looked after at every step, since they came too close to a wall. */
+  tight: number;
   leaves: boolean;
   /** Metres that they walk to the left of the middle of their walk, and how far to either side there is room for them. */
   side: number;
@@ -94,6 +96,11 @@ function spotOn({ line, length }: Walk, forward: boolean, s: number): Spot {
  */
 export type Gap = (spot: Spot, walk: Walk) => [low: number, high: number] | undefined;
 
+/** Metres east and north that somebody at a spot has to step aside so as not to touch a wall, or nothing. */
+export type Aside = (x: number, y: number, z: number) => [number, number] | undefined;
+/** How many times a second everybody is looked after in this way. */
+const LOOKED = 7;
+
 /** What things on the pavement leave of such a gap. */
 function past([low, high]: [low: number, high: number], [x, y, , ux, uy]: Spot, blocks: Block[]): [low: number, high: number] {
   for (const { at, turn, long, wide, pass } of blocks) {
@@ -135,20 +142,24 @@ export class Strollers {
   private measured: [x: number, y: number, busy: number] = [Infinity, 0, 0];
   /** Things that stand on the pavement, as x, y and radius, by the square they are in. */
   private readonly solids = new Map<number, number[]>();
+  /** The same for each part of the city that told of them. */
+  private readonly told = new Map<string, ArrayLike<number>>();
   /** Everybody who is there, by the square they are in. */
   private readonly cells = new Map<number, Walker[]>();
   /** What the houses leave of each walk, for every metre of it. */
-  private readonly gaps = new WeakMap<Walk, Float32Array>();
+  private gaps = new WeakMap<Walk, Float32Array>();
   private time = 0;
   private turn = 0;
+  private looked = 0;
 
   constructor(
     people: Person[],
     private readonly gap: Gap = () => undefined,
+    private readonly aside: Aside = () => undefined,
     private readonly random: () => number = Math.random,
   ) {
     const r = this.random;
-    this.people = people.map(({ pace }) => ({ pace, out: true, x: 0, y: 0, z: 0, heading: 0, speed: 0, doing: "walk", look: 0, nod: 0, share: 0, step: { walk: 0, forward: true }, s: 0, aim: 0, habit: clamp(0.15 + (r() * 2 - 1) * 1.1, -1, 1), goal: r() * TURN, beside: 0, behind: 0, friends: [], pause: 0, soon: 20 + r() * 160, stuck: 0, went: 1, leaves: false, side: 0, free: [-9, 9], own: r(), vx: 0, vy: 0 }));
+    this.people = people.map(({ pace }) => ({ pace, out: true, x: 0, y: 0, z: 0, heading: 0, speed: 0, doing: "walk", look: 0, nod: 0, share: 0, step: { walk: 0, forward: true }, s: 0, aim: 0, habit: clamp(0.15 + (r() * 2 - 1) * 1.1, -1, 1), goal: r() * TURN, beside: 0, behind: 0, friends: [], pause: 0, soon: 20 + r() * 160, stuck: 0, went: 1, tight: 0, leaves: false, side: 0, free: [-9, 9], own: r(), vx: 0, vy: 0 }));
     // Many are with somebody. Children never go alone.
     const free = new Set(people.keys());
     const take = (i: number, fits: (p: Person) => boolean) => [...free].find((j) => j !== i && fits(people[j]));
@@ -186,8 +197,15 @@ export class Strollers {
     }
   }
 
-  /** Says what stands on the pavements of one square, as x, y and radius. */
-  avoid(solids: ArrayLike<number>): void {
+  /** Says what stands on the pavements of one part of the city, as x, y and radius. That takes the place of what was said before. */
+  avoid(name: string, solids: ArrayLike<number>): void {
+    const again = this.told.has(name);
+    this.told.set(name, solids);
+    if (!again) return this.add(solids);
+    this.solids.clear();
+    for (const all of this.told.values()) this.add(all);
+  }
+  private add(solids: ArrayLike<number>): void {
     for (let i = 0; i < solids.length; i += 3) {
       const key = cellOf(solids[i], solids[i + 1]);
       const list = this.solids.get(key);
@@ -196,10 +214,16 @@ export class Strollers {
     }
   }
 
+  /** Looks anew where the houses leave room, since there are more of them now. */
+  measureAgain(): void {
+    this.gaps = new WeakMap();
+  }
+
   clear(): void {
     for (const one of this.people) one.out = true;
     this.ways = NOWHERE;
     this.solids.clear();
+    this.told.clear();
   }
 
   /** From where to where one can stand at one spot of a walk, seen in the direction one goes. Undefined where that is not known, or behind its end. */
@@ -213,11 +237,13 @@ export class Strollers {
     let [from, to] = [list[2 * at], list[2 * at + 1]];
     if (Number.isNaN(from)) {
       const spot = spotOn(walk, true, at);
-      const known = walk.over ? undefined : this.gap(spot, walk);
+      // No house stands on the road that a walk leads over.
+      const onRoad = !!walk.over && at > walk.over.from - 1 && at < walk.over.to + 1;
+      const known = onRoad ? undefined : this.gap(spot, walk);
       if (!known && !blocks.length) return;
-      const most = walk.room + (walk.over ? 3 : 1);
+      const most = walk.room + (onRoad ? 3 : 1);
       [from, to] = known && known[0] > known[1] ? known : past(known ?? [-most, most], spot, blocks);
-      if (known || walk.over) list.set([from, to], 2 * at);
+      if (known || onRoad) list.set([from, to], 2 * at);
     }
     return forward ? [from, to] : [-to, -from];
   }
@@ -229,23 +255,26 @@ export class Strollers {
   private limits(walk: Walk, forward: boolean, s: number, next?: Step): [low: number, high: number] {
     let [low, high] = [-Infinity, Infinity];
     const { blocks, walks } = this.ways;
-    if (walk.over && !blocks.length) return [low, high];
+    if (walk.over && !walk.much && !blocks.length) return [low, high];
     let then = next && walks[next.walk];
     if (next && then) {
       // To the side is not the same any more behind a sharp bend.
       const [[, , , ux, uy], [, , , vx, vy]] = [spotOn(walk, forward, walk.length), spotOn(then, next.forward, 0)];
       if (ux * vx + uy * vy < 0.3) then = undefined;
     }
+    let last: [low: number, high: number] | undefined;
     for (let ahead = 0; ahead < 5; ahead++) {
       const beyond = s + ahead - walk.length;
       if (beyond > 0 && !then) break;
       const found = beyond > 0 ? this.gapAt(then!, next!.forward, beyond) : this.gapAt(walk, forward, s + ahead);
       if (!found) break;
       const [a, b] = found;
-      if (a > b) {
+      // Nor does one get on where the gap is somewhere else after one step.
+      if (a > b || (last && Math.max(last[0], a) > Math.min(last[1], b))) {
         if (beyond > 0) break;
-        return found;
+        return [1, -1];
       }
+      last = found;
       // What comes next must not lead away from where one can stand now.
       if (Math.max(low, a) > Math.min(high, b)) break;
       [low, high] = [Math.max(low, a), Math.min(high, b)];
@@ -318,6 +347,42 @@ export class Strollers {
     }
     this.dodge(dt, cars);
     this.part(dt, player);
+    this.slipPast(dt);
+    // Around the corner of a house, the shortest way may lead through it.
+    const many = Math.ceil(people.length * Math.min(1, dt * LOOKED));
+    for (const [i, one] of people.entries()) {
+      const due = (i - this.looked + people.length) % people.length < many;
+      one.tight -= dt;
+      if (one.out || (!due && one.tight < 0) || Math.abs(one.x - watcher.x) + Math.abs(one.y - watcher.y) > 60) continue;
+      const move = this.aside(one.x, one.y, one.z);
+      if (move) [one.x, one.y, one.tight] = [one.x + move[0], one.y + move[1], 0.6];
+    }
+    this.looked = (this.looked + many) % people.length;
+  }
+
+  /** Nobody walks through a pole or a bicycle. They slip past it, or make room for it where they stand. */
+  private slipPast(dt: number): void {
+    for (const one of this.people) {
+      if (one.out) continue;
+      for (let i = -1; i < 2; i++)
+        for (let j = -1; j < 2; j++) {
+          const list = this.solids.get(cellOf(one.x + i * CELL, one.y + j * CELL));
+          if (list)
+            for (let k = 0; k < list.length; k += 3) {
+              const [dx, dy, need] = [one.x - list[k], one.y - list[k + 1], list[k + 2] + 0.2];
+              if (Math.abs(dx) > need || Math.abs(dy) > need) continue;
+              const far = Math.hypot(dx, dy);
+              if (far > need) continue;
+              const [ux, uy] = far > 0.02 ? [dx / far, dy / far] : [-Math.sin(one.heading), Math.cos(one.heading)];
+              const step = Math.min(1.8, (need - far) * 12) * dt;
+              const [hx, hy] = [Math.cos(one.heading), Math.sin(one.heading)];
+              // To the side on which they pass it anyway.
+              const slip = one.speed > 0.1 && hx * ux + hy * uy < -0.2 ? step * 1.2 * (hy * ux - hx * uy < 0 ? -1 : 1) : 0;
+              one.x += ux * step - uy * slip;
+              one.y += uy * step + ux * slip;
+            }
+        }
+    }
   }
 
   /** Everybody whom cars have to look out for. */
@@ -377,11 +442,11 @@ export class Strollers {
   private part(dt: number, player: Body): void {
     for (const a of this.people) {
       if (a.out) continue;
-      // They make room for the player.
+      // They make room for the player, who would else look into their face from a hand's width away.
       const [px, py] = [a.x - player.x, a.y - player.y];
       const close = Math.hypot(px, py);
-      if (close < 0.62) {
-        const step = Math.min(1.6, (0.62 - close) * 9) * dt;
+      if (close < 1.05) {
+        const step = Math.min(1.6, (1.05 - close) * (close < 0.62 ? 9 : 4)) * dt;
         const [ux, uy] = close < 0.03 ? [-Math.sin(a.heading), Math.cos(a.heading)] : [px / close, py / close];
         a.x += ux * step;
         a.y += uy * step;
@@ -466,7 +531,8 @@ export class Strollers {
       let weight = next.over && !next.much ? (next.over.signal ? (walkTime(next.over.signal, this.time) > 6 ? 0.8 : 0.25) : 0.45) : 0.12 + Math.sqrt(this.busyOn(next));
       weight *= Math.exp(1.9 * Math.cos(Math.atan2(uy, ux) - one.goal));
       // A house stands there, or where it leads to.
-      const [low, high] = (next.over && this.gap(spotOn(next, ahead, next.length), next)) || this.limits(next, ahead, 0);
+      const end = next.over && this.gap(spotOn(next, ahead, next.length), next);
+      const [low, high] = end && end[0] > end[1] ? end : this.limits(next, ahead, 0);
       if (low > high) weight = 1e-5;
       return [[{ walk: i, forward: ahead }, weight]];
     });
@@ -709,7 +775,7 @@ export class Strollers {
       if (other === one || other.with === one || (one.with && (other === one.with || other.with === one.with))) continue;
       if (Math.abs(other.x - x) < 5 && Math.abs(other.y - y) < 5) near.push(other.x, other.y, other.vx, other.vy, ROOM);
     }
-    if (Math.abs(player.x - x) < 6 && Math.abs(player.y - y) < 6) near.push(player.x, player.y, player.vx, player.vy, 0.8);
+    if (Math.abs(player.x - x) < 6 && Math.abs(player.y - y) < 6) near.push(player.x, player.y, player.vx, player.vy, 1.1);
     // Nobody walks through a car that stands in the way. Those that drive let people pass.
     for (const { out, x: u, y: v, heading, speed, size } of cars) {
       if (out || speed > 1.2 || Math.abs(u - x) > 7 || Math.abs(v - y) > 7) continue;

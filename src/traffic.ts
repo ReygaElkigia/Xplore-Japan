@@ -1,5 +1,5 @@
-import type { Lane, Net } from "./net";
-import { PER_SPOT } from "./net";
+import { BIG, type Column, type Lane, lanesOf, NEEDS, PER_SPOT } from "./lanes";
+import type { Net, Node } from "./net";
 import { carsSee, type Signal } from "./signals";
 
 /** Measures of a kind of car, in metres. */
@@ -95,8 +95,6 @@ interface Driver extends Car {
 }
 
 const PER_POINT = 5;
-/** Half of the narrowest street for buses. */
-const BIG = 5;
 const COMFORT = 2.1;
 
 /** Whether houses hide one spot from another. */
@@ -113,16 +111,6 @@ export function hidden(walls: Float32Array, ax: number, ay: number, bx: number, 
   }
   return false;
 }
-
-/** How many lanes a street has in each direction, how wide they are, and whether two cars can pass at all. */
-export function lanesOf(lane: Lane): { count: number; wide: number; both: boolean } {
-  const { half, middle } = lane;
-  const usable = half - firstOf(lane) - (half >= 2.2 ? 0.7 : 0.3);
-  const count = Math.max(1, Math.floor((half - middle) / 3.1));
-  return { count, wide: usable / count, both: half >= 2.75 };
-}
-/** Metres from the middle of a street to where its lanes begin, as in road-paint.ts. */
-const firstOf = ({ middle }: Lane) => (middle ? middle + 0.3 : 0);
 
 /** Cars for each metre of a street at the busiest hour, on all its lanes together. */
 const flowOf = (lane: Lane) => (lanesOf(lane).count * (lane.half >= 9 ? 2 / 32 : lane.half >= 5.5 ? 2 / 55 : lane.half >= 3.6 ? 2 / 110 : 1 / 170));
@@ -153,8 +141,8 @@ export class Traffic {
     const old = this.net;
     this.net = net;
     const { lanes } = net;
-    this.open = ways(net, 0);
-    this.wide = ways(net, BIG);
+    this.open = ways(net, false);
+    this.wide = ways(net, true);
     this.measured = [Infinity, 0];
     // The streets have other numbers now. Whoever is on one that is gone has to go as well.
     const same = new Map(lanes.map((lane, i) => [nameOf(lane), i]));
@@ -170,6 +158,8 @@ export class Traffic {
         }
         car.gates = car.gates.filter((g) => g.node >= 0);
         car.lane = now;
+        // It is known by now that a house stands on that street.
+        if (!fits(lanes[now].columns[car.forward ? 0 : 1][car.column], car.size)) car.out = true;
       }
     }
   }
@@ -242,13 +232,14 @@ export class Traffic {
     const open = (car.size.needs >= BIG ? this.wide : this.open)[i];
     if (!open[0] && !open[1]) return;
     const forward = open[0] && (!open[1] || random() < 0.5);
-    const { count } = lanesOf(lane);
-    const column = Math.floor(random() * count);
+    const columns = lane.columns[forward ? 0 : 1];
+    const column = Math.floor(random() * columns.length);
+    if (!fits(columns[column], car.size)) return;
     const [from, to] = [lane.ends[forward ? 0 : 1].trim, lane.length - lane.ends[forward ? 1 : 0].trim - Math.max(1, lane.ends[forward ? 1 : 0].stop)];
     if (to - from < car.size.length + 2) return;
     const s = from + car.size.length + random() * (to - from - car.size.length);
     const path: number[] = [];
-    layLane(path, lane, forward, offsetOf(lane, column), 0);
+    layLane(path, lane, forward, columns[column].offset, 0);
     // The way starts at the beginning of the street, behind the car.
     const [x, y] = spotOn(path, s - from - car.size.length / 2);
     const away = Math.hypot(x - px, y - py);
@@ -275,7 +266,8 @@ export class Traffic {
       const node = net.nodes[n];
       const own = node?.arms.find((arm) => arm.lane === car.lane && arm.end === end);
       if (!own || node.edge) return;
-      const { count } = lanesOf(lane);
+      const { length: count, [car.column]: now } = lane.columns[end ? 0 : 1];
+      const closed = divided(node, net.lanes);
       const options = node.arms.filter((arm) => arm !== own && this.open[arm.lane][arm.end]).map((arm) => {
         // To the left is positive. The own arm points backwards.
         const turn = turned(arm.angle - own.angle - Math.PI);
@@ -287,21 +279,26 @@ export class Traffic {
         // From the lanes in the middle nobody turns left, and from the one at the kerb nobody turns right.
         if (count > 1 && turn > 0.6 && car.column < count - 1) weight *= 1e-5;
         if (count > 1 && turn < -0.6 && car.column > 0) weight *= 1e-5;
+        // With a walk in the way, one either stays on the avenue or turns left.
+        if (closed && !(lane.middle && to.middle) && !((lane.middle || to.middle) && turn > 0)) weight = 0;
         return { arm, turn, to, weight };
-      });
+      }).filter(({ weight }) => weight);
       const all = options.reduce((sum, o) => sum + o.weight, 0);
       if (all <= 0) return;
       let pick = random() * all;
       const { arm, turn, to } = options.find((o) => (pick -= o.weight) < 0) ?? options[0];
       const forward = arm.end === 0;
-      const lanes = lanesOf(to).count;
-      const column = turn > 0.6 ? lanes - 1 : turn < -0.6 ? 0 : Math.min(lanes - 1, Math.round((car.column / Math.max(1, count - 1)) * (lanes - 1)));
+      const columns = to.columns[arm.end];
+      const lanes = columns.length;
+      const wish = turn > 0.6 ? lanes - 1 : turn < -0.6 ? 0 : Math.min(lanes - 1, Math.round((car.column / Math.max(1, count - 1)) * (lanes - 1)));
+      const column = [...columns.keys()].filter((i) => fits(columns[i], car.size)).sort((a, b) => Math.abs(a - wish) - Math.abs(b - wish))[0];
+      if (column === undefined) return;
 
       const start = path[path.length - 2];
       const next: number[] = [];
-      layLane(next, to, forward, offsetOf(to, column), 0);
+      layLane(next, to, forward, columns[column].offset, 0);
       if (next.length < 2 * PER_POINT) return;
-      const kerbs = (lane.half - offsetOf(lane, car.column) + to.half - offsetOf(to, column)) / 2;
+      const kerbs = (lane.half - now.offset + to.half - columns[column].offset) / 2;
       const bends = join(path, next, limitOf(to), car.s, car.size.length > 7 ? 8.5 : 4.4, kerbs - car.size.width / 2);
       const exit = path[path.length - 2];
       for (let i = PER_POINT; i < next.length; i += PER_POINT) path.push(next[i], next[i + 1], next[i + 2], next[i + 3] + exit - next[3], next[i + 4]);
@@ -498,12 +495,18 @@ export class Traffic {
   }
 }
 
-/** Which streets of at least some width lead anywhere from their start to their end (0) and back (1). */
-function ways({ lanes, nodes }: Pick<Net, "lanes" | "nodes">, half: number): [boolean, boolean][] {
+/** Whether there is room for a car between the houses. */
+const fits = ({ room }: Column, { width }: CarSize) => room >= Math.min(width / 2 + 0.12, NEEDS.usual) || room >= width / 2 + 0.12;
+
+/** Whether the walk down the middle of an avenue runs on through a junction. It only has gaps where people cross. */
+const divided = ({ arms }: Node, lanes: Lane[]) => arms.filter(({ lane, end }) => lanes[lane].middle && lanes[lane].ends[end].zebra < 0).length > 1;
+
+/** Which streets lead anywhere from their start to their end (0) and back (1), for all cars or for `big` ones. */
+function ways({ lanes, nodes }: Pick<Net, "lanes" | "nodes">, big: boolean): [boolean, boolean][] {
   const open = lanes.map((lane): [boolean, boolean] => {
     const one = oneWay(lane);
-    const fits = lane.cars && lane.half >= half;
-    return [fits && one !== -1, fits && one !== 1];
+    const [there, back] = lane.columns.map((columns) => lane.cars && (!big || lane.half >= BIG) && columns.some(({ room }) => room >= (big ? NEEDS.big : NEEDS.usual)));
+    return [there && one !== -1, back && one !== 1];
   });
   for (let again = true; again; ) {
     again = false;
@@ -553,12 +556,6 @@ function nearest({ nodes }: Pick<Net, "nodes">, [x, y]: readonly number[]): numb
     if (d < away) [best, away] = [i, d];
   });
   return best;
-}
-
-/** Metres from the middle of the street to the middle of a lane. Lane 0 is next to the middle. */
-function offsetOf(lane: Lane, column: number): number {
-  const { wide, both } = lanesOf(lane);
-  return both ? firstOf(lane) + (column + 0.5) * wide : 0;
 }
 
 /** Adds the points of one lane, from where the street begins to where the next junction does. */

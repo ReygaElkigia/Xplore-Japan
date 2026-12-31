@@ -73,11 +73,6 @@ export class Weather {
     shared.flash = 0;
   }
 
-  /** The map has fine weather. */
-  leave(): void {
-    Object.assign(shared, AIR.clear, { wet: 0, snow: 0, flash: 0 });
-  }
-
   private draw(): Kind {
     const chances = this.table();
     let pick = Math.random() * chances.reduce((a, b) => a + b, 0);

@@ -39,6 +39,8 @@ export class Shell {
   /** What moves the next shapes, and the point they turn about. The numbers are up to the shader. */
   part = 0;
   joint: P3 = [0, 0, 0];
+  /** What is drawn next is only there close by, and not in the coarse shape. */
+  near = false;
   /** Gives each corner its own part and joint instead. */
   rig?: (at: P3) => { part: number; joint: P3 };
   /** Moves and turns what is drawn next. */
@@ -90,6 +92,7 @@ export class Shell {
       }),
     );
     cover(this.corners, at);
+    if (this.near) return;
     // The same with fewer rows and columns. Thin things would be flat, and are left out.
     const long = Math.max(this.apart(at, 0, last), this.apart(at, 0, last >> 1), this.apart(flip(at), 0, end >> 1));
     const least = Math.max(this.least, long * 0.13);

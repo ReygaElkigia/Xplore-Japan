@@ -13,7 +13,7 @@ import { paint, roof, type Trim } from "./temple";
 const DEEP = 2.5;
 const OVERHANG = 0.65;
 
-const TIMBER = paint(Stuff.Plain, 62, 44, 34);
+const TIMBER = paint(Stuff.Timber, 62, 44, 34);
 const TRIM: Trim = {
   edge: TIMBER,
   under: paint(Stuff.Rafters, 84, 60, 44),

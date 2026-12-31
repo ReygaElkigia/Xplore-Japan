@@ -43,6 +43,16 @@ export const SIGNS = {
 export const LEAF = area(0, 512, 512, 512);
 export const TWIGS = area(1024, 512, 512, 512);
 export const NEEDLES = area(0, 1024, 512, 512);
+/** For the shaders: how many of its leaves a tree has now, and which twigs one sees between them. The kinds are those in plants.ts. */
+export const IN_LEAF = /* glsl */ `
+float leavesOn(float kind) { return kind < 1.0 || kind >= 5.0 ? 1.0 : max(czm_xSeason.x, kind < 2.0 ? czm_xSeason.z : 0.0); }
+// Leaves hide all twigs but those inside of the crown. extra is -1 less the kind of tree, and more than 1 for trees with lamps.
+bool twigHidden(float extra, vec2 s) {
+  if (abs(extra) < 0.5) return false;
+  vec2 q = (s - vec2(${TWIGS[0]}, ${TWIGS[1]})) / vec2(${TWIGS[2] - TWIGS[0]}, ${TWIGS[3] - TWIGS[1]});
+  return max(q.y, 1.5 * abs(q.x - 0.5)) + 0.08 * sin(q.x * 40.0) > 0.45 / max(leavesOn(extra > 0.0 ? 3.0 : -1.0 - extra), 0.01);
+}
+`;
 export const MAPLE = area(512, 1024, 512, 512);
 export const GINKGO = area(1024, 1024, 512, 512);
 /** Leaves with flowers among them. Flowers are red here, and get their colour from the shader when they are in season. */
@@ -347,6 +357,23 @@ export function paintStreetSheet(c: Draw, gothic: string): void {
         c.restore();
       }
     });
+  /** The same along twigs that fan out, so that the edge is ragged and some sky shows between them. */
+  const sprays = (x: number, y: number, seed: number, count: number, draw: (r: () => number, share: number, way: number) => void) =>
+    at(x, y, () => {
+      const r = random(seed);
+      const twigs = Array.from({ length: 15 }, (_, i) => ({ way: i * 2.39996 + r() * 0.4, bend: (r() - 0.5) * 1.1, long: 168 + r() * 66, from: r() * 50 }));
+      for (let i = 0; i < count; i++) {
+        const { way, bend, long, from } = twigs[Math.floor(r() * twigs.length)];
+        const along = Math.sqrt(r());
+        // Those behind, which are dark, fill some of the gaps.
+        const spread = (i < count * 0.4 ? 78 : 44) * (1 - 0.6 * along);
+        const [turn, far, off] = [way + bend * along * along, from * (1 - along) + long * along, (r() - r()) * spread];
+        c.save();
+        c.translate(256 + Math.cos(turn) * far - Math.sin(turn) * off, 256 + Math.sin(turn) * far + Math.cos(turn) * off);
+        draw(r, i / count, turn);
+        c.restore();
+      }
+    });
   const line = (color: string, wide: number, ...points: [number, number][]) => {
     c.strokeStyle = color;
     c.lineWidth = wide;
@@ -354,16 +381,17 @@ export function paintStreetSheet(c: Draw, gothic: string): void {
     points.forEach(([px, py], i) => (i % 2 ? c.lineTo(px, py) : c.moveTo(px, py)));
     c.stroke();
   };
-  const leaf = (r: () => number, share: number) => {
-    const [size, tone] = [15 + r() * 13, Math.floor(70 + share * 130 + r() * 50)];
-    c.rotate(r() * TAU);
+  const leaf = (r: () => number, share: number, way: number) => {
+    const [size, tone] = [9.5 + r() * 7.5, Math.floor(62 + share * 128 + r() * 62)];
+    c.rotate(way + (r() - 0.5) * 2.4);
+    c.scale(1, 0.6 + r() * 0.55);
     c.fillStyle = grey(tone);
     c.beginPath();
     c.moveTo(-size, 0);
     c.quadraticCurveTo(0, -size * 0.75, size, 0);
     c.quadraticCurveTo(0, size * 0.75, -size, 0);
     c.fill();
-    line(grey(tone * 0.72), 1.6, [-size, 0], [size * 0.8, 0]);
+    line(grey(tone * 0.76), 1.2, [-size, 0], [size * 0.8, 0]);
   };
   const petals = (size: number) => {
     for (let k = 0; k < 5; k++) {
@@ -372,14 +400,14 @@ export function paintStreetSheet(c: Draw, gothic: string): void {
       c.fill();
     }
   };
-  scatter(0, 512, 11, 520, 228, leaf);
-  scatter(512, 512, 23, 330, 230, (r, share) => {
-    const [size, tone] = [13 + r() * 9, 176 + Math.floor(share * 50 + r() * 29)];
+  sprays(0, 512, 11, 1700, leaf);
+  sprays(512, 512, 23, 1150, (r, share) => {
+    const [size, tone] = [8 + r() * 6, Math.floor(82 + share * 132 + r() * 41)];
     c.rotate(r() * TAU);
     c.scale(1, 0.55 + r() * 0.45);
-    c.fillStyle = `rgb(${tone} ${tone - 9} ${tone - 4})`;
+    c.fillStyle = grey(tone);
     petals(size);
-    disc(c, 0, 0, size * 0.2, "#c08496");
+    disc(c, 0, 0, size * 0.24, grey(tone * 0.72));
   });
   // Twigs of a fir or a pine, with needles on both sides.
   c.lineCap = "round";
@@ -395,8 +423,8 @@ export function paintStreetSheet(c: Draw, gothic: string): void {
     line(grey(tone * 0.62), 3, [-long, 0], [long, 0]);
   });
   // Japanese maple: seven pointed lobes.
-  scatter(512, 1024, 43, 440, 220, (r, share) => {
-    const [size, tone] = [25 + r() * 12, Math.floor(76 + share * 126 + r() * 50)];
+  sprays(512, 1024, 43, 820, (r, share) => {
+    const [size, tone] = [17 + r() * 10, Math.floor(70 + share * 126 + r() * 56)];
     c.rotate(r() * TAU);
     c.scale(1, 0.65 + r() * 0.35);
     const lobes = [0.42, 0.74, 0.95, 1, 0.95, 0.74, 0.42].map((long, k) => ({ long: long * size, way: (k - 3) * 0.66 }));
@@ -406,8 +434,8 @@ export function paintStreetSheet(c: Draw, gothic: string): void {
     line(grey(tone * 0.76), 1.3, ...lobes.flatMap(({ long, way }): [number, number][] => [[0, 0], [Math.cos(way) * long * 0.8, Math.sin(way) * long * 0.8]]), [0, 0], [-size * 0.7, 0]);
   });
   // Ginkgo: a fan with a notch, on a long stem.
-  scatter(1024, 1024, 47, 300, 222, (r, share) => {
-    const [size, tone] = [21 + r() * 11, Math.floor(80 + share * 126 + r() * 46)];
+  sprays(1024, 1024, 47, 820, (r, share) => {
+    const [size, tone] = [13 + r() * 8, Math.floor(74 + share * 126 + r() * 52)];
     c.rotate(r() * TAU);
     c.scale(size, size * (0.6 + r() * 0.4));
     c.fillStyle = grey(tone);
@@ -423,7 +451,7 @@ export function paintStreetSheet(c: Draw, gothic: string): void {
     line(grey(tone * 0.82), 1.1 / size, [-1.25, 0], [-0.5, 0], [-0.5, 0], [0.42, 0.62], [-0.5, 0], [0.5, 0.3], [-0.5, 0], [0.5, -0.3], [-0.5, 0], [0.42, -0.62]);
   });
   // Flowers of a bush. Their green says how light the leaf is that takes their place out of season.
-  scatter(1536, 1024, 53, 480, 228, leaf);
+  sprays(1536, 1024, 53, 1700, leaf);
   scatter(1536, 1024, 59, 84, 206, (r, share) => {
     c.rotate(r() * TAU);
     c.scale(1, 0.6 + r() * 0.4);

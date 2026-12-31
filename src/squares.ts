@@ -1,4 +1,5 @@
 import { Axis, Cartesian3, Model, type Scene, Transforms } from "cesium";
+import { MARGIN, type Walls } from "./footprints";
 import { latOf, lonOf, xOf, yOf } from "./map-data";
 import type { Paved } from "./road-plan";
 import { OWN_LIGHT } from "./shaders";
@@ -37,6 +38,57 @@ export function squaresNear(lon: number, lat: number, reach: number): Near[] {
 }
 /** The middle of a square in degrees. */
 export const middleOf = ({ x, y }: { x: number; y: number }): [lon: number, lat: number] => [lonOf((x + 0.5) / PARTS), latOf((y + 0.5) / PARTS)];
+
+/** The 3D city, as far as others have to know where its houses stand. */
+export interface Houses {
+  missing(lon: number, lat: number, metres: number): number;
+  readonly calm: boolean;
+  wallsAround(lon: number, lat: number, metres: number, from?: { lon: number; lat: number }): Walls;
+}
+/** What was made between the houses of a square. */
+export interface Between {
+  /** It is there. */
+  made: boolean;
+  /** How many tiles of the city were missing when it was made, and how much was known of the walls. */
+  lacked: number;
+  known: number;
+  /** When it was first looked at or last made, and when it will be looked at next. */
+  since: number;
+  next: number;
+}
+export const nothingYet = (): Between => ({ made: false, lacked: Infinity, known: -1, since: performance.now(), next: 0 });
+/** Milliseconds that one waits for the houses of a square. */
+const PATIENCE = 14_000;
+/** The middle of a square, and metres from there to where one still has to know the houses. */
+export function extentOf(square: Near): [lon: number, lat: number, metres: number] {
+  const [lon, lat] = middleOf(square);
+  return [lon, lat, metresAt(lat) / 2 + MARGIN];
+}
+
+/**
+ * Says when to make what stands between the houses of a square: as soon as these are there, or nothing more
+ * comes. What was made while some were missing is made once more when there are fewer of those, should that
+ * change anything. Returns the walls then.
+ */
+export function wallsFor(city: Houses, square: Near, state: Between): Walls | undefined {
+  const now = performance.now();
+  if (!state.lacked || now < state.next) return;
+  if (state.made) state.next = now + 1_000;
+  const [lon, lat, metres] = extentOf(square);
+  const missing = city.missing(lon, lat, metres * 1.42);
+  if (missing >= state.lacked || (missing && !city.calm && now - state.since < PATIENCE)) return;
+  state.lacked = missing;
+  state.since = now;
+  const walls = city.wallsAround(lon, lat, metres);
+  if (walls.length === state.known) return;
+  state.known = walls.length;
+  return walls;
+}
+
+/** Waits until all of these can be seen, so that they can take the place of others. */
+export async function shown(models: Model[], gone: () => boolean): Promise<void> {
+  for (let i = 0; i < 60 && !gone() && models.some(({ ready }) => !ready); i++) await new Promise((r) => setTimeout(r, 50));
+}
 
 type Options = Partial<Parameters<typeof Model.fromGltfAsync>[0]>;
 /** Opens a file made by a worker. `gone` says whether nobody waits for it any more. */

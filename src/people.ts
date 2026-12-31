@@ -1,6 +1,7 @@
+import { FACE_ROWS, faceAt, faceWays, headAt, onPicture } from "./face";
 import type { P2, P3 } from "./mesh";
-import type { Random } from "./pen";
-import { AROUND, type Bag, BAGS, CHIN, FACE, type FaceKind, FACES, HAIR, HAND, type Leg, LEGS, PLAIN, type Shoe, SHOES, type Skirt, SKIRTS, type Sleeve, SLEEVES, type Top, TOPS, UMBRELLAS } from "./people-sheet";
+import { type Random, randomFrom } from "./pen";
+import { AROUND, type Bag, BAGS, type Face, type FaceKind, FACES, HAIR, HAND, type Leg, LEGS, LOCK, LOCKS, PLAIN, type Shoe, SHOES, type Skirt, SKIRTS, type Sleeve, SLEEVES, type Top, TOPS, UMBRELLA } from "./people-sheet";
 import type { Piece, Sheet } from "./sheet";
 import { cross, type Look, minus, type Shell } from "./shell";
 
@@ -12,7 +13,7 @@ export const Limb = { trunk: 0, head: 1, leftLeg: 2, rightLeg: 3, leftArm: 4, ri
 export const BONES = { hip: 0.88, knee: 0.475, ankle: 0.07, shoulder: 1.345, elbow: 1.075, grip: 0.745, neck: 1.42, tall: 1.66 } as const;
 
 export type RGB = readonly [number, number, number];
-type HairCut = "short" | "crop" | "fringe" | "thin" | "bob" | "long" | "tail" | "bun";
+type HairCut = "short" | "crop" | "neat" | "fringe" | "thin" | "bob" | "wave" | "long" | "tail" | "bun";
 type Hat = "cap" | "beanie" | "sun" | "helmet";
 export type Folk = "office" | "casual" | "student" | "old" | "child" | "kimono" | "tourist" | "worker";
 
@@ -26,7 +27,8 @@ export interface Person {
   skin: RGB;
   hair: RGB;
   cut: HairCut;
-  face: Piece;
+  face: Face;
+  glasses?: RGB;
   top: Top;
   cloth: RGB;
   sleeve: Sleeve;
@@ -52,26 +54,26 @@ export interface Person {
 
 const INK: RGB = [27, 28, 32];
 const COAL: RGB = [57, 59, 65];
-const NAVY: RGB = [31, 39, 66];
+const NAVY: RGB = [37, 41, 55];
 const GREY: RGB = [126, 128, 132];
 const WHITE: RGB = [234, 233, 228];
 const CREAM: RGB = [234, 222, 198];
 const BEIGE: RGB = [198, 178, 148];
-const CAMEL: RGB = [170, 126, 78];
+const CAMEL: RGB = [168, 134, 98];
 const BROWN: RGB = [92, 66, 48];
-const OLIVE: RGB = [88, 90, 62];
-const DENIM: RGB = [66, 88, 128];
-const INDIGO: RGB = [38, 48, 80];
-const WINE: RGB = [112, 36, 48];
-const MUSTARD: RGB = [194, 148, 56];
-const SKY: RGB = [146, 174, 206];
+const OLIVE: RGB = [84, 84, 66];
+const DENIM: RGB = [76, 91, 116];
+const INDIGO: RGB = [43, 50, 68];
+const WINE: RGB = [100, 46, 54];
+const MUSTARD: RGB = [180, 146, 84];
+const SKY: RGB = [158, 176, 196];
 const ROSE: RGB = [204, 160, 158];
-const PINE: RGB = [44, 76, 62];
+const PINE: RGB = [52, 70, 62];
 const LILAC: RGB = [166, 156, 192];
-const RED: RGB = [172, 44, 46];
+const RED: RGB = [152, 52, 50];
 const YELLOW: RGB = [240, 200, 40];
 
-const SKINS: RGB[] = [[212, 174, 146], [206, 166, 138], [198, 156, 126], [218, 182, 156], [188, 146, 116]];
+const SKINS: RGB[] = [[214, 172, 142], [206, 162, 131], [198, 152, 120], [220, 180, 152], [186, 140, 108]];
 const HAIRS: [share: number, color: RGB][] = [[52, [24, 21, 20]], [28, [40, 30, 25]], [12, [70, 48, 34]], [5, [112, 76, 48]], [2, [168, 134, 92]], [1, [150, 106, 122]]];
 
 const one = <T>(r: Random, list: readonly T[]): T => list[Math.floor(r() * list.length)];
@@ -92,8 +94,11 @@ export function makeUp(r: Random, folk: Folk, cold: number): Person {
   const woman = folk === "worker" ? r() < 0.08 : folk === "kimono" ? !kimonoMan : r() < (folk === "office" ? 0.44 : 0.53);
   const child = folk === "child";
   const old = folk === "old";
-  const kind: FaceKind = child ? "child" : old ? "old" : woman ? "woman" : "man";
-  const all = FACES[kind];
+  const kind: FaceKind = child ? "child" : old ? (woman ? "oldWoman" : "oldMan") : woman ? "woman" : "man";
+  const all: Face[] = FACES[kind];
+  // Many wear a mask in winter and spring, and fewer in summer.
+  const open = all.filter(({ features }) => !features.mask);
+  const face = one(r, open.length < all.length && r() < 0.06 + 0.26 * cold ? all.slice(open.length) : open);
   const tall = child ? 1.12 + 0.3 * r() : (woman ? 1.585 : 1.71) + (r() + r() - 1) * 0.11 - (old ? 0.07 : 0);
   const person: Person = {
     folk,
@@ -102,9 +107,9 @@ export function makeUp(r: Random, folk: Folk, cold: number): Person {
     broad: child ? 0.94 : 0.93 + 0.13 * r() + (old && !woman ? 0.03 : 0),
     skin: vary(r, one(r, SKINS), 5),
     hair: old ? one(r, [[196, 194, 190], [150, 148, 146], [92, 90, 90], [44, 41, 40]] as RGB[]) : vary(r, folk === "office" || folk === "student" || child ? HAIRS[r() < 0.6 ? 0 : 1][1] : weighed(r, HAIRS), 6),
-    cut: child ? (woman ? one(r, ["bob", "tail"] as const) : one(r, ["short", "fringe"] as const)) : woman ? (old ? one(r, ["bob", "bun", "bob"] as const) : one(r, ["bob", "long", "tail", "long", "bob", "bun"] as const)) : old ? one(r, ["thin", "crop", "short", "thin"] as const) : one(r, ["short", "short", "fringe", "crop"] as const),
-    // Many wear a mask in winter and spring, and fewer in summer.
-    face: one(r, r() < 0.5 - 0.35 * cold ? [all[0], all[1]] : all),
+    cut: child ? (woman ? one(r, ["bob", "tail"] as const) : one(r, ["short", "fringe"] as const)) : woman ? (old ? one(r, ["wave", "bun", "bob", "wave"] as const) : one(r, ["bob", "long", "tail", "long", "wave", "wave", "bun"] as const)) : old ? one(r, ["thin", "crop", "neat", "thin"] as const) : folk === "office" ? one(r, ["neat", "short", "neat", "crop"] as const) : one(r, ["short", "short", "fringe", "crop", "neat"] as const),
+    face,
+    glasses: r() < (child ? 0.08 : old ? 0.42 : woman ? 0.16 : 0.27) ? one(r, [[26, 26, 30], [26, 26, 30], [92, 62, 40], [150, 152, 156]] as RGB[]) : undefined,
     top: "tee",
     cloth: INK,
     sleeve: "plain",
@@ -269,15 +274,7 @@ type Row = readonly [z: number, w: number, f: number, b: number];
 /** Bodies without clothes. */
 const MAN: Row[] = [[76, 17.0, 10.0, 11.2], [82, 17.2, 10.2, 11.8], [88, 16.8, 10.0, 11.6], [97, 15.0, 9.8, 9.8], [106, 14.6, 10.2, 8.8], [115, 16.0, 10.9, 9.9], [122, 17.0, 11.3, 10.8], [128, 17.4, 10.8, 11.2], [133, 16.6, 9.4, 10.8], [137, 13.0, 7.9, 9.9], [140.5, 8.6, 6.4, 8.2], [144, 6.6, 5.4, 6.8]];
 const WOMAN: Row[] = [[76, 17.0, 9.6, 11.8], [82, 17.5, 10.0, 12.4], [88, 16.8, 9.8, 11.8], [97, 13.4, 9.0, 8.8], [106, 12.3, 9.0, 7.6], [115, 13.7, 11.2, 8.6], [121, 14.8, 12.4, 9.5], [127, 15.0, 10.8, 10.1], [133, 14.2, 8.4, 9.8], [137, 11.0, 7.0, 9.0], [140.5, 7.4, 5.7, 7.5], [144, 5.8, 4.8, 6.2]];
-const HEADS: readonly (readonly [...Row, square: number])[] = [
-  [126, 8.5, 9.4, 5, 2.2], [133, 8.6, 8.0, 7, 2.2], [138, 6.2, 5.4, 7, 2], [141, 5.6, 4.7, 6.6, 2], [143, 5.7, 5.7, 6.5, 1.9], [144.3, 5.9, 8.2, 6.6, 1.72], [145.7, 6.2, 9.15, 6.9, 1.74], [147.1, 6.55, 8.95, 7.6, 1.82], [148, 6.8, 9.3, 8, 1.88],
-  [149.9, 7.1, 9.15, 8.8, 2.05], [151, 7.25, 9.15, 9.1, 2.12], [153, 7.4, 9, 9.5, 2.2], [154.6, 7.5, 8.8, 9.7, 2.25], [156.6, 7.6, 9.4, 9.9, 2.3], [159.4, 7.6, 9.4, 10, 2.3], [162.2, 7.1, 8.6, 9.6, 2.2], [164.6, 5.4, 6.4, 7.6, 2.1], [166, 2.6, 3.1, 3.8, 2], [166.35, 0.2, 0.2, 0.2, 2],
-];
-/** How far the nose stands out at some of these heights: in its middle, and beside it. */
-const NOSE: Record<number, P2> = { 148: [0.25, 0.1], 149.9: [1.25, 0.95], 151: [2.15, 0.75], 153: [1.25, 0.32], 154.6: [0.75, 0.05], 156.6: [0.15, 0] };
 const DEG = Math.PI / 180;
-/** Ways around a head, closer together in the face. They start at the back and go over the left side. */
-const FACE_WAYS = [180, 146, 112, 84, 62, 44, 30, 18, 9, 0, -9, -18, -30, -44, -62, -84, -112, -146, -180].map((a) => a * DEG);
 const ways = (n: number) => Array.from({ length: n + 1 }, (_, k) => Math.PI * (1 - (2 * k) / n));
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -327,24 +324,38 @@ const FITS: Record<Top, { hem: number; thick: number; flare?: number; collar?: n
   yukata: { hem: 9, thick: 1.5, flare: 0.0, collar: 146.5 },
 };
 
-/** Heights of the lower edge from the front to the back, and how thick it is there. */
-const CUTS: Record<HairCut, { edge: P2[]; thick: P2[]; top: number }> = {
-  short: { edge: [[0, 160.4], [28, 160.6], [46, 158], [62, 154.4], [78, 151.6], [92, 155.6], [112, 150], [140, 146.4], [180, 145.4]], thick: [[0, 1.5], [60, 0.9], [100, 0.8], [180, 1.1]], top: 2 },
-  crop: { edge: [[0, 161.2], [28, 161.2], [46, 158.6], [62, 155], [78, 152], [92, 155.8], [112, 151], [140, 147.4], [180, 146.6]], thick: [[0, 0.5], [90, 0.4], [180, 0.5]], top: 0.8 },
-  fringe: { edge: [[0, 157.7], [25, 157.4], [45, 156.4], [64, 152.8], [80, 150.6], [94, 154.6], [112, 149.4], [140, 145.8], [180, 144.8]], thick: [[0, 1.9], [60, 1.4], [100, 1.2], [180, 1.4]], top: 2.4 },
-  thin: { edge: [[0, 164.4], [30, 164], [48, 161], [66, 156.4], [82, 152.4], [94, 155.8], [114, 150.4], [140, 147], [180, 146]], thick: [[0, 0.15], [50, 0.3], [90, 0.6], [180, 0.6]], top: 0.25 },
-  bob: { edge: [[0, 157.6], [28, 157.3], [46, 154.6], [58, 147.6], [74, 143.6], [110, 142.4], [180, 141.6]], thick: [[0, 1.5], [60, 1.5], [100, 1.9], [180, 1.9]], top: 1.9 },
-  long: { edge: [[0, 159.4], [18, 160.2], [38, 157], [54, 148.4], [66, 142], [96, 138.6], [122, 129], [148, 124.6], [180, 123.6]], thick: [[0, 1.1], [60, 1.3], [100, 1.6], [180, 1.9]], top: 1.7 },
-  tail: { edge: [[0, 160.6], [30, 160.4], [50, 157.4], [66, 153.8], [82, 151.6], [94, 155.4], [114, 150.2], [145, 147], [180, 146.4]], thick: [[0, 0.8], [90, 0.5], [180, 0.8]], top: 1 },
-  bun: { edge: [[0, 160.6], [30, 160.4], [50, 157.2], [66, 153.4], [82, 151.4], [94, 155.2], [114, 150], [145, 146.6], [180, 146]], thick: [[0, 1.3], [60, 1], [180, 1]], top: 1.6 },
+/**
+ * How hair is cut: heights of the lower edge from the front to the back, how thick it is there and on top, and how
+ * it falls at the front: straight down, to one side, to both sides, or not at all. Loose hair ends in single locks.
+ */
+interface Cut {
+  edge: P2[];
+  thick: P2[];
+  top: number;
+  front: "down" | "aside" | "apart" | "back";
+  loose: number;
+}
+const CUTS: Record<HairCut, Cut> = {
+  short: { edge: [[0, 160.4], [28, 160.6], [46, 158.6], [62, 155], [78, 152.4], [92, 156], [112, 150.6], [140, 147], [180, 146]], thick: [[0, 1], [60, 0.6], [100, 0.6], [180, 0.9]], top: 1.5, front: "aside", loose: 1 },
+  crop: { edge: [[0, 161.4], [28, 161.4], [46, 159], [62, 155.4], [78, 152.4], [92, 156], [112, 151.4], [140, 147.8], [180, 147]], thick: [[0, 0.4], [90, 0.25], [180, 0.35]], top: 0.8, front: "back", loose: 0 },
+  neat: { edge: [[0, 161.6], [30, 161.6], [46, 159.4], [60, 156], [76, 152.4], [92, 156], [112, 151], [140, 147.4], [180, 146.6]], thick: [[0, 0.7], [60, 0.5], [100, 0.4], [180, 0.6]], top: 1.2, front: "back", loose: 0.6 },
+  fringe: { edge: [[0, 158.6], [25, 158.4], [45, 157], [64, 153.4], [80, 151.4], [94, 155], [112, 150], [140, 146.4], [180, 145.4]], thick: [[0, 1.2], [60, 1], [100, 0.9], [180, 1.1]], top: 1.7, front: "down", loose: 1 },
+  thin: { edge: [[0, 164.4], [30, 164], [48, 161], [66, 156.4], [82, 152.4], [94, 155.8], [114, 150.4], [140, 147], [180, 146]], thick: [[0, 0.15], [50, 0.25], [90, 0.4], [180, 0.45]], top: 0.25, front: "back", loose: 0 },
+  bob: { edge: [[0, 158.4], [28, 158.2], [50, 155.4], [62, 147.8], [76, 143.8], [110, 142.8], [180, 142]], thick: [[0, 1], [60, 1.1], [100, 1.4], [180, 1.4]], top: 1.4, front: "down", loose: 1 },
+  wave: { edge: [[0, 162], [26, 161.6], [44, 159], [60, 150], [72, 143], [100, 140.6], [140, 139.6], [180, 139]], thick: [[0, 0.8], [60, 1.2], [100, 1.5], [180, 1.5]], top: 1.5, front: "apart", loose: 1 },
+  long: { edge: [[0, 162], [24, 161.8], [43, 159], [59, 149.4], [70, 142], [96, 138.6], [122, 130], [148, 126.6], [180, 126]], thick: [[0, 0.8], [60, 1], [100, 1.2], [180, 1.5]], top: 1.3, front: "apart", loose: 1 },
+  tail: { edge: [[0, 161.4], [30, 161.2], [50, 158], [66, 154.2], [82, 152], [94, 155.8], [114, 150.6], [145, 147.4], [180, 146.8]], thick: [[0, 0.5], [90, 0.35], [180, 0.6]], top: 0.8, front: "back", loose: 0.5 },
+  bun: { edge: [[0, 161.2], [30, 161], [50, 157.8], [66, 154], [82, 151.8], [94, 155.6], [114, 150.4], [145, 147], [180, 146.4]], thick: [[0, 0.8], [60, 0.6], [180, 0.8]], top: 1.2, front: "back", loose: 0.5 },
 };
 
 const clamp = (v: number, low: number, high: number) => Math.min(high, Math.max(low, v));
 
 /** Builds people out of cloth, skin and hair, one after the other into the same shell. */
 export class Tailor {
+  /** Clear umbrellas go into `film`, as one sees what is behind them. */
   constructor(
     private readonly shell: Shell,
+    private readonly film: Shell,
     private readonly sheet: Sheet,
   ) {}
 
@@ -372,18 +383,18 @@ export class Tailor {
   make(slot: number, who: Person): void {
     const { shell } = this;
     const { woman, broad } = who;
-    shell.slot = slot;
+    shell.slot = this.film.slot = slot;
     const metres = ([x, y, z]: P3): P3 => [x / 100, y / 100, z / 100];
-    shell.place = metres;
+    shell.place = this.film.place = metres;
     const child = who.folk === "child";
     const table = woman && !child ? WOMAN : MAN;
     const fit = FITS[who.top];
     const long = fit.hem < 70;
     const gown = fit.hem < 20;
-    /** The body with a layer of clothes on it. */
-    const body = (z: number, thick: number, flare = 0): Ring => {
+    /** The body with a layer of clothes on it, which gets wider below the hips. */
+    const body = (z: number, thick: number, flare = 0, hips = 80): Ring => {
       const [, w, f, b] = rowAt(table, z);
-      const wide = Math.max(0, 80 - z) * flare;
+      const wide = Math.max(0, hips - z) * flare;
       const over = thick * (z > 138 ? 0.5 : 1);
       return { z, w: (w + wide) * broad + over, f: (f + wide * 0.9) * broad + over, b: (b + wide * 0.7) * broad + over, e: z > 138 ? 2.1 : 2.45 };
     };
@@ -395,7 +406,8 @@ export class Tailor {
       const { look, color, hem } = who.skirt;
       const wide = look === "plain" ? (hem > 40 ? 0.02 : 0.1) : 0.2;
       const cuts = [hem, ...(hem < 40 ? [40, 55] : [56]), 68, 78, 86, 93, 100].filter((z, i) => !i || z > hem + 4);
-      this.wrap(cuts.map((z) => body(z, 0.8, wide)), ways(16), SKIRTS[look], AROUND.body, { stuff: Stuff.Cloth, color }, (i) => (look === "plain" ? cuts[i] : mix(41, 98, i / (cuts.length - 1))));
+      // It lies flat under what is worn over it.
+      this.wrap(cuts.map((z) => body(z, z > fit.hem - 4 ? 0.3 : 0.8, wide, Math.min(80, fit.hem))), ways(16), SKIRTS[look], AROUND.body, { stuff: Stuff.Cloth, color }, (i) => (look === "plain" ? cuts[i] : mix(41, 98, i / (cuts.length - 1))));
     }
     const collar = fit.collar ?? 145;
     if (who.top === "down") {
@@ -422,7 +434,7 @@ export class Tailor {
       const loop = (z: number, out: number): Ring => ({ z, w: 7.2 + out, f: 7 + out, b: 7.4 + out, x: 0.4 });
       this.wrap([loop(139, 0.6), loop(140, 3), loop(143.5, 3.8), loop(146.6, 2.9), loop(147.6, 0.8)], ways(12), SLEEVES.knit, AROUND.arm, look, (i) => 84 + i * 6);
       const lies = body(128, fit.thick);
-      this.wrap([[112, 0.2], [112.6, 3.4], [126, 3.6], [140, 3.2]].map(([z, w], i) => ({ z, w, f: i ? 1.1 : 0.2, b: i ? 1.1 : 0.2, x: rowAt(table, z)[2] * broad + fit.thick + (z > 135 ? 1.4 : 0.9), y: lies.w * 0.24, e: 3 })), ways(6), SLEEVES.knit, 6, look);
+      this.wrap([[112, 0.2], [112.6, 3.4], [126, 3.6], [140, 3.2]].map(([z, w], i) => ({ z, w, f: i ? 1.1 : 0.2, b: i ? 1.1 : 0.2, x: rowAt(table, z)[2] * broad + fit.thick + (z > 135 ? 1.4 : 0.9) + (who.top === "down" ? 1.6 : 0), y: lies.w * 0.24, e: 3 })), ways(6), SLEEVES.knit, 6, look);
     }
     this.carry(who, (z, a, lift) => spotOnRing(body(z, fit.thick + (who.top === "down" ? 1.2 : 0) + lift, fit.flare), a));
 
@@ -446,12 +458,13 @@ export class Tailor {
     this.part(Limb.head, [0, 0, BONES.neck]);
     // Children have large heads, and tall people small ones.
     const size = (child ? 1.2 : 1) * clamp((woman ? 0.97 : 1.02) * (1.66 / who.tall) ** (child ? 0.35 : 0.8), 0.9, 1.42);
-    shell.place = ([x, y, z]) => (z > 141 ? metres([x * size, y * size, 141 + (z - 141) * size]) : metres([x, y, z]));
+    const round = size * (1 + (broad - 1) * 0.45);
+    shell.place = ([x, y, z]) => (z > 141 ? metres([x * size, y * round, 141 + (z - 141) * size]) : metres([x, y, z]));
     this.head(who, table);
     shell.place = metres;
 
     // ---- What is only there at times
-    this.umbrella(who, s_(out));
+    this.umbrella(who, s_(out, 2.2));
     this.phone(s_(out));
   }
 
@@ -465,7 +478,7 @@ export class Tailor {
     const slim = who.leg === "jeans" ? 0.9 : who.leg === "sport" ? 1.02 : 1;
     const table: [z: number, along: number, across: number, x: number][] = bare
       ? [[4, 3.5, 3.2, 0], [9, 3.1, 2.8, -0.2], [16, 3.5, 3.2, -0.8], [24, 4.8, 4.4, -1.3], [32, 5.5, 5, -1.4], [40, 4.9, 4.6, -0.8], [47.5, 5.1, 4.9, 0.1], [55, 5.6, 5.4, 0.2], [65, 6.8, 6.5, 0.2], [78, 8, 7.6, 0], [92, 8.4, 7.6, 0]]
-      : [[5.6, 3.4, 3.1, 0.4], [4.6, 6.8 * slim, 5.4 * slim, 0.9], [12, 6 * slim, 5.3 * slim, 0], [24, 5.9 * slim, 5.4 * slim, -0.8], [36, 6.2 * slim, 5.8 * slim, -0.9], [47.5, 6.3 * slim, 6 * slim, 0], [58, 6.9 * slim, 6.6 * slim, 0.2], [68, 7.9 * slim, 7.4 * slim, 0.2], [79, 9.1, 8.2, 0], [92, 9.3, 7.8, -0.4]];
+      : [[5.6, 3.4, 3.1, 0.4], [4.6, 6.8 * slim, 5.4 * slim, 0.9], [12, 6 * slim, 5.3 * slim, 0], [24, 5.9 * slim, 5.4 * slim, -0.8], [36, 6.2 * slim, 5.8 * slim, -0.9], [47.5, 6.3 * slim, 6 * slim, 0], [58, 6.9 * slim, 6.6 * slim, 0.2], [68, 7.9 * slim, 7.4 * slim, 0.2], [79, 9.1, 8.2, 0], [92, 8.9, 7.3, -0.3]];
     const rows = table.filter(([z]) => z <= to + 4).map(([z, along, across, x]): Ring => ({ z, w: across * k, f: along * k, b: along * k, x, y, e: 2.15 }));
     this.wrap(rows, ways(10), LEGS[who.leg], AROUND.leg, { stuff: bare && who.legs === who.skin ? Stuff.Skin : Stuff.Cloth, color: who.legs });
   }
@@ -507,108 +520,208 @@ export class Tailor {
     }
     const hand: Look = who.gloves ? { stuff: Stuff.Cloth, color: who.gloves } : skin;
     const small = (who.woman ? 0.9 : 1) * (who.folk === "child" ? 0.96 : 1);
-    const palm = (z: number, f: number, w: number, x: number): Ring => ({ z: 83.5 + (z - 83.5) * small, w: w * small, f: f * small, b: f * small, x, y: middle(z) - s * 0.4, e: 2.5 });
-    this.wrap([palm(65.4, 0.3, 0.2, 3.7), palm(66.2, 1.7, 0.8, 3.4), palm(69.2, 2.9, 1.05, 2.2), palm(73.5, 3.8, 1.35, 0.9), palm(77, 4.2, 1.5, 0.4), palm(80.4, 3.3, 1.6, 0.2), palm(83.8, 2.5, 2, 0), palm(89, 2.5, 2.1, 0)], ways(8), HAND, 10, hand);
-    this.plain([palm(72.6, 0.2, 0.2, 5.1), palm(73.6, 0.95, 0.9, 5), palm(77, 1.1, 1, 4.5), palm(81, 1.4, 1.2, 2.6)].map((ring) => ({ ...ring, y: ring.y! - s * 0.9 })), 5, hand);
+    const palm = (z: number, f: number, w: number, x: number, inwards = 0.4): Ring => ({ z: 83.5 + (z - 83.5) * small, w: w * small, f: f * small, b: f * small, x: x * small, y: middle(z) - s * inwards * small, e: 2.4 });
+    const wrist = [palm(77.4, 4, 1.45, 0.4), palm(80.4, 3.2, 1.6, 0.2), palm(83.8, 2.5, 2, 0), palm(89, 2.5, 2.1, 0)];
+    const holds = s > 0 && (who.bag?.kind === "brief" || who.bag?.kind === "tote");
+    if (holds) this.wrap([palm(72.4, 0.3, 0.2, 0.6, 1.4), palm(72.7, 3.1, 1.5, 0.6, 1.3), palm(74, 3.9, 2.05, 0.5, 1.1), palm(75.6, 4, 1.9, 0.5, 0.8), ...wrist], ways(10), HAND, 10, hand, (i) => [64, 65, 69, 73, 77, 80, 84, 88][i]);
+    else {
+      this.wrap([palm(73.6, 0.4, 0.3, 0.4, 0.5), palm(73.9, 3.6, 0.9, 0.5, 0.5), palm(75, 4, 1.35, 0.5), ...wrist], ways(10), HAND, 10, hand, (i) => [73.6, 74, 75, 77, 80, 84, 88][i]);
+      // Four fingers, a little bent as they hang
+      for (const [x, z, long, r] of [[3.05, 74.9, 7.2, 0.8], [1.15, 74.6, 8.1, 0.84], [-0.8, 74.8, 7.6, 0.8], [-2.6, 75.4, 6.1, 0.7]] as const)
+        this.plain([[1, 0.12, 2.9], [0.97, 0.55, 2.75], [0.74, 0.8, 1.75], [0.46, 0.88, 1], [0.2, 0.94, 0.65], [0, 1, 0.5]].map(([t, k, inwards]) => palm(z - long * t * (1 - 0.07 * t), r * k, r * k * 0.94, x + 0.9 * t, inwards)), 7, hand);
+    }
+    this.plain([palm(72.4, 0.2, 0.2, 5.3, 1.5), palm(72.9, 0.75, 0.7, 5.25, 1.45), palm(75, 1, 0.95, 4.9, 1.3), palm(78, 1.15, 1.05, 3.9, 1.1), palm(81.4, 1.4, 1.2, 2.3, 0.7)], 7, hand);
   }
 
   private head(who: Person, table: Row[]): void {
     const { shell } = this;
-    const { woman, skin, cut } = who;
-    const child = who.folk === "child";
-    const chest = (z: number) => rowAt(table, z);
+    const { face: { features, piece }, cut, skin } = who;
     /** The head at a height, seen from above. */
-    const skull = (z: number): Ring => {
-      const [, w, f, b, e] = rowAt(HEADS, z);
-      const jaw = z > 143 && z < 151 ? (woman || child ? 0.95 : 1.02) : 1;
+    const skull = (at: number): Ring => {
+      const [z, w, f, b, e] = headAt(at, features.jaw);
       // Below the neck it is the chest, close under the clothes.
-      return z < 137 ? { z, w: w * who.broad, f: (chest(z)[2] - 0.7) * who.broad, b, e } : { z, w: w * jaw * (child ? 1.03 : 1), f, b, e };
+      return z < 137 ? { z, w: w * who.broad, f: (rowAt(table, z)[2] - 0.7) * who.broad, b, e } : { z, w, f, b, e };
     };
-    const covered = cut !== "thin";
-    const rings = HEADS.map(([z]) => skull(z)).filter(({ z }) => !covered || z < 163);
-    const rows = rings.map((ring) =>
-      FACE_WAYS.map((a): P3 => {
-        const [x, y, z] = spotOnRing(ring, a);
-        const at = Math.abs(a) / DEG;
-        const [tip, side] = NOSE[z] ?? [0, 0];
-        const much = child ? 0.62 : woman ? 0.86 : 1;
-        const nose = (at < 1 ? tip : at < 10 ? side : 0) * much;
-        const socket = z === 154.6 && at > 10 && at < 40 ? -0.5 : 0;
-        const cheek = (z === 151 || z === 153) && at > 25 && at < 50 ? (child ? 0.45 : 0.18) : 0;
-        return [x + nose + (socket + cheek) * Math.cos(a), y + cheek * Math.sin(a), z];
+    const look: Look = { stuff: Stuff.Skin, color: skin };
+    const heights = FACE_ROWS.filter((z) => cut === "thin" || z < 163);
+    const around = heights.map(faceWays);
+    const rows = heights.map((z, i) =>
+      around[i].map((a): P3 => {
+        const [x, y] = spotOnRing(skull(z), a);
+        return [Math.abs(a) < 1.5 ? x + faceAt(features, y, z) : x, y, z];
       }),
     );
-    const look: Look = { stuff: Stuff.Skin, color: skin };
-    const around = this.along(rows, who.face, AROUND.head, (i) => rings[i].z);
-    // The picture ends at the temples, and is measured from the middle of the face.
-    shell.skin(rows, (i, k) => (rings[i].z < CHIN - 5 ? this.spot(who.face, FACE, CHIN - 5) : around(i, k)), look, true);
-    if (["short", "crop", "fringe", "thin", "tail", "bun"].includes(cut))
-      for (const s of [1, -1]) {
-        const ear = (z: number, long: number, wide: number): Ring => ({ z, w: wide, f: long, b: long, x: -0.9 - (z - 150) * 0.14, y: s * (7.5 + (z - 150) * 0.12) });
-        this.plain([ear(149.4, 0.3, 0.3), ear(150.2, 1, 0.8), ear(153, 1.6, 1.1), ear(155.4, 1.8, 1.2), ear(156.6, 0.4, 0.3)], 6, look);
-      }
+    shell.skin(rows, (i, k) => this.spot(piece, onPicture(rows[i][k][1], around[i][k]), heights[i]), { ...look, extra: 1 }, true);
+    if (!["bob", "wave", "long"].includes(cut)) this.ears({ ...look, color: [skin[0], skin[1] * 0.93, skin[2] * 0.91] });
+    if (who.glasses) this.glasses(who.glasses);
+    this.hair(who, skull);
+  }
 
-    // ---- Hair: a second skin over the head, thin where it begins.
-    const { edge, thick, top } = CUTS[cut];
-    const dark: Look = { stuff: Stuff.Hair, color: who.hair };
-    const crown = 166.3 + top;
+  private ears(look: Look): void {
+    // From behind the ear over its rim to its middle: how large, and how far out.
+    const rings: P2[] = [[0.72, -0.9], [1, -0.25], [1.02, 0.12], [0.88, 0.2], [0.74, -0.12], [0.45, -0.5], [0.12, -0.62]];
+    for (const s of [1, -1])
+      this.shell.skin(
+        rings.map(([k, out]) =>
+          Array.from({ length: 15 }, (_, i): P3 => {
+            const a = s * ((2 * Math.PI * i) / 14);
+            const [p, q] = [Math.cos(a) * 1.65 * k * (1 + 0.2 * Math.sin(a)), Math.sin(a) * 3.05 * k];
+            // The rear edge stands away from the head.
+            return [-0.9 + p - q * 0.2, s * (7.95 + out - p * 0.34 + q * 0.06), 152.9 + q + p * 0.12];
+          }),
+        ),
+        () => this.spot(PLAIN, 4, 4),
+        look,
+        true,
+      );
+  }
+
+  private glasses(color: RGB): void {
+    const look: Look = { stuff: Stuff.Leather, color };
+    const at = () => this.spot(PLAIN, 4, 4);
+    for (const s of [1, -1]) {
+      const rim = (k: number, x: number) =>
+        Array.from({ length: 17 }, (_, i): P3 => {
+          const [c, d] = [Math.cos((-2 * Math.PI * i) / 16), Math.sin((-2 * Math.PI * i) / 16)];
+          const [y, z] = [Math.sign(c) * Math.abs(c) ** 0.7 * (2.55 + k), Math.sign(d) * Math.abs(d) ** 0.7 * (1.85 + k)];
+          return [x - 0.012 * (3.2 + s * y) ** 2, s * 3.2 + y, 154.3 + z];
+        });
+      this.shell.skin([rim(0.02, 10.25), rim(0.16, 10.3), rim(0.16, 10.55), rim(-0.08, 10.6), rim(-0.12, 10.35)], at, look, true);
+      const side = [[9.95, 5.85, 155], [8.6, 7.1, 155.1], [4, 7.95, 155.2], [-0.4, 8.05, 155.1], [-2.2, 7.7, 153.6]].map(([x, y, z]): P3[] => [[x, s * y, z - 0.2], [x, s * (y + 0.12), z], [x, s * y, z + 0.2]]);
+      this.shell.skin(s > 0 ? side.map((row) => row.reverse()) : side, at, look);
+    }
+    this.shell.skin([[154.75, 0.35], [155, 0.6], [155.2, 0.35]].map(([z, x]): P3[] => [[10.2 + x * 0.4, 0.75, z], [10.35 + x * 0.6, 0, z + 0.1], [10.2 + x * 0.4, -0.75, z]]), at, look);
+  }
+
+  /** A second skin over the head, thin where it begins, with single locks over it. */
+  private hair(who: Person, skull: (z: number) => Ring): void {
+    const { shell } = this;
+    const { cut, hat } = who;
+    const { edge, thick, top, front, loose } = CUTS[cut];
+    const look: Look = { stuff: Stuff.Hair, color: who.hair };
+    // A hat presses it down.
+    const press = hat ? 0.35 : 1;
+    const crown = 166.3 + top * press;
     const over = (z: number, a: number, lift: number): P3 => {
       // What hangs below the head falls outside of the collar.
       const low = Math.max(0, 149 - z);
-      const from = clamp(z - top * clamp((z - 152) / 14, 0, 1), 149, 166.3);
+      const from = clamp(z - top * press * clamp((z - 152) / 14, 0, 1), 149, 166.3);
       const [x, y] = spotOnRing(skull(from), a);
       const out = lift + low * (Math.abs(a) > 110 * DEG ? 0.17 : 0.03);
       return [x + Math.cos(a) * out, y + Math.sin(a) * out, z];
     };
-    const steps = [0, 0.16, 0.36, 0.56, 0.74, 0.87, 0.95, 1];
-    const hairWays = ways(18);
-    // No two locks lie the same way.
-    const [one_, two] = [who.tall * 97, who.broad * 71];
-    const rough = cut === "thin" || cut === "crop" ? 0.12 : who.hat ? 0.1 : cut === "short" || cut === "fringe" ? 0.55 : 0.34;
+    const steps = [0, 0.1, 0.22, 0.36, 0.5, 0.64, 0.76, 0.86, 0.94, 1];
+    const hairWays = ways(26);
+    // No two heads are the same.
+    const r = randomFrom(1 + Math.floor(who.tall * 1e5 + who.broad * 1e4));
+    const [one_, two] = [r() * 9, r() * 9];
+    const rough = (cut === "thin" || cut === "crop" ? 0.1 : 0.24 + 0.2 * loose) * press;
+    const deep = (z: number, a: number) => (byWay(thick, a) + rough * (Math.sin(a * 5 + z * 0.55 + one_) + 0.7 * Math.sin(a * 3 - z * 0.8 + two))) * (z > 154 ? press : 1);
+    const round = (z: number) => (z > 162 ? mix(1, 0.4, (z - 162) / (crown - 162)) : 1);
     const strands = steps.map((t, i) =>
       hairWays.map((a): P3 => {
-        const low = byWay(edge, a) - 1.2 + rough * 1.6 * Math.sin(a * 4 + one_);
         if (i === steps.length - 1) return [-0.6, 0, crown];
+        const low = byWay(edge, a) - 1.1 + rough * 1.6 * Math.sin(a * 4 + one_);
         // Rows lie closer together at the top, where it is round.
-        const z = mix(low, crown - 0.15, 1 - (1 - t) ** 1.25);
-        const lumps = rough * (Math.sin(a * 5 + z * 0.55 + one_) + 0.7 * Math.sin(a * 3 - z * 0.8 + two));
-        return over(z, a, Math.max(0.3, byWay(thick, a) + lumps * (i ? 1 : 0.5)) * (i ? 1 : 0.75) * (z > 163 ? mix(1, 0.4, (z - 163) / (crown - 163)) : 1));
+        const z = mix(low, crown - 0.12, 1 - (1 - t) ** 1.25);
+        return over(z, a, Math.max(0.25, deep(z, a)) * (i ? 1 : 0.7) * round(z));
       }),
     );
-    shell.skin(strands, (i, k) => this.spot(HAIR, (hairWays[k] / Math.PI) * AROUND.head, i ? 39 - (crown - strands[i][k][2]) * (32 / (crown - strands[0][k][2])) : 0), dark, true);
+    shell.skin(strands, (i, k) => this.spot(HAIR, (hairWays[k] / Math.PI) * AROUND.head, i ? 39 - (crown - strands[i][k][2]) * (32 / (crown - strands[0][k][2])) : 0), look, true);
+
+    // ---- Locks, from the tip up. They are only there close by.
+    shell.near = true;
+    const lay = (middle: P3[], left: P3[], wide: number) => {
+      const cell = (Math.floor(r() * 4) + 0.5) * LOCK.wide;
+      const rows = middle.map((p, i): P3[] => {
+        const d = minus(left[i], p);
+        const half = (wide / 2 / (Math.hypot(...d) || 1)) * Math.min(1, 0.25 + Math.hypot(p[0] + 0.6, p[1]) / 6);
+        return [1, 0, -1].map((side) => p.map((v, k) => v + side * d[k] * half) as P3);
+      });
+      shell.skin(rows, (i, k) => this.spot(LOCKS, cell + (1 - k) * (LOCK.wide / 2 - 0.25), (LOCK.long - 0.4) * (i / (rows.length - 1)) + 0.2), look);
+    };
+    const fall = (a0: number, a1: number, z0: number, z1: number, lift: number, wide = 3.4) => {
+      const n = z1 < 146 ? 8 : 6;
+      const path = Array.from({ length: n }, (_, i): [z: number, a: number, out: number] => {
+        const t = 1 - i / (n - 1);
+        const z = mix(z1, z0, 1 - t ** 1.3);
+        const a = mix(a0, a1, t ** 0.8) * DEG;
+        // It comes out of the hair below it.
+        return [z, a, (Math.max(0.2, deep(z, a)) + lift * Math.sin(Math.PI * Math.min(0.95, 0.1 + t))) * round(z) + 0.12 - 0.5 * Math.max(0, 1 - t * 4)];
+      });
+      lay(path.map(([z, a, out]) => over(z, a, out)), path.map(([z, a, out]) => over(z, a + 0.05, out - 0.05)), wide);
+    };
+    const roots = hat ? 157.5 : crown - 0.3;
+    if (loose) {
+      // Around the sides and the back, in two layers
+      for (let a = 62; a < 180; a += 15)
+        for (const s of [1, -1]) {
+          const at = a + (r() - 0.5) * 9;
+          const z = byWay(edge, at * DEG);
+          if (hat && z > 153) continue;
+          fall(s * at * 0.94, s * at, roots, z - 0.7 - 1.3 * r() * loose, 0.15 + 0.3 * r());
+          if (!hat && loose > 0.8) fall(s * (at + 7) * 0.9, s * (at + 7), roots, z + 2.5 + 2.5 * r(), 0.3 + 0.35 * r());
+        }
+    }
+    const side = r() < 0.5 ? 1 : -1;
+    if (!hat && front === "down") for (let a = -50; a <= 50; a += 11) fall(a * 0.55, a + (r() - 0.5) * 9, crown - 0.3, byWay(edge, a * DEG) - 0.4 - 0.9 * r(), 0.25 + 0.4 * r(), 3);
+    else if (!hat && front === "aside") for (let a = -52; a <= 52; a += 10) fall(side * (30 + a * 0.25), side * (a - 16) + (r() - 0.5) * 10, crown - 0.3, byWay(edge, a * DEG) - 0.5 + 2.4 * r() - (a < 0 ? 0.8 : 0), 0.4 + 0.6 * r(), 2.8);
+    else if (front === "apart")
+      // From the parting to both sides, past the eyes
+      for (const s of [1, -1]) for (let k = 0; k < 6; k++) fall(side * 14 + s * k * 9, s * (62 + k * 4 + 5 * r()), (hat ? 158.5 : 164.8) + 0.3 * k * (hat ? 0 : 1), byWay(edge, (64 + k * 6) * DEG) + 0.5 - 2 * r(), 0.3 + 0.3 * r(), 3.2);
+    else if (!hat && cut === "neat") for (let k = 0; k < 9; k++) fall(side * 34, -side * (34 - k * 14) + 4 * r(), crown - 1 + 0.6 * r(), mix(161.4, 158, Math.abs(k - 3) / 6), 0.25 + 0.3 * r(), 3);
+    shell.near = false;
+
     if (cut === "tail") {
-      const lock = (z: number, x: number, r: number): Ring => ({ z, w: r, f: r * 0.8, b: r * 0.8, x });
-      this.wrap([lock(133.6, -13.4, 0.2), lock(136, -13.6, 1.4), lock(143, -14, 2.5), lock(150, -13.4, 2.7), lock(155, -11.6, 2), lock(157.6, -10, 1.1)], ways(8), HAIR, AROUND.head, dark, (i) => 4 + i * 6);
+      const lock = (z: number, x: number, w: number): Ring => ({ z, w, f: w * 0.8, b: w * 0.8, x });
+      this.wrap([lock(133.6, -13.4, 0.2), lock(136, -13.6, 1.2), lock(143, -14, 2.1), lock(150, -13.4, 2.3), lock(155, -11.6, 1.8), lock(157.6, -10, 1.1)], ways(8), HAIR, AROUND.head, look, (i) => 4 + i * 6);
+      shell.near = true;
+      for (let k = 0; k < 5; k++) {
+        const a = (k - 2) * 0.9;
+        const at = (d: number) => [[131 + 3 * r(), -13.2, 0.8], [139, -14.2, 1.9], [147, -14.4, 2.4], [153, -12.6, 2.2], [157, -10.4, 1.2]].map(([z, x, w]): P3 => [x - Math.cos(a + d) * w * 0.8, -Math.sin(a + d) * w, z]);
+        lay(at(0), at(0.1), 3);
+      }
+      shell.near = false;
     } else if (cut === "bun") {
       const up = who.folk === "kimono" ? 158 : 154;
-      const knot = (z: number, r: number): Ring => ({ z: up + z, w: r, f: r * 0.85, b: r * 0.85, x: -11.6 });
-      this.wrap([knot(-3.6, 0.3), knot(-2.8, 2.4), knot(0, 3.6), knot(2.8, 2.5), knot(3.7, 0.3)], ways(10), HAIR, AROUND.head, dark, (i) => 8 + i * 5);
+      const knot = (z: number, w: number): Ring => ({ z: up + z, w, f: w * 0.85, b: w * 0.85, x: -11.2 });
+      this.wrap([knot(-3.4, 0.3), knot(-2.8, 1.9), knot(-1.4, 3), knot(0, 3.4), knot(1.5, 3), knot(2.8, 2), knot(3.5, 0.3)], ways(12), HAIR, AROUND.head, look, (i) => 8 + i * 4);
       if (who.folk === "kimono") for (const [y, z, color] of [[2.8, 1.5, [214, 66, 84]], [4.2, -0.6, [246, 226, 214]], [1.2, 3.2, [236, 190, 92]]] as [number, number, RGB][]) this.plain([-1, 0, 1].map((t) => ({ z: up + z + t * 1.2, w: t ? 0.2 : 1.3, f: t ? 0.2 : 1.1, b: t ? 0.2 : 1.1, x: -8.8, y })), 6, { stuff: Stuff.Cloth, color });
     }
+    if (hat) this.hat(hat, (z, a, lift) => over(Math.min(z, crown - 0.2), a, byWay(thick, a) * press + lift), crown);
+  }
 
-    if (who.hat) {
-      const { kind, color } = who.hat;
-      const felt: Look = { stuff: kind === "helmet" ? Stuff.Leather : Stuff.Cloth, color };
-      const [low, lift, high] = { cap: [158, 1.5, 1.6], beanie: [155.6, 1.5, 3.4], sun: [158.4, 1.7, 1.8], helmet: [157.4, 2.6, 3.2] }[kind];
-      const roof = crown + high;
-      const dome = [0, 0.02, 0.34, 0.62, 0.82, 0.94, 1].map((t, i): P3[] =>
-        hairWays.map((a) => {
-          if (i === 6) return [-0.4, 0, roof];
-          const front = kind === "beanie" ? 1.6 * Math.cos(a) : 0;
-          const z = mix(low + front, roof - 0.1, 1 - (1 - t) ** 1.2);
-          return over(Math.min(z, crown - 0.2), a, byWay(thick, a) + (i ? lift : 0.2) * (z > 164 ? mix(1, 0.3, (z - 164) / (roof - 164)) : 1)).map((v, k) => (k === 2 ? z : v)) as P3;
-        }),
-      );
-      shell.skin(dome, (i, k) => (kind === "beanie" ? this.spot(SLEEVES.knit, (hairWays[k] / Math.PI) * 18, 78 + i * 6) : this.spot(PLAIN, 4, 4)), felt, true);
-      if (kind !== "beanie") {
-        // A peak in front, or a brim all around.
-        const whole = kind === "sun";
-        const [reach, drop] = { cap: [7, 1.4], sun: [8, 2.4], helmet: [3.4, 0.8], beanie: [0, 0] }[kind];
-        const rim = (whole ? hairWays : [70, 50, 28, 0, -28, -50, -70].map((a) => a * DEG)).map((a) => a);
-        const at = (far: number) => rim.map((a): P3 => { const [x, y] = over(low + 0.4, a, byWay(thick, a) + lift - 0.2); const out = far * (whole ? 1 : Math.cos(a * 1.18)); return [x + Math.cos(a) * reach * out, y + Math.sin(a) * reach * out * (whole ? 1 : 0.4), low + 0.4 - drop * out * (whole ? 1 : Math.cos(a))]; });
-        shell.skin([at(1), at(0)], () => this.spot(PLAIN, 4, 4), felt, whole);
-      }
-    }
+  /** `over` is a spot some way out of the hair. */
+  private hat({ kind, color }: { kind: Hat; color: RGB }, over: (z: number, a: number, lift: number) => P3, crown: number): void {
+    const { shell } = this;
+    const around = ways(24);
+    const felt: Look = { stuff: kind === "helmet" ? Stuff.Leather : Stuff.Cloth, color };
+    const [low, lift, high] = { cap: [158, 0.9, 1.2], beanie: [156.4, 1.1, 2.4], sun: [158.4, 1.1, 1.4], helmet: [157.4, 2.2, 3] }[kind];
+    const roof = crown + high;
+    const knit = kind === "beanie";
+    // A beanie is turned up at its edge.
+    const steps: P2[] = knit ? [[0, 0.1], [0.01, 1.15], [0.2, 1.3], [0.4, 1.25], [0.42, 0.75], [0.62, 0.95], [0.8, 0.9], [0.92, 0.6], [0.98, 0.3], [1, 0]] : [[0, 0.1], [0.02, 1], [0.2, 1], [0.4, 1], [0.6, 0.95], [0.78, 0.8], [0.9, 0.55], [0.97, 0.3], [1, 0]];
+    const dome = steps.map(([t, much], i): P3[] =>
+      around.map((a) => {
+        if (i === steps.length - 1) return [-0.4, 0, roof];
+        // It has the shape of the head, but is a little higher.
+        const z = mix(low + (knit ? 1.4 * Math.cos(a) : 0), crown - 0.04, 1 - (1 - t) ** 1.35);
+        const [x, y] = over(z, a, lift * much);
+        return [x, y, z + (high * (z - low)) / (crown - low)];
+      }),
+    );
+    shell.skin(dome, (i, k) => (knit ? this.spot(SLEEVES.knit, ((around[k] / Math.PI) * 4 % 1) * 17, 80 + i * 4.5) : this.spot(PLAIN, 4, 4)), felt, true);
+    if (knit) return;
+    // A peak in front, or a brim all around.
+    const whole = kind === "sun";
+    const [reach, drop] = kind === "cap" ? [7, 1.4] : whole ? [8, 2.4] : [3.4, 0.8];
+    const rim = whole ? around : [70, 50, 28, 0, -28, -50, -70].map((a) => a * DEG);
+    const at = (far: number) => rim.map((a): P3 => {
+      const [x, y] = over(low + 0.4, a, lift - 0.2);
+      const out = far * (whole ? 1 : Math.cos(a * 1.18));
+      return [x + Math.cos(a) * reach * out, y + Math.sin(a) * reach * out * (whole ? 1 : 0.4), low + 0.4 - drop * out * (whole ? 1 : Math.cos(a))];
+    });
+    shell.skin([at(1), at(0.5), at(0)], () => this.spot(PLAIN, 4, 4), felt, whole);
   }
 
   /** Bags, on the back, over the shoulder or in the hand. */
@@ -622,7 +735,9 @@ export class Tailor {
         const parts = Math.max(z, y) > 130 ? 4 : 2;
         return Array.from({ length: parts }, (_, k) => [mix(y, z, (k + 1) / parts), mix(b, a, (k + 1) / parts)]);
       });
-      const line = fine.map(([z, a]) => on(z, a * DEG, 0.75));
+      // Collars and lapels lie below it.
+      const lift = (z: number) => 0.75 + 1.1 * clamp((z - 126) / 9, 0, 1);
+      const line = fine.map(([z, a]) => on(z, a * DEG, lift(z)));
       const rows = line.map((p, i): P3[] => {
         const [z, a] = fine[i];
         const way = minus(line[Math.min(line.length - 1, i + 1)], line[Math.max(0, i - 1)]);
@@ -692,13 +807,26 @@ export class Tailor {
     };
     rod(-13, 6, 1.1, { stuff: Stuff.Leather, color: clear ? [236, 238, 240] : [58, 40, 28] });
     rod(5, 76, 0.45, metal);
-    const cloth: Look = { stuff: Stuff.Umbrella, color, extra: clear ? 1 : 0 };
-    const piece = UMBRELLAS[clear ? "clear" : "cloth"];
+    rod(53, 57, 1, { stuff: Stuff.Leather, color: [226, 228, 230] });
+    const cover = clear ? this.film : shell;
+    cover.part = shell.part;
+    cover.joint = shell.joint;
     const radius = who.folk === "child" ? 40 : 49;
     // From the edge up to the tip. Between two ribs the cloth hangs through a little.
     const rings: [r: number, h: number, y: number][] = [[1, 56, 0], [0.8, 62.4, 13], [0.52, 68, 30], [0.24, 71.6, 46], [0, 73.4, 59.6]];
+    /** A thin rod away from the stick, over points at some distance and height. */
+    const rib = (a: number, path: [r: number, h: number][], look: Look) => {
+      const [c, s] = [Math.cos(a), Math.sin(a)];
+      const rows = path.map(([r, h]) => [[0.24, 0], [-0.12, 0.21], [-0.12, -0.21], [0.24, 0]].map(([up, side]) => at(h + up, c * r * radius - s * side, s * r * radius + c * side)));
+      shell.skin(rows, () => this.spot(PLAIN, 4, 4), look, true);
+    };
     for (let k = 0; k < 8; k++) {
       const [a0, a1] = [k, k + 1].map((n) => (n * Math.PI) / 4);
+      // The ribs, and what holds them up from the stick. From afar they are too thin to be seen.
+      shell.near = true;
+      rib(a0, [[1.03, 54.8], [0.8, 62], [0.52, 67.6], [0.01, 73]], metal);
+      rib(a0, [[0.02, 55], [0.5, 67.6]], metal);
+      shell.near = false;
       const rows = rings.map(([r, h]) =>
         [1, 0.5, 0].map((t): P3 => {
           const a = mix(a0, a1, t);
@@ -706,7 +834,7 @@ export class Tailor {
           return at(h - (t === 0.5 ? r * 0.7 : 0), Math.cos(a) * flat, Math.sin(a) * flat);
         }),
       );
-      shell.skin(rows, (i, j) => this.spot(piece, (j - 1) * 23.4 * rings[i][0], rings[i][2]), cloth);
+      cover.skin(rows, (i, j) => (clear ? [0, rings[i][2]] : this.spot(UMBRELLA, (j - 1) * 23.4 * rings[i][0], rings[i][2])), { stuff: Stuff.Umbrella, color });
     }
   }
 
@@ -715,7 +843,7 @@ export class Tailor {
     this.part(Limb.phone, grip);
     const [hx, hy, hz] = grip.map((v) => v * 100);
     const [up, out]: [P3, P3] = [[0.8, 0.12, 0.588], [-0.592, 0, 0.806]];
-    const at = (u: number, v: number, w: number): P3 => [hx + 2.2 + up[0] * u + out[0] * w, hy + 1.6 + v + up[1] * u, hz + 3.4 + up[2] * u + out[2] * w];
+    const at = (u: number, v: number, w: number): P3 => [hx + 0.9 + up[0] * u + out[0] * w, hy + v + up[1] * u, hz + 3.3 + up[2] * u + out[2] * w];
     const [l, w] = [7.4, 3.6];
     const shell: Look = { stuff: Stuff.Leather, color: [30, 31, 35] };
     const grey = this.spot(PLAIN, 4, 4);
@@ -729,7 +857,7 @@ export class Tailor {
 }
 
 /** Where the right hand holds something, while the arm hangs down. */
-const s_ = (out: number): P3 => [0.01, -(out + 0.5 + (134.5 - 74.5) * 0.055) / 100, BONES.grip];
+const s_ = (out: number, inwards = 0): P3 => [0.006, -(out + 0.5 + (134.5 - 74.5) * 0.055 - inwards) / 100, BONES.grip];
 
 /** Every picture that people need. */
-export const PEOPLE_PIECES: Piece[] = [...Object.values(TOPS), ...Object.values(SKIRTS), ...Object.values(SLEEVES), ...Object.values(LEGS), ...Object.values(SHOES), ...Object.values(FACES).flat(), HAIR, HAND, ...Object.values(BAGS), ...Object.values(UMBRELLAS), PLAIN];
+export const PEOPLE_PIECES: Piece[] = [...Object.values(TOPS), ...Object.values(SKIRTS), ...Object.values(SLEEVES), ...Object.values(LEGS), ...Object.values(SHOES), ...Object.values(FACES).flat().map(({ piece }) => piece), HAIR, LOCKS, HAND, ...Object.values(BAGS), UMBRELLA, PLAIN];

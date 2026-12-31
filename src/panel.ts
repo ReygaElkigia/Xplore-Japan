@@ -36,8 +36,11 @@ export function setupPanel(onFilter: (matches: Place[]) => void, onPick: (place:
         const meta = Object.assign(document.createElement("small"), {
           textContent: `${p.city}, ${p.category.toLowerCase()}`,
         });
+        const picture = Object.assign(new Image(120, 68), { loading: "lazy", alt: "", src: `./places/${p.id}-small.webp` });
+        const text = document.createElement("div");
+        text.append(name, ja, meta);
         const button = Object.assign(document.createElement("button"), { type: "button", onclick: () => onPick(p) });
-        button.append(name, ja, meta);
+        button.append(picture, text);
         const li = document.createElement("li");
         li.append(button);
         return li;

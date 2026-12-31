@@ -5,16 +5,68 @@ const MOVE_KEYS: Record<string, [forward: number, right: number]> = {
 };
 const TURN_KEYS: Record<string, number> = { ArrowLeft: -1, KeyQ: -1, ArrowRight: 1, KeyE: 1 };
 
+/** Radians for each pixel of a captured mouse, and of a finger or a mouse that drags the view. */
+const MOUSE = 0.0022;
+const DRAG = 0.0045;
+/** Seconds in which most of a turn is done, so that uneven frames do not show as jerks. */
+const SOFT = 0.02;
+
+/**
+ * Windows now and then reports one false step of a captured mouse, as wide as half the window, and the
+ * view jumped to the side. A hand speeds up over several reports. So a step that is far longer than those
+ * before it only counts once the next one goes on the same way.
+ */
+class Steady {
+  private usual = 0;
+  private last = 0;
+  private held: [number, number] | null = null;
+
+  take(x: number, y: number, now: number): [number, number] {
+    const size = Math.hypot(x, y);
+    if (!size) return [0, 0];
+    if (now - this.last > 100) this.reset();
+    this.last = now;
+    const { held } = this;
+    this.held = null;
+    if (size > 60 && size > 4 * this.usual + 30) {
+      const before = held ? Math.hypot(...held) : 0;
+      const same = held && held[0] * x + held[1] * y > 0.7 * size * before && size > 0.4 * before && size < 2.5 * before;
+      if (!same) {
+        this.held = [x, y];
+        return [0, 0];
+      }
+      this.usual = size;
+      return [x + held[0], y + held[1]];
+    }
+    this.usual += (size - this.usual) * 0.35;
+    return [x, y];
+  }
+
+  reset(): void {
+    this.usual = 0;
+    this.held = null;
+  }
+}
+
 /** Collects keyboard, mouse and touch input for walking. */
 export class WalkInput {
   enabled = false;
   /** Times the normal speed of looking around. */
   speed = 1;
+  /** Whether a click hands the mouse over to looking around. Otherwise one drags the view. */
+  captures = true;
+  /** The mouse was handed over, or back again by the player: with Esc, or by going to another window. */
+  onCapture: (held: boolean) => void = () => {};
   private readonly keys = new Set<string>();
+  private readonly steady = new Steady();
   private lookX = 0;
   private lookY = 0;
+  private turning = 0;
   private stick: [number, number] = [0, 0];
   private jumpQueued = false;
+  /** When the mouse was captured, and whether it is this page that lets go of it. */
+  private since = 0;
+  private own = false;
 
   constructor(
     private readonly surface: HTMLElement,
@@ -38,12 +90,36 @@ export class WalkInput {
     this.bindStick(stickArea);
   }
 
+  /** Whether the mouse belongs to the page now. */
+  get held(): boolean {
+    return document.pointerLockElement === this.surface;
+  }
+
+  /** Hands the mouse over to looking around. Browsers only allow it after a click or a key. */
+  async capture(): Promise<boolean> {
+    if (this.held) return true;
+    // Without the page asking for plain steps, Windows adds its own acceleration, and the false steps.
+    for (const options of [{ unadjustedMovement: true }, undefined])
+      try {
+        await (this.surface.requestPointerLock as (options?: object) => Promise<void> | void).call(this.surface, options);
+        return true;
+      } catch {
+        // Not known here, or too soon after Esc.
+      }
+    return false;
+  }
+
+  release(): void {
+    if (!this.held) return;
+    this.own = true;
+    document.exitPointerLock();
+  }
+
   reset(): void {
     this.keys.clear();
-    this.lookX = this.lookY = 0;
+    this.lookX = this.lookY = this.turning = 0;
     this.stick = [0, 0];
     this.jumpQueued = false;
-    if (document.pointerLockElement === this.surface) document.exitPointerLock();
   }
 
   /** Movement wish, length 0 to 1. */
@@ -64,16 +140,16 @@ export class WalkInput {
     return { forward, right, run: this.keys.has("Shift") || Math.hypot(...this.stick) > 0.92 };
   }
 
-  turn(): number {
-    let t = 0;
-    for (const key of this.keys) t += TURN_KEYS[key] ?? 0;
-    return t;
-  }
-
-  takeLook(): [number, number] {
-    const look: [number, number] = [this.lookX * this.speed, this.lookY * this.speed];
-    this.lookX = this.lookY = 0;
-    return look;
+  /** How far to turn to the right and down in this frame, in radians. */
+  takeLook(dt: number): [number, number] {
+    let wish = 0;
+    for (const key of this.keys) wish += TURN_KEYS[key] ?? 0;
+    this.turning += (wish - this.turning) * Math.min(1, dt * 14);
+    const share = 1 - Math.exp(-dt / SOFT);
+    const [x, y] = [this.lookX * share, this.lookY * share];
+    this.lookX -= x;
+    this.lookY -= y;
+    return [x * this.speed + this.turning * 1.7 * dt, y * this.speed];
   }
 
   takeJump(): boolean {
@@ -83,26 +159,36 @@ export class WalkInput {
   }
 
   private bindLook(): void {
-    const { surface } = this;
+    const { surface, steady } = this;
     let drag: { id: number; x: number; y: number; moved: number } | null = null;
 
     surface.addEventListener("pointerdown", (e) => {
-      if (!this.enabled || drag) return;
+      if (!this.enabled || drag || e.button !== 0 || this.held) return;
       (document.activeElement as HTMLElement | null)?.blur?.();
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
       surface.setPointerCapture(e.pointerId);
     });
     surface.addEventListener("pointermove", (e) => {
       if (!this.enabled) return;
-      if (document.pointerLockElement === surface) {
-        this.lookX += e.movementX * 0.0022;
-        this.lookY += e.movementY * 0.0022;
+      if (this.held) {
+        // One event may stand for many reports of the mouse. A false one among them must not spoil the rest.
+        const parts = e.getCoalescedEvents?.() ?? [];
+        const sum = parts.reduce((all, { movementX }) => all + movementX, 0);
+        for (const { movementX, movementY, timeStamp } of parts.length && Math.abs(sum - e.movementX) < 2 ? parts : [e]) {
+          const [x, y] = steady.take(movementX, movementY, timeStamp);
+          // The first report may still tell the way from where the pointer was before.
+          if (e.timeStamp - this.since < 120 && Math.hypot(x, y) > 30) continue;
+          this.lookX += x * MOUSE;
+          this.lookY += y * MOUSE;
+        }
       } else if (drag?.id === e.pointerId) {
+        // The button may have been let go where this page does not hear of it.
+        if (!e.buttons) return void (drag = null);
         const dx = e.clientX - drag.x;
         const dy = e.clientY - drag.y;
         // Dragging grabs the scene, as in Street View: it follows the pointer.
-        this.lookX -= dx * 0.0045;
-        this.lookY -= dy * 0.0045;
+        this.lookX -= dx * DRAG;
+        this.lookY -= dy * DRAG;
         drag = { ...drag, x: e.clientX, y: e.clientY, moved: drag.moved + Math.abs(dx) + Math.abs(dy) };
       }
     });
@@ -110,12 +196,19 @@ export class WalkInput {
       if (drag?.id !== e.pointerId) return;
       const clicked = drag.moved < 5;
       drag = null;
-      // A plain click hands the mouse over to looking around, until Esc.
-      if (e.type === "pointerup" && clicked && e.pointerType === "mouse" && this.enabled)
-        void Promise.resolve(surface.requestPointerLock?.()).catch(() => {});
+      if (e.type === "pointerup" && clicked && e.pointerType === "mouse" && this.enabled && this.captures) void this.capture();
     };
-    surface.addEventListener("pointerup", end);
-    surface.addEventListener("pointercancel", end);
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const) surface.addEventListener(type, end);
+    addEventListener("blur", () => (drag = null));
+
+    document.addEventListener("pointerlockchange", () => {
+      const { held } = this;
+      drag = null;
+      steady.reset();
+      this.since = performance.now();
+      if (held || !this.own) this.onCapture(held);
+      if (!held) this.own = false;
+    });
   }
 
   private bindStick(area: HTMLElement): void {

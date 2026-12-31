@@ -14,8 +14,18 @@ const shaded = (color: Color, light: number) => color.map((k) => Math.min(255, k
 const Kind = { evergreen: 0, cherry: 1, ginkgo: 2, zelkova: 3, maple: 4, camellia: 5, azalea: 6, hydrangea: 7, conifer: 8 } as const;
 const picture = (kind: number) => (kind === Kind.ginkgo ? GINKGO : kind === Kind.maple ? MAPLE : kind === Kind.conifer ? NEEDLES : kind > Kind.maple ? FLOWERS : LEAF);
 
-/** Leaf cards on the surface of a round crown, and some dark ones inside, so that one does not see through it. */
-function foliage(m: Mesh, r: Random, kind: number, color: Color, [x, y, z]: P3, [wide, , tall]: P3, size: number, count: number, core = 0): void {
+/** The middle of a whole crown, how wide it is and how tall. */
+interface Whole {
+  middle: P3;
+  wide: number;
+  tall: number;
+}
+
+/**
+ * Leaf cards on the surface of a round crown or a part of one, and some dark ones inside, so that one does not see through it.
+ * With `across`, every other card stands crosswise, so that a few of them close the crown from all sides.
+ */
+function foliage(m: Mesh, r: Random, kind: number, color: Color, [x, y, z]: P3, [wide, , tall]: P3, size: number, count: number, core = 0, whole?: Whole, across = false): void {
   for (let i = -core; i < count; i++) {
     const inside = i < 0;
     const [a, up] = [i * 2.399963 + r() * 0.7, inside ? (r() - 0.5) * 1.5 : 1 - (2 * (i + 0.5)) / count];
@@ -24,15 +34,24 @@ function foliage(m: Mesh, r: Random, kind: number, color: Color, [x, y, z]: P3, 
     const way: P3 = [Math.cos(a) * flat, Math.sin(a) * flat, up];
     const [cx, cy, cz] = [x + way[0] * wide * out, y + way[1] * wide * out, z + way[2] * tall * out];
     // Each card looks roughly outwards, so that few are seen from the edge.
-    const [ta, tb] = [a + (r() - 0.5) * 1.5, Math.asin(up) + (r() - 0.5) * 1.3];
+    const loose = across ? 0.45 : 1;
+    const [ta, tb] = [a + (across && i % 2 ? Math.PI / 2 : 0) + (r() - 0.5) * 1.5 * loose, (Math.asin(up) + (r() - 0.5) * 1.3) * loose];
     const [sx, sy]: P2 = [-Math.sin(ta), Math.cos(ta)];
     const u: P3 = [sx, sy, 0];
     const v: P3 = [-Math.cos(ta) * Math.sin(tb), -Math.sin(ta) * Math.sin(tb), Math.cos(tb)];
     const s = (size * (inside ? 1.5 : 0.8 + r() * 0.45)) / 2;
     const at = (p: number, q: number): P3 => [cx + (u[0] * p + v[0] * q) * s, cy + (u[1] * p + v[1] * q) * s, cz + (u[2] * p + v[2] * q) * s];
     // Dark inside and below, light on top, where the sky is.
-    const light = inside ? 0.42 : (0.60 + 0.24 * (up + 1) * 0.5 + 0.34 * (out - 0.52)) * (0.9 + r() * 0.2);
-    const n = (p: number, q: number): P3 => [way[0] * 0.9 + (u[0] * p + v[0] * q) * 0.45, way[1] * 0.9 + (u[1] * p + v[1] * q) * 0.45, way[2] * 0.9 + 0.25 + (u[2] * p + v[2] * q) * 0.45];
+    let light = inside ? 0.42 : (0.60 + 0.24 * (up + 1) * 0.5 + 0.34 * (out - 0.52)) * (0.9 + r() * 0.2);
+    let [ox, oy, oz] = way;
+    if (whole) {
+      // The same for the crown that this is a part of: little light gets to its middle, or below it.
+      const d: P3 = [(cx - whole.middle[0]) / whole.wide, (cy - whole.middle[1]) / whole.wide, (cz - whole.middle[2]) / whole.tall];
+      const far = Math.hypot(...d);
+      light *= 0.42 + 0.68 * Math.min(1, Math.max(0, 0.75 * far + 0.42 * d[2] - 0.08));
+      [ox, oy, oz] = [ox * 0.7 + d[0] * 0.4, oy * 0.7 + d[1] * 0.4, oz * 0.7 + d[2] * 0.4];
+    }
+    const n = (p: number, q: number): P3 => [ox * 0.9 + (u[0] * p + v[0] * q) * 0.45, oy * 0.9 + (u[1] * p + v[1] * q) * 0.45, oz * 0.9 + 0.25 + (u[2] * p + v[2] * q) * 0.45];
     const turn = Math.floor(r() * 4);
     const spots = around(picture(kind));
     m.quad(
@@ -42,6 +61,17 @@ function foliage(m: Mesh, r: Random, kind: number, color: Color, [x, y, z]: P3, 
       [n(-1, -1), n(1, -1), n(1, 1), n(-1, 1)],
       kind + Math.min(0.98, r()),
     );
+  }
+}
+
+/** A crown of several tufts at the ends of its branches, with gaps between them. */
+function tufts(m: Mesh, r: Random, kind: number, color: Color, middle: P3, wide: number, tall: number, size: number, count: number): void {
+  const parts = Math.max(5, Math.round(count / 7));
+  const whole = { middle, wide, tall };
+  for (let i = 0; i < parts; i++) {
+    const [a, up] = [i * 2.399963 + r() * 0.8, 0.94 - (1.72 * (i + 0.5 * r())) / parts];
+    const [flat, out, big] = [Math.sqrt(1 - up * up), 0.56 + r() * 0.16, 0.40 + r() * 0.16];
+    foliage(m, r, kind, color, [middle[0] + Math.cos(a) * flat * wide * out, middle[1] + Math.sin(a) * flat * wide * out, middle[2] + up * tall * out], [wide * big, 0, tall * big * 0.86], size * (0.85 + r() * 0.3), 6 + Math.floor(r() * 3), 1, whole);
   }
 }
 
@@ -60,15 +90,15 @@ interface Looks {
   twigs: number;
 }
 export const TREES: Record<Tree, Looks> = {
-  cherry: { kind: Kind.cherry, color: [84, 126, 58], bark: [74, 58, 52], clear: 1.9, tall: 6.0, wide: 2.5, twigs: 7 },
-  ginkgo: { kind: Kind.ginkgo, color: [104, 142, 58], bark: [112, 100, 86], clear: 2.6, tall: 9.5, wide: 1.7, twigs: 7 },
-  zelkova: { kind: Kind.zelkova, color: [82, 124, 54], bark: [122, 114, 104], clear: 2.7, tall: 9.0, wide: 2.3, twigs: 8 },
-  maple: { kind: Kind.maple, color: [98, 140, 54], bark: [112, 102, 90], clear: 1.5, tall: 5.2, wide: 2.4, twigs: 6 },
-  camphor: { kind: Kind.evergreen, color: [62, 104, 44], bark: [96, 82, 66], clear: 2.5, tall: 7.6, wide: 2.1, twigs: 3 },
-  oak: { kind: Kind.evergreen, color: [54, 88, 42], bark: [98, 92, 82], clear: 1.8, tall: 7.4, wide: 2.0, twigs: 3 },
-  pine: { kind: Kind.conifer, color: [44, 78, 44], bark: [100, 70, 54], clear: 1.4, tall: 4.6, wide: 1.9, twigs: 3 },
-  cedar: { kind: Kind.conifer, color: [46, 76, 40], bark: [112, 78, 58], clear: 2.4, tall: 12.5, wide: 2.1, twigs: 0 },
-  fir: { kind: Kind.conifer, color: [40, 70, 48], bark: [104, 92, 80], clear: 0.7, tall: 7.5, wide: 1.6, twigs: 0 },
+  cherry: { kind: Kind.cherry, color: [84, 110, 56], bark: [74, 58, 52], clear: 1.9, tall: 6.0, wide: 2.5, twigs: 7 },
+  ginkgo: { kind: Kind.ginkgo, color: [106, 130, 60], bark: [112, 100, 86], clear: 2.6, tall: 9.5, wide: 1.7, twigs: 7 },
+  zelkova: { kind: Kind.zelkova, color: [84, 110, 55], bark: [122, 114, 104], clear: 2.7, tall: 9.0, wide: 2.3, twigs: 8 },
+  maple: { kind: Kind.maple, color: [98, 124, 56], bark: [112, 102, 90], clear: 1.5, tall: 5.2, wide: 2.4, twigs: 6 },
+  camphor: { kind: Kind.evergreen, color: [66, 92, 45], bark: [96, 82, 66], clear: 2.5, tall: 7.6, wide: 2.1, twigs: 3 },
+  oak: { kind: Kind.evergreen, color: [60, 80, 43], bark: [98, 92, 82], clear: 1.8, tall: 7.4, wide: 2.0, twigs: 3 },
+  pine: { kind: Kind.conifer, color: [54, 74, 43], bark: [100, 70, 54], clear: 1.4, tall: 4.6, wide: 1.9, twigs: 3 },
+  cedar: { kind: Kind.conifer, color: [60, 74, 42], bark: [112, 78, 58], clear: 2.4, tall: 12.5, wide: 2.1, twigs: 0 },
+  fir: { kind: Kind.conifer, color: [54, 68, 46], bark: [104, 92, 80], clear: 0.7, tall: 7.5, wide: 1.6, twigs: 0 },
   palm: { kind: Kind.evergreen, color: [86, 124, 52], bark: [134, 122, 104], clear: 6.4, tall: 7.4, wide: 2.5, twigs: 0 },
 };
 
@@ -132,8 +162,8 @@ export function tree(m: Mesh, name: Tree, r: Random, { size = 1, room = 9, far =
       [[foot[0] - dx * w * 0.5, foot[1] - dy * w * 0.5, foot[2]], [foot[0] + dx * w * 0.5, foot[1] + dy * w * 0.5, foot[2]], [foot[0] + dx * w * 0.5 + ox, foot[1] + dy * w * 0.5 + oy, foot[2] + h], [foot[0] - dx * w * 0.5 + ox, foot[1] - dy * w * 0.5 + oy, foot[2] + h]],
       around(TWIGS),
       [[0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1]],
-      // The shader has to know how wide the card is.
-      lit ? 1 + Math.min(0.95, w / 16) : 0,
+      // For the lamps, the shader has to know how wide the card is.
+      lit ? 1 + Math.min(0.95, w / 16) : -1 - kind,
     );
   }
   if (!far) m.bar(wood, [0, 0, low * 0.95], [lean[0], lean[1], top * 0.86], 0.09 * up);
@@ -149,8 +179,8 @@ export function tree(m: Mesh, name: Tree, r: Random, { size = 1, room = 9, far =
   }
   const crown = (z: number, w: number, h: number, count: number) =>
     far
-      ? foliage(m, r, kind, color, [lean[0] * 0.6, lean[1] * 0.6, z], [w * 0.86, 0, h * 0.86], (w + h) * 0.62, Math.round(count * 0.24), 1)
-      : foliage(m, r, kind, color, [lean[0] * 0.6, lean[1] * 0.6, z], [w, 0, h], 1.45 * larger, Math.round(count * more), Math.round(count * 0.14 * more));
+      ? foliage(m, r, kind, color, [lean[0] * 0.6, lean[1] * 0.6, z], [w * 0.8, 0, h * 0.8], (w + h) * 0.56, Math.round(count * 0.36), 1, undefined, true)
+      : tufts(m, r, kind, color, [lean[0] * 0.6, lean[1] * 0.6, z], w, h, 1.3 * larger, Math.round(count * more));
   if (name === "ginkgo") {
     crown(low + high * 0.32, reach * 0.94, high * 0.30, 28);
     crown(low + high * 0.68, reach * 0.62, high * 0.30, 22);
@@ -159,17 +189,17 @@ export function tree(m: Mesh, name: Tree, r: Random, { size = 1, room = 9, far =
 
 /** A pointed tree from far away: planes through the trunk, in pieces that get narrower. */
 function cone(m: Mesh, r: Random, color: Color, lean: P2, low: number, top: number, spread: (t: number) => number): void {
-  const pieces = 5;
+  const pieces = 6;
   const [left, bottom, right, high] = NEEDLES;
   for (let k = 0; k < 3; k++) {
     const a = (k * Math.PI) / 3 + r();
     const [dx, dy] = [Math.cos(a), Math.sin(a)];
     for (let i = 0; i < pieces; i++) {
-      const [t0, t1] = [i / pieces, (i + 1.35) / pieces];
+      const [t0, t1] = [(i - 0.25 * r()) / pieces, (i + 1.3 + 0.3 * r()) / pieces];
       const at = (t: number, s: number): P3 => [lean[0] * t + dx * s, lean[1] * t + dy * s, low + (top - low) * Math.min(1, t)];
-      const [w0, w1] = [spread(t0) * 1.12, i === pieces - 1 ? 0.05 : spread(Math.min(1, t1)) * 0.75];
+      const [w0, w1] = [spread(Math.max(0, t0)) * (1.0 + 0.45 * r()), i === pieces - 1 ? 0.05 : spread(Math.min(1, t1)) * 0.8];
       const n = (s: number): P3 => [dx * s * 0.9, dy * s * 0.9, 0.55];
-      m.quad({ stuff: Stuff.Leaf, color: shaded(color, 0.62 + 0.36 * t0 + r() * 0.1) }, [at(t0, -w0), at(t0, w0), at(t1, w1), at(t1, -w1)], [[left, bottom], [right, bottom], [right, high], [left, high]], [n(-1), n(1), n(1), n(-1)], 0.5);
+      m.quad({ stuff: Stuff.Leaf, color: shaded(color, 0.72 + 0.36 * t0 + r() * 0.16) }, [at(t0, -w0), at(t0, w0), at(t1, w1), at(t1, -w1)], [[left, bottom], [right, bottom], [right, high], [left, high]], [n(-1), n(1), n(1), n(-1)], 0.5);
     }
   }
 }

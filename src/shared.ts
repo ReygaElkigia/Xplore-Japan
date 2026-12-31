@@ -1,6 +1,12 @@
 import { AutomaticUniforms, Cartesian3, Cartesian4, ShaderSource, type Texture, WebGLConstants } from "cesium";
 
 /**
+ * How far beyond a white wall the picture reaches that everything is drawn into. It holds numbers from 0 to 1, but the
+ * sun on glass and the lamps at night are far brighter than that. So light is kept this many times weaker, see `store`.
+ */
+export const ROOM = 5;
+
+/**
  * Values that all shaders read: the light of the hour, the weather, and where the player is.
  * Cesium hands its own values (czm_...) to every shader that mentions them. Ours go the same
  * way, under the names in `NAMES`, so no model or tile has to be told that it started to rain.
@@ -15,6 +21,8 @@ export const shared = {
   zenith: new Cartesian3(0.16, 0.34, 0.68),
   horizon: new Cartesian3(0.5, 0.62, 0.77),
   glow: new Cartesian3(),
+  /** What light is multiplied by before it is kept: how long the camera exposes, over `ROOM`. */
+  store: 1 / ROOM,
   /** The way to the moon in world coordinates, and how bright it is. */
   moon: new Cartesian4(0, 0, 1, 0),
   /** 0 by day, 1 when all lamps are on. */
@@ -91,6 +99,7 @@ const NAMES: Record<keyof Shared, Kind> = {
   zenith: "FLOAT_VEC3",
   horizon: "FLOAT_VEC3",
   glow: "FLOAT_VEC3",
+  store: "FLOAT",
   moon: "FLOAT_VEC4",
   night: "FLOAT",
   stars: "FLOAT",

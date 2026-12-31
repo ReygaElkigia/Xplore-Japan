@@ -3,6 +3,7 @@ import {
   Cartesian3,
   Cartesian4,
   CustomShader,
+  CustomShaderTranslucencyMode,
   GeometryPipelineStage,
   ImageBasedLighting,
   LightingModel,
@@ -20,6 +21,7 @@ import {
 import { FACADE } from "./facade";
 import type { Light } from "./mesh";
 import { shared } from "./shared";
+import { IN_LEAF } from "./street-sheet";
 import type { TilesetKind } from "./streaming";
 
 /**
@@ -42,7 +44,7 @@ vec3 lampsAt(vec2 at, float above) {
   if (czm_xNight < 0.01) return vec3(0.0);
   vec3 light = textureLod(czm_xLamps, (at - czm_xLampsAt.xy) * czm_xLampsAt.z, 0.0).rgb;
   // Lamps hang a few metres over the street. Above them it gets dark.
-  light *= light * 2.1 * exp(-max(above - 4.5, 0.0) * 0.24);
+  light *= light * 1.5 * exp(-max(above - 4.5, 0.0) * 0.24);
   // Those of cars are low, and shine along the road.
   vec2 car = textureLod(czm_xBeams, (at - czm_xBeamsAt.xy) * czm_xBeamsAt.z, 0.0).rg;
   car *= car * exp(-max(above - 0.8, 0.0) * 1.3);
@@ -52,6 +54,29 @@ vec3 lampsAt(vec2 at, float above) {
 vec3 usedTo(vec3 light) {
   return light / (1.0 + 0.9 * czm_xNight * max(max(light.r, max(light.g, light.b)) - 0.55, 0.0));
 }
+`;
+
+/** How much of the sun a surface throws back to the eye: a small white spot on glass and paint, a wide sheen on stone. */
+export const SHEEN = /* glsl */ `
+float sheen(vec3 n, vec3 toEye, float gloss) {
+  vec3 between = normalize(toEye + czm_lightDirectionEC);
+  float rough = mix(0.60, 0.11, min(gloss, 1.0)), a = rough * rough;
+  float d = pow(max(dot(n, between), 0.0), 2.0) * (a * a - 1.0) + 1.00001, l = max(dot(czm_lightDirectionEC, between), 0.0);
+  return 0.04 * a * a / (d * d * max(0.1, l * l) * (a * 4.0 + 2.0)) * min(1.0, 4.0 * max(dot(n, czm_lightDirectionEC), 0.0));
+}
+`;
+
+const CLOUDY = /* glsl */ `
+float hash(float x) { return fract(sin(x * 12.9898) * 43758.5453); }
+float hash3(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+// Two clouds of noise. They come from a picture, which is far quicker than to work them out.
+vec2 noise2(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  vec4 g = textureLod(czm_xGrain, (i.xy + vec2(37.0, 239.0) * i.z + f.xy + 0.5) / 256.0, 0.0);
+  return mix(g.rb, g.ga, f.z);
+}
+float noise(vec3 p) { return noise2(p).x; }
 `;
 
 /**
@@ -125,10 +150,12 @@ interface Surface {
   bend?: string;
   /** GLSL for what is seen in a shiny spot that throws light back along `bounce`. */
   mirror?: string;
+  /** One sees through it. */
+  clear?: boolean;
 }
 
 /** Everything in the city stands in the same light; only the surface differs. */
-const source = ({ helpers, color, smooth = false, bend, mirror = "skyLight(dot(bounce, upEC) + 0.05)" }: Surface) => /* glsl */ `
+const source = ({ helpers, color, smooth = false, bend, mirror = "skyLight(dot(bounce, upEC) + 0.05)", clear = false }: Surface) => /* glsl */ `
 #ifdef HAS_BASE_COLOR_TEXTURE
 #define HAS_PHOTO 1
 #else
@@ -144,22 +171,19 @@ float glare = 0.0;
 float weathered = 1.0;
 // Leaves are lit like the round crown that they belong to, from both sides, and let some light through.
 float leafy = 0.0;
+// How much of the snow stays on this leaf: 1 for those on top of a branch, 0 for those below.
+float laden = 0.5;
 // Metres over the street, where the surface has worked that out.
 float overStreet = -99.0;
+// How much of what the sun does on a shiny surface can be seen on this one.
+float gleam = 1.0;
+// How far light spreads inside of this, which makes the edges of shadows on skin soft. Only for things that move.
+float spread = 0.0;
 ${SKY}
 ${LAMPLIGHT}
+${SHEEN}
 ${HEIGHTS}
-float hash(float x) { return fract(sin(x * 12.9898) * 43758.5453); }
-float hash3(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
-// Two clouds of noise. They come from a picture, which is far quicker than to work them out.
-vec2 noise2(vec3 p) {
-  vec3 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  vec4 g = textureLod(czm_xGrain, (i.xy + vec2(37.0, 239.0) * i.z + f.xy + 0.5) / 256.0, 0.0);
-  return mix(g.rb, g.ga, f.z);
-}
-float noise(vec3 p) { return noise2(p).x; }
-${helpers}
+${CLOUDY}${helpers}
 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
   vec3 upEC = czm_xUp;
   vec3 toEye = -normalize(fsInput.attributes.positionEC);
@@ -191,7 +215,7 @@ void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
   if (czm_xSnow * weathered > 0.01) {
     vec2 at = spotOf(fsInput.attributes.positionEC);
     // On trees it stays on some of the branches.
-    float snow = leafy > 0.5 ? smoothstep(0.50, 0.64, facing * 0.36 + 0.66 * noise(vec3(at, h) * 1.9)) : smoothstep(0.42, 0.72, facing + 0.22 * (noise(vec3(at * 1.4, 3.0)) - 0.5));
+    float snow = leafy > 0.5 ? smoothstep(0.46, 0.62, facing * 0.30 + 0.34 * noise(vec3(at, h) * 2.3) + 0.44 * laden) : smoothstep(0.42, 0.72, facing + 0.22 * (noise(vec3(at * 1.4, 3.0)) - 0.5));
     snow *= smoothstep(0.05, 0.4, czm_xSnow * weathered);
     color = mix(color, vec3(0.80, 0.84, 0.90), snow);
     gloss *= 1.0 - snow;
@@ -204,20 +228,27 @@ void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
     soft += lampsAt(spot, overStreet) * mix(0.42, 0.8, clamp(facing, 0.0, 1.0));
     ${smooth ? "// Floodlights stand on the ground and shine up.\n    soft += u_flood * czm_xNight * (1.0 - 0.45 * facing);" : ""}
   }
-  vec3 shade = usedTo(color * soft) + glowing;
+  vec3 shade = usedTo(color * soft) + glowing * (1.0 + 0.6 * czm_xNight);
   vec3 light = shade + color * czm_xSun * sun;
+  // Leaves between the eye and the sun shine in a fresh green, and blossom in white.
+  if (leafy > 0.5) light += color * mix(vec3(1.35, 1.25, 0.45), vec3(0.9), smoothstep(0.5, 0.9, color.b / max(color.g, 1e-3))) * czm_xSun * 0.7 * pow(max(dot(-toEye, czm_lightDirectionEC), 0.0), 3.0);
   if (gloss > 0.01) {
     float fresnel = 0.06 + 0.8 * pow(1.0 - max(dot(nEC, toEye), 0.0), 4.0);
     vec3 bounce = reflect(-toEye, nEC);
     vec3 mirrored = ${mirror} * min(fresnel * gloss, 0.92);
-    vec3 glint = czm_xSun * pow(max(dot(bounce, czm_lightDirectionEC), 0.0), 220.0) * 2.4 * min(gloss, 1.6) * step(0.001, sun);
-    light += mirrored + glint;
+    light += mirrored + czm_xSun * sheen(nEC, toEye, gloss) * gleam;
     shade += mirrored;
   }
   skyShare = clamp(dot(shade, vec3(1.0)) / max(dot(light, vec3(1.0)), 1e-5), 0.0, 1.0);
   // Seen after conversion to screen colours, where equal steps look equal.
   skyShare = pow(skyShare, 0.4545);
-  material.diffuse = light;
+  material.diffuse = light * czm_xStore;
+#ifdef ALPHA_MODE_MASK
+  material.alpha = step(u_alphaCutoff, material.alpha);
+#else
+  // Photos of walls bring an alpha of their own, but the last step of a frame takes it for a wet street.
+  ${clear ? "" : "material.alpha = 1.0;"}
+#endif
   if (glare > 0.01) material.alpha = 0.45 * (1.0 - min(glare, 1.0));
 }
 `;
@@ -297,13 +328,32 @@ export function paintedShader(helpers: string, color: string, { sheet: own, floo
 /**
  * A surface for things that move, see movers.ts. `move` is GLSL that puts a corner in its place: it
  * gets `p` and `n`, the corner and its normal as they were drawn, and has to change them. `moves` are
- * functions for that, and `says` are more values that it hands to the surface.
+ * functions for that, and `says` are more values that it hands to the surface. `own` are colours that can change.
  */
-export function movingShader({ move, moves = "", says = {}, ...surface }: { helpers: string; color: string; mirror?: string; move: string; moves?: string; says?: Record<string, VaryingType> }): CustomShader {
+/** For things that move and are seen from close by. */
+export const RAISED = /* glsl */ `
+// Leans the surface as if it rose by so many metres, but never steeper than a roof.
+vec3 raised(vec3 n, float high) {
+  vec3 dx = dFdx(v_spot), dy = dFdy(v_spot);
+  vec2 rise = vec2(dFdx(high), dFdy(high)), most = 0.8 * vec2(length(dx), length(dy));
+  rise = clamp(rise, -most, most);
+  vec3 u = cross(dy, n), v = cross(n, dx);
+  float d = dot(dx, u);
+  return normalize(abs(d) * n - sign(d) * (rise.x * u + rise.y * v));
+}
+// Some light goes through the skin and comes out red, most of all where the sun is about to leave it.
+vec3 throughSkin(vec3 color, vec3 n) {
+  float dusk = dot(n, czm_lightDirectionEC);
+  return color * czm_xSun * vec3(0.30, 0.085, 0.04) * smoothstep(-0.45, 0.05, dusk) * smoothstep(0.75, 0.05, dusk);
+}
+`;
+
+export function movingShader({ move, moves = "", says = {}, own = {}, ...surface }: Omit<Surface, "smooth" | "bend"> & { move: string; moves?: string; says?: Record<string, VaryingType>; own?: Record<string, Light> }): CustomShader {
   return new CustomShader({
     lightingModel: LightingModel.UNLIT,
+    translucencyMode: surface.clear ? CustomShaderTranslucencyMode.TRANSLUCENT : CustomShaderTranslucencyMode.INHERIT,
     varyings: { v_spot: VaryingType.VEC3, v_own: VaryingType.VEC3, v_normal: VaryingType.VEC3, v_local: VaryingType.VEC3, ...says },
-    uniforms: { u_flood: { type: UniformType.VEC3, value: new Cartesian3() } },
+    uniforms: Object.fromEntries(Object.entries({ u_flood: [0, 0, 0] as Light, ...own }).map(([name, light]) => [name, { type: UniformType.VEC3, value: new Cartesian3(...light) }])),
     vertexShaderText: /* glsl */ `
       ${NEARER}
       vec3 rolled(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(v.x * c + v.z * s, v.y, v.z * c - v.x * s); }
@@ -346,7 +396,7 @@ export function shaderFor(kind: TilesetKind): CustomShader {
       },
       fragmentShaderText: source(
         building
-          ? { helpers: CASTLE_WALL + FACADE, color: "facade(fsInput, up, n, h, gloss)", bend: "along * relief.x + up * relief.y" }
+          ? { helpers: CASTLE_WALL + FACADE, color: "facade(fsInput, up, n, h, gloss)", bend: "along * relief.x + up * relief.y", mirror: "opposite(bounce, normalize(cross(cross(upEC, nEC), upEC)), spotOf(fsInput.attributes.positionEC), gloss)" }
           : { helpers: kind === "frn" ? CASTLE_WALL : "", color: COLOR[kind]! },
       ),
     });
@@ -398,24 +448,72 @@ export function shareShaders(): void {
   };
 }
 
+/** All that a map of shadows needs to know about things on the street: where the cards with leaves and twigs have holes. */
+const HOLES = /* glsl */ `
+in vec2 v_texCoord_0;
+in vec2 v_texCoord_1;
+in vec3 v_own;
+${CLOUDY}
+${IN_LEAF}
+void main() {
+  float stuff = floor(v_texCoord_1.x + 0.5), extra = v_texCoord_1.y;
+  if (stuff == 24.0 || stuff == 25.0) {
+    // Leaves come and go as they do in model-paint.ts.
+    float leaves = leavesOn(floor(extra));
+    if (stuff == 25.0 ? leaves < 0.99 && fract(extra) * 0.7 + 0.3 * noise(v_own * 3.1) >= leaves : twigHidden(extra, v_texCoord_0)) discard;
+    // Where the map is too coarse for a leaf, a share of the light gets through.
+    float share = 0.26 + 0.40 * hash3(floor(v_own * 60.0));
+    if (texture(czm_xSigns, v_texCoord_0).a < mix(0.45, share, smoothstep(0.0012, 0.0050, max(fwidth(v_texCoord_0.x), fwidth(v_texCoord_0.y))))) discard;
+  }
+  out_FragColor = vec4(1.0);
+}
+`;
+
+/** Four times as many looks at the map of shadows for skin, so that they also cover four times the area. */
+const SOFTLY = /* glsl */ `
+float visibility = 0.0;
+if (spread > 0.0) {
+  vec2 middle = shadowParameters.texCoords;
+  shadowParameters.texelStepSize *= spread;
+  for (int i = 0; i < 4; i++) {
+    shadowParameters.texCoords = middle + shadowParameters.texelStepSize * (vec2(i & 1, i >> 1) * 3.0 - 1.5);
+    visibility += 0.25 * czm_shadowVisibility(shadowMap_texture, shadowParameters);
+  }
+} else visibility = czm_shadowVisibility(shadowMap_texture, shadowParameters);
+`;
+
 /**
  * Cesium darkens everything in shadow by one fixed amount, including walls that
  * face away from the sun and were never lit by it. This takes away only the
  * sunlight, and leaves the bluish light from the sky.
  */
 export function castSunShadows(): void {
+  const cast = ShadowMapShader.createShadowCastFragmentShader;
+  ShadowMapShader.createShadowCastFragmentShader = (fs, ...rest) => {
+    const result = cast(fs, ...rest);
+    // Without this, a tree would throw the shadow of whole cards.
+    if (fs.sources.some((s) => s.includes("vec3 model(FragmentInput")) && fs.sources.some((s) => s.includes("v_own"))) result.sources = [HOLES];
+    return result;
+  };
   const create = ShadowMapShader.createShadowReceiveFragmentShader;
   ShadowMapShader.createShadowReceiveFragmentShader = (fs, map, cast, isTerrain, hasNormal) => {
     const result = create(fs, map, cast, isTerrain, hasNormal);
     const known = result.sources.some((s) => s.includes("float skyShare"));
     const shaded = known ? "skyShare * vec3(0.97, 1.0, 1.05)" : "vec3(0.6)";
     const last = result.sources.length - 1;
-    result.sources[last] = result.sources[last].replace(
-      "out_FragColor.rgb *= visibility;",
-      `out_FragColor.rgb *= mix(${shaded}, vec3(1.0), visibility);`,
-    );
+    const swap = (from: string, to: string) => {
+      if (!result.sources[last].includes(from)) throw new Error(`Cesium's shadows changed: ${from}`);
+      result.sources[last] = result.sources[last].replace(from, to);
+    };
+    swap("out_FragColor.rgb *= visibility;", `out_FragColor.rgb *= mix(${shaded}, vec3(1.0), visibility);`);
     // Things that are drawn nearer than they are, see NEARER.
-    if (result.sources.some((s) => s.includes("v_spot"))) result.sources[last] = result.sources[last].replace("vec4(v_positionEC, 1.0)", "vec4(v_spot, 1.0)");
+    if (result.sources.some((s) => s.includes("v_spot"))) swap("vec4(v_positionEC, 1.0)", "vec4(v_spot, 1.0)");
+    if (result.sources.some((s) => s.includes("float spread") && s.includes("v_local"))) {
+      // Cesium only knows where the sides of moving things looked before these turned.
+      swap("normalize(v_normalEC)", "normalize(v_normal) * (dot(v_normal, v_spot) > 0.0 ? -1.0 : 1.0)");
+      swap("applyNormalOffset(positionEC, normalEC, nDotL);", "positionEC.xyz += (0.008 + 0.0015 * depth) * (1.3 - nDotL) * normalEC;");
+      swap("float visibility = czm_shadowVisibility(shadowMap_texture, shadowParameters);", SOFTLY);
+    }
     return result;
   };
 }

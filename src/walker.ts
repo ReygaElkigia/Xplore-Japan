@@ -7,6 +7,7 @@ import {
   type Scene,
   Transforms,
 } from "cesium";
+import type { Looking } from "./body";
 import type { WalkInput } from "./input";
 import type { Block, Solid } from "./solid";
 
@@ -17,8 +18,12 @@ const STEP_UP = 0.65;
 const STEP_DOWN = 1.25;
 /** Along such an edge one goes on in the first of these directions that is safe. */
 const TURNS = [0, 0.5, -0.5, 1, -1, 1.45, -1.45];
-const WALK_SPEED = 3;
-const RUN_SPEED = 9;
+const WALK_SPEED = 2.5;
+const RUN_SPEED = 7.5;
+/** How quickly one gets up to speed and stops again, per second. */
+const EAGER = 11;
+/** Metres per second at which one is moved out of the way of something that came too close. */
+const GIVE = 1.2;
 const JUMP_SPEED = 4.6;
 const GRAVITY = 12;
 
@@ -41,8 +46,12 @@ export class Walker {
   private fallSpeed = 0;
   /** Height of the ground where the feet last stood. */
   private stood = 0;
-  private bob = 0;
-  private savedFrustum: { near: number; far: number; fov: number } | null = null;
+  /** How far the head goes to the left and up with each step. */
+  nod = { left: 0, up: 0 };
+  /** Metres per second to the east and to the north. */
+  private pace: [east: number, north: number] = [0, 0];
+  /** The same as it turned out: a wall stops the legs, too. */
+  private went: [east: number, north: number] = [0, 0];
 
   /** Cars, people and things on the street that are in the way, in metres from the player. */
   blocks: () => Block[] = () => [];
@@ -59,6 +68,25 @@ export class Walker {
   get height(): number { return this.carto.height; }
   get heading(): number { return (((this.yaw * 180) / Math.PI) % 360 + 360) % 360; }
 
+  /** What the body of the player needs to know, in metres of the street net. */
+  get going(): Looking {
+    const [x, y, z] = this.solid.local(this.feet);
+    const [vx, vy] = this.went;
+    return { x, y, z, vx, vy, view: Math.PI / 2 - this.yaw, pitch: this.pitch, flies: this.fallSpeed !== 0 };
+  }
+  /** Metres to the next wall ahead, up to one and a half. */
+  get room(): number {
+    return this.solid.look(...this.solid.local(this.feet), this.yaw, 1.5);
+  }
+  /** Height of the ground below a foot that comes down there. */
+  readonly groundBelow = (x: number, y: number): number => {
+    const z = this.solid.local(this.feet)[2];
+    const at = Cartographic.fromCartesian(this.solid.world([x, y, z], this.probe), undefined, this.spot);
+    const ground = this.groundAt(at, [x, y, z]);
+    // Beside a wall or over an edge the foot stays with the other one.
+    return ground === null || Math.abs(ground - this.carto.height) > STEP_UP ? z : z + ground - this.carto.height;
+  };
+
   /** Stands the player at a point, with `height` as the height of the feet. */
   place(lon: number, lat: number, height: number, heading: number): void {
     Cartesian3.fromDegrees(lon, lat, height, undefined, this.feet);
@@ -67,6 +95,8 @@ export class Walker {
     this.pitch = 0.04;
     this.fallSpeed = 0;
     this.stood = height;
+    this.pace = this.went = [0, 0];
+    this.nod = { left: 0, up: 0 };
     this.applyCamera();
   }
 
@@ -81,28 +111,9 @@ export class Walker {
     this.applyCamera();
   }
 
-  /** `range` is how far you can see, in metres. */
-  enter(range: number): void {
-    const frustum = this.scene.camera.frustum as PerspectiveFrustum;
-    this.savedFrustum = { near: frustum.near, far: frustum.far, fov: frustum.fov! };
-    frustum.near = 0.15;
-    frustum.far = range * 1.1;
-    frustum.fov = CesiumMath.toRadians(72);
-    this.scene.screenSpaceCameraController.enableInputs = false;
-    // Meant for the map: it would lift the camera to the minimum zoom distance.
-    this.scene.screenSpaceCameraController.enableCollisionDetection = false;
-  }
-
-  /** Changes how far you can see. */
+  /** Changes how far you can see, in metres. */
   see(range: number): void {
-    if (this.savedFrustum) (this.scene.camera.frustum as PerspectiveFrustum).far = range * 1.1;
-  }
-
-  exit(): void {
-    if (this.savedFrustum) Object.assign(this.scene.camera.frustum, this.savedFrustum);
-    this.savedFrustum = null;
-    this.scene.screenSpaceCameraController.enableInputs = true;
-    this.scene.screenSpaceCameraController.enableCollisionDetection = true;
+    Object.assign(this.scene.camera.frustum as PerspectiveFrustum, { near: 0.15, far: range * 1.1, fov: CesiumMath.toRadians(72) });
   }
 
   /** Points around a place, nearest first, that `placeInOpen` can choose from. */
@@ -167,46 +178,60 @@ export class Walker {
     this.applyCamera();
   }
 
+  /** Looks around slowly from where one stands, behind a menu. */
+  sway(dt: number): void {
+    this.solid.update(this.feet);
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    this.swayed += dt;
+    this.yaw += Math.cos(this.swayed * 0.13) * 0.012 * dt;
+    this.applyCamera();
+  }
+  private swayed = 0;
+
   update(dt: number): void {
     const { input } = this;
-    const [lookX, lookY] = input.takeLook();
-    this.yaw += lookX + input.turn() * 1.7 * dt;
+    const [lookX, lookY] = input.takeLook(dt);
+    this.yaw += lookX;
     this.pitch = CesiumMath.clamp(this.pitch - lookY, -1.45, 1.45);
     this.solid.update(this.feet);
 
     const { forward, right, run } = input.move();
-    const wish = Math.hypot(forward, right);
     const grounded = this.fallSpeed === 0;
-    if (wish > 0.05) {
-      const went = this.move(this.yaw + Math.atan2(right, forward), wish * (run ? RUN_SPEED : WALK_SPEED) * dt);
-      if (grounded) this.bob += went;
-    }
+    const pace = run ? RUN_SPEED : WALK_SPEED;
+    const [ahead, aside] = [Math.sin(this.yaw), Math.cos(this.yaw)];
+    // In the air one keeps most of one's speed.
+    const share = 1 - Math.exp(-dt * (grounded ? EAGER : 2.5));
+    this.pace[0] += ((forward * ahead + right * aside) * pace - this.pace[0]) * share;
+    this.pace[1] += ((forward * aside - right * ahead) * pace - this.pace[1]) * share;
+    const speed = Math.hypot(...this.pace);
+    const [east, north] = speed > 0.04 ? this.move(Math.atan2(...this.pace), speed * dt, dt) : [0, 0];
+    this.went = dt ? [east / dt, north / dt] : [0, 0];
     if (input.takeJump() && grounded) this.fallSpeed = -JUMP_SPEED;
     this.applyGravity(dt);
     this.applyCamera();
   }
 
-  /** Goes ahead, or along whatever is in the way. Returns the metres that this were. */
-  private move(direction: number, distance: number): number {
+  /** Goes ahead, or along whatever is in the way. Returns how far that was. */
+  private move(direction: number, distance: number, dt: number): [east: number, north: number] {
     const { solid } = this;
     const [x0, y0, z] = solid.local(this.feet);
     const isSafe = (by: number) => !this.falls(x0 + Math.sin(direction + by), y0 + Math.cos(direction + by), z);
     // On top of something small, there is only the way down.
     const turn = TURNS.find(isSafe) ?? (isSafe(Math.PI) ? undefined : 0);
-    if (turn === undefined) return 0;
+    if (turn === undefined) return [0, 0];
     direction += turn;
     distance *= Math.cos(turn);
     const blocks = this.blocks().map(({ corners, reach }) => ({ corners: corners.map((v, i) => v + (i % 2 ? y0 : x0)), reach }));
     // In small steps, so that nobody gets through a thin wall.
-    const parts = Math.ceil(distance / 0.2);
+    const parts = Math.max(1, Math.ceil(distance / 0.2));
     let [x, y] = [x0, y0];
     for (let i = 0; i < parts; i++) {
-      const next = solid.push(x + (Math.sin(direction) * distance) / parts, y + (Math.cos(direction) * distance) / parts, z, BODY_RADIUS, blocks);
+      const next = solid.push(x + (Math.sin(direction) * distance) / parts, y + (Math.cos(direction) * distance) / parts, z, BODY_RADIUS, blocks, [x, y, (GIVE * dt) / parts]);
       if (!next) break;
       [x, y] = next;
     }
     solid.world([x, y, z], this.feet);
-    return Math.hypot(x - x0, y - y0);
+    return [x - x0, y - y0];
   }
 
   /** Height of the ground at a spot, or null when nothing has loaded there. */
@@ -250,12 +275,8 @@ export class Walker {
       Matrix4.multiplyByPointAsVector(enu, new Cartesian3(x, y, z), new Cartesian3());
     const direction = local(Math.sin(this.yaw) * cosPitch, Math.cos(this.yaw) * cosPitch, Math.sin(this.pitch));
     const up = local(-Math.sin(this.yaw) * Math.sin(this.pitch), -Math.cos(this.yaw) * Math.sin(this.pitch), cosPitch);
-    const sway = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : Math.sin(this.bob * 3.2) * 0.025;
-    this.scene.camera.setView({ destination: this.above(EYE + sway), orientation: { direction, up } });
-  }
-
-  private above(metres: number): Cartesian3 {
-    const up = this.scene.globe.ellipsoid.geodeticSurfaceNormal(this.feet, new Cartesian3());
-    return Cartesian3.add(this.feet, Cartesian3.multiplyByScalar(up, metres, up), new Cartesian3());
+    const { left, up: high } = matchMedia("(prefers-reduced-motion: reduce)").matches ? { left: 0, up: 0 } : this.nod;
+    const eye = Matrix4.multiplyByPoint(enu, new Cartesian3(-Math.cos(this.yaw) * left, Math.sin(this.yaw) * left, EYE + high), new Cartesian3());
+    this.scene.camera.setView({ destination: eye, orientation: { direction, up } });
   }
 }

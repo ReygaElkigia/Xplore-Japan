@@ -17,6 +17,9 @@ float range;
 // is tar, how smooth it is, how much paint covers the grain, and how many leaves may lie there.
 vec2 lean = vec2(0.0);
 float low = 0.0, tarred = 0.0, polish = 0.0, painted_ = 0.0, leaves = 0.0;
+// Where in a block a spot lies, from 0 to 1, and how many metres from its edge.
+vec2 inBlock = vec2(0.5);
+float rim = 1.0;
 
 // The share of a pixel that lies between low_ and high. e is how much x changes from one pixel to the next.
 float band(float x, float low_, float high, float e) { return clamp((x - low_) / e + 0.5, 0.0, 1.0) - clamp((x - high) / e + 0.5, 0.0, 1.0); }
@@ -39,7 +42,7 @@ vec3 tar(vec2 road, float seed, float wide, vec2 e) {
   tarred = 1.0;
   float age = hash2(vec2(seed, 3.0));
   float cloud = noise2(p * 0.11 + seed) * 0.6 + noise2(p * 0.53) * 0.4;
-  vec3 color = mix(vec3(0.050, 0.052, 0.058), vec3(0.128, 0.126, 0.122), clamp(age * 0.75 + (cloud - 0.5) * 0.35, 0.0, 1.0));
+  vec3 color = mix(vec3(0.058, 0.060, 0.065), vec3(0.102, 0.100, 0.097), clamp(age * 0.75 + (cloud - 0.5) * 0.35, 0.0, 1.0));
   // Pipes were laid here.
   float cell = floor(road.x / 15.0), pick = hash2(vec2(cell, seed + 17.0));
   if (pick < 0.42) {
@@ -53,14 +56,9 @@ vec3 tar(vec2 road, float seed, float wide, vec2 e) {
     color = mix(color, vec3(0.020), (inside - core) * 0.8);
   }
   if (range < 26.0) {
-    float seen = 1.0 - smoothstep(12.0, 26.0, range), foot = max(e.x, e.y) * 0.7;
-    float field = noise2(p * 0.9 + 3.0) * 0.62 + noise2(p * 2.7) * 0.26 + noise2(p * 9.0) * 0.12;
-    float where = noise2(p * 0.17 + seed * 0.7);
-    float crack = smoothstep(0.006 + foot, 0.0, abs(field - 0.52)) * smoothstep(0.88 - 0.34 * age, 0.96 - 0.34 * age, where) * seen;
-    color *= 1.0 - 0.55 * crack / (1.0 + foot * 90.0);
-    float filled = smoothstep(0.030 + foot, 0.022, abs(field - 0.44)) * smoothstep(0.86, 0.93, noise2(p * 0.13 + seed * 1.3 + 40.0)) * seen;
-    color = mix(color, vec3(0.017, 0.017, 0.019), filled * 0.9);
-    polish = filled * 0.5;
+    vec2 crack = cracks(p, seed, age, max(e.x, e.y) * 0.7) * (1.0 - smoothstep(12.0, 26.0, range));
+    color = mix(color * (1.0 - 0.55 * crack.x), vec3(0.017, 0.017, 0.019), crack.y * 0.9);
+    polish = crack.y * 0.5;
   }
   return color;
 }
@@ -173,7 +171,9 @@ float blocks(vec2 q, vec2 size, float shift, float gap, vec2 e, out vec2 at) {
   vec2 unit = q / size, f = e / size;
   unit.x += shift * mod(floor(unit.y), 2.0);
   at = floor(unit);
-  vec2 u = fract(unit) * size;
+  inBlock = fract(unit);
+  vec2 u = inBlock * size, off = min(u - gap, size - u);
+  rim = min(off.x, off.y);
   if (range < 9.0) {
     // Their edges are a little rounded.
     vec2 round_ = smoothstep(0.012, 0.002, u - gap) - smoothstep(size - 0.012, size - 0.002, u);
@@ -186,7 +186,10 @@ float blocks(vec2 q, vec2 size, float shift, float gap, vec2 e, out vec2 at) {
 vec3 tactile(vec2 q, float dots, vec2 e, vec3 color) {
   vec2 at;
   float block = blocks(q, vec2(0.3), 0.0, 0.004, e, at);
-  vec3 yellow = vec3(0.70, 0.42, 0.035) * (0.80 + 0.28 * hash2(at)) * (0.86 + 0.28 * noise2(p * 9.0));
+  // Shoes wear the colour off, and some blocks are newer than others.
+  float used = noise2(p * 2.7 + 9.0) * 0.55 + noise2(p * 29.0) * 0.45, one = hash2(at);
+  vec3 yellow = vec3(0.64, 0.39, 0.045) * (0.72 + 0.36 * one) * (0.80 + 0.34 * noise2(p * 9.0));
+  yellow = mix(yellow, vec3(0.30, 0.265, 0.19), (0.25 + 0.4 * one) * smoothstep(0.42, 0.74, used));
   float seen = fine(max(e.x, e.y) / 0.06);
   if (dots > 0.5) {
     vec2 f = (fract(q / 0.06) - 0.5) * 0.06;
@@ -253,6 +256,17 @@ vec3 paving(vec3 under, vec2 q, float seed, float look, float tone, vec2 e) {
     color *= 1.0 - 0.45 * max(stripes(q.x / 5.0, 0.0018, e.x / 5.0), stripes(q.y / 2.6 + 0.0009, 0.0035, e.y / 2.6));
     tarred = 0.35;
     leaves = 0.35;
+  }
+  if (look < 2.5) {
+    // No block lies quite as the next one does, and dirt stays at the joints. A few are broken.
+    float seen = fine(max(e.x / size.x, e.y / size.y));
+    lean += (vec2(hash2(at + seed + 3.0), hash2(at + seed + 9.0)) - 0.5) * 0.05 * seen;
+    color *= 1.0 - 0.36 * smoothstep(0.050, 0.0, rim) * smoothstep(0.30, 0.75, dirt) * seen;
+    if (look > 0.5 && pick > 0.955 && range < 14.0) {
+      float turn = pick * 900.0, wobble = (noise2(p * 13.0) - 0.5) * 0.10 + (noise2(p * 47.0) - 0.5) * 0.02;
+      float away = abs(dot((inBlock - 0.5) * size, vec2(cos(turn), sin(turn))) + wobble), foot = max(e.x, e.y);
+      color *= 1.0 - 0.62 * smoothstep(0.0025 + foot, 0.0, away) * 0.003 / (0.003 + foot);
+    }
   }
   // Chewing gum, spills and shoes.
   float gum = hash2(floor(p * 3.3));
@@ -378,6 +392,8 @@ void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
   else if (paved) {
     vec2 q = vec2(uv.x, abs(uv.y));
     color = paving(color, q, seed, look, floor(more.y / 10.0 + 0.01), e);
+    // Along the kerb and the houses nobody walks.
+    if (range < 40.0) color *= mix(vec3(1.0), DIRT, grime(p, kind == 1.0 ? min(q.y, size.x - q.y) : 9.0) * (1.0 - smoothstep(22.0, 40.0, range)));
     if (kind == 1.0 && size.x > 1.7) {
       // The strip runs down the middle, and stops where one crosses the street.
       float middle = floor(size.x * 0.5 / 0.3) * 0.3;
@@ -394,7 +410,10 @@ void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
     }
     lean.y *= uv.y < 0.0 ? -1.0 : 1.0;
   }
-  else if (kind == 2.0) color = stones(uv, seed, size.x, has, e);
+  else if (kind == 2.0) {
+    color = stones(uv, seed, size.x, has, e);
+    if (range < 40.0) color *= mix(vec3(1.0), DIRT, grime(p, size.x - abs(uv.y)) * (1.0 - smoothstep(22.0, 40.0, range)));
+  }
   else if (kind == 3.0) color = kerb(uv.x, seed, floor(size.x + 0.5), has);
   else if (kind == 9.0) color = masonry(uv, seed, e);
   else if (kind == 10.0) color = earth(seed);
@@ -414,10 +433,10 @@ void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
   else if (lid) color = cover(more.y > 0.5 ? concrete(p, 0.8) : color, uv, more.y > 0.5);
   if (leaves > 0.0) color = fallen(color, leaves);
   vec3 grain = grains(p, tarred);
-  grain *= mix(0.45, 1.0, tarred) * (1.0 - painted_);
+  grain *= mix(0.62, 1.0, tarred) * (1.0 - painted_);
   grain.xy += along * lean.x + vec2(-along.y, along.x) * lean.y;
   vec4 light = walkedLight(color, p, v_spot, normalize(fsInput.attributes.normalEC), grain, tarred, 1.0, 0.0, low, polish);
-  material.diffuse = light.rgb;
+  material.diffuse = light.rgb * czm_xStore;
   material.alpha = light.a;
 }
 `;

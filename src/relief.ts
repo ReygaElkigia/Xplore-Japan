@@ -27,6 +27,14 @@ const SMOOTH = 10;
 const DEPTH = 1.2;
 /** Walls at the water of a town are no higher than this. Above them, the ground goes on in a slope. */
 const TALLEST = 5.5;
+/** Up to so many metres beside a road at the water, one is as high as on it. */
+const BESIDE = 5;
+
+/** Heights at the nodes of a tile: of the ground, and of the streets, which stay level where that goes down to the water below their edge. */
+interface Heights {
+  ground: Float32Array;
+  streets: Float32Array;
+}
 
 /** The heights of a tile at evenly spaced nodes, from the south-west corner. Null where there is no tile. */
 async function readTile(level: number, x: number, y: number): Promise<Float32Array | null> {
@@ -174,7 +182,7 @@ function reachOut(values: Float32Array, marked: Uint8Array, steps: number): void
   }
 }
 
-async function levelled(x: number, y: number): Promise<Float32Array | null> {
+async function levelled(x: number, y: number): Promise<Heights | null> {
   const [west, south] = [x * DEGREES - 180, 90 - (y + 1) * DEGREES];
   // Metres per cell.
   const cellX = (DEGREES / CELLS) * 111_320 * Math.cos(((south + DEGREES / 2) * Math.PI) / 180);
@@ -288,7 +296,7 @@ async function levelled(x: number, y: number): Promise<Float32Array | null> {
       });
       if (!crosses && kind !== "road") continue;
       for (let i = 1; i < spots.length; i++)
-        beside(spots[i - 1], spots[i], width / 2 + 2.5, (at, far) => {
+        beside(spots[i - 1], spots[i], width / 2 + BESIDE, (at, far) => {
           kept[at] = Math.min(kept[at], far - width / 2);
           if (crosses) dam[at] = Math.min(dam[at], far - width / 2);
         });
@@ -318,6 +326,7 @@ async function levelled(x: number, y: number): Promise<Float32Array | null> {
     if (off[at] < 3) h += (level[at] - h) * (1 - ramp(0.5, 3, off[at]));
     top[at] = h;
   }
+  const streets = top.slice();
   if (bank) {
     reachOut(bank.water, wet, 8);
     for (let at = 0; at < top.length; at++) {
@@ -337,11 +346,15 @@ async function levelled(x: number, y: number): Promise<Float32Array | null> {
       const wide = Math.min(SLOPE.most, Math.max(SLOPE.least, (top[at] - under) * 0.32));
       top[at] = under + (top[at] - under) * Math.max(held, Math.min(1, Math.max(0, (shore[at] - LEDGE) / wide)));
     }
+    streets.forEach((before, at) => {
+      const lowered = wet[at] || top[at] < before;
+      streets[at] = lowered && kept[at] < BESIDE && road.sum[at] > 0.02 ? Math.max(top[at], road.mean[at]) : top[at];
+    });
   }
 
-  const out = new Float32Array(NODES * NODES);
-  for (let j = 0; j < NODES; j++) for (let i = 0; i < NODES; i++) out[j * NODES + i] = top[(j + EDGE) * WIDE + i + EDGE];
-  return out;
+  /** Without what lies beyond the edges of the tile. */
+  const trimmed = (all: Float32Array) => new Float32Array(NODES * NODES).map((_, at) => all[(Math.floor(at / NODES) + EDGE) * WIDE + (at % NODES) + EDGE]);
+  return { ground: trimmed(top), streets: trimmed(streets) };
 }
 
 /** Marks all nodes inside of some rings. */
@@ -376,7 +389,7 @@ const levelTile = remember(16, (_, x, y) => levelled(x, y));
 /** Heights for a terrain tile of a finer level: `size` by `size` nodes, row by row from the north-west. */
 export async function tileHeights(x: number, y: number, level: number, size: number): Promise<Float32Array | null> {
   const parts = 2 ** (level - LEVEL);
-  const heights = await levelTile(LEVEL, Math.floor(x / parts), Math.floor(y / parts));
+  const heights = (await levelTile(LEVEL, Math.floor(x / parts), Math.floor(y / parts)))?.ground;
   if (!heights) return null;
   const step = CELLS / parts / (size - 1);
   const [left, top] = [((x % parts) * CELLS) / parts, CELLS - ((y % parts) * CELLS) / parts];
@@ -386,10 +399,10 @@ export async function tileHeights(x: number, y: number, level: number, size: num
   return out.some(Number.isNaN) ? null : out;
 }
 
-/** Height of the ground at any point, or NaN. Loads the tiles it needs. */
-export async function groundAt(points: Float64Array): Promise<Float32Array> {
+/** Height of the ground at any point, or that of the `streets`, or NaN. Loads the tiles it needs. */
+export async function groundAt(points: Float64Array, streets = false): Promise<Float32Array> {
   const out = new Float32Array(points.length / 2);
-  const tiles = new Map<string, Float32Array | null>();
+  const tiles = new Map<string, Heights | null>();
   const keyOf = (i: number) => `${Math.floor((points[i] + 180) / DEGREES)}/${Math.floor((90 - points[i + 1]) / DEGREES)}`;
   for (let i = 0; i < points.length; i += 2) tiles.set(keyOf(i), null);
   await Promise.all(
@@ -399,15 +412,20 @@ export async function groundAt(points: Float64Array): Promise<Float32Array> {
     }),
   );
   for (let i = 0; i < points.length; i += 2) {
-    const heights = tiles.get(keyOf(i));
+    const heights = tiles.get(keyOf(i))?.[streets ? "streets" : "ground"];
     const u = ((points[i] + 180) / DEGREES % 1) * CELLS;
     const v = (1 - (((90 - points[i + 1]) / DEGREES) % 1)) * CELLS;
     const [a, b] = [Math.min(CELLS - 1, Math.floor(u)), Math.min(CELLS - 1, Math.floor(v))];
     const [s, t] = [u - a, v - b];
     const at = b * NODES + a;
-    out[i / 2] = heights
-      ? (heights[at] * (1 - s) + heights[at + 1] * s) * (1 - t) + (heights[at + NODES] * (1 - s) + heights[at + NODES + 1] * s) * t
-      : NaN;
+    if (!heights) {
+      out[i / 2] = NaN;
+      continue;
+    }
+    // Two triangles, as Cesium draws them. They meet in a line that runs north-east.
+    const [low, high] = [heights[at], heights[at + NODES + 1]];
+    const side = heights[t > s ? at + NODES : at + 1];
+    out[i / 2] = low + (side - low) * Math.max(s, t) + (high - side) * Math.min(s, t);
   }
   return out;
 }

@@ -20,6 +20,8 @@ export interface Piece {
   h: number;
   /** Pixels for each centimetre, as a share of what is usual. */
   fine?: number;
+  /** To be waited for before it is painted, with the pixels for each centimetre. */
+  ready?(scale: number): Promise<void>;
   paint(p: Pen): void;
 }
 interface Placed {
@@ -94,6 +96,11 @@ export class Sheet {
     return [...this.at(piece, piece.x, piece.y), ...this.at(piece, piece.x + piece.w, piece.y + piece.h)];
   }
 
+  /** Asks for what others need time to work out. */
+  early(): void {
+    for (const { piece, scale } of this.placed.values()) void piece.ready?.(scale);
+  }
+
   /**
    * Paints everything. The first texture has the colours, with an alpha of 0 for openings, 0.5 for
    * own colours and 1 for what is tinted. The second one is half as large and says what is glass and
@@ -101,10 +108,12 @@ export class Sheet {
    */
   async paint(scene: Scene, rest: () => Promise<unknown>, marked = true): Promise<[colors: Texture, marks?: Texture]> {
     const { width, height } = this;
+    this.early();
     const colors = new Uint8Array(width * height * 4);
     const marks = new Uint8Array(width * height);
     let seed = 91;
     for (const { piece, left, top, w, h, scale } of this.placed.values()) {
+      await piece.ready?.(scale);
       // A little more than the picture, so that its edges are clean.
       const [wide, tall] = [w + GAP, h + GAP];
       const [c, mask] = [0, 1].map(() => {

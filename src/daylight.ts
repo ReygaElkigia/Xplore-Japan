@@ -1,6 +1,6 @@
 import { Cartesian3, type Clock, DirectionalLight, JulianDate, Matrix3, type Scene, Simon1994PlanetaryPositions, SunLight, Transforms } from "cesium";
 import { Climate } from "./climate";
-import { shared } from "./shared";
+import { ROOM, shared } from "./shared";
 
 /** How the clock runs: with the one in Japan, a day in 24 minutes, or not at all. */
 export type Pace = "japan" | "fast" | "still";
@@ -32,19 +32,22 @@ interface Sky {
   /** Around the place where the sun comes up or goes down. */
   glow: RGB;
 }
-/** A clear day, in linear light. Between two rows the colours blend. */
+/**
+ * A clear day, in linear light. Between two rows the colours blend. The sun is some four times as bright as all of the
+ * blue sky, as it is outdoors: that, and nothing else, makes shadows look like those in a photo.
+ */
 const SKIES: Sky[] = [
-  { at: -18, sun: [0, 0, 0], sky: [0.034, 0.047, 0.082], bounce: [0.024, 0.025, 0.032], zenith: [0.0032, 0.0062, 0.017], horizon: [0.026, 0.031, 0.05], glow: [0, 0, 0] },
-  { at: -12, sun: [0, 0, 0], sky: [0.04, 0.057, 0.105], bounce: [0.028, 0.031, 0.042], zenith: [0.006, 0.013, 0.04], horizon: [0.042, 0.055, 0.1], glow: [0.05, 0.022, 0.012] },
-  { at: -6, sun: [0, 0, 0], sky: [0.1, 0.14, 0.255], bounce: [0.07, 0.08, 0.115], zenith: [0.022, 0.055, 0.165], horizon: [0.14, 0.185, 0.32], glow: [0.6, 0.2, 0.05] },
-  { at: -3, sun: [0, 0, 0], sky: [0.185, 0.215, 0.33], bounce: [0.125, 0.125, 0.15], zenith: [0.045, 0.1, 0.26], horizon: [0.29, 0.29, 0.39], glow: [1.05, 0.36, 0.08] },
-  { at: -0.6, sun: [0, 0, 0], sky: [0.285, 0.3, 0.405], bounce: [0.19, 0.175, 0.185], zenith: [0.075, 0.15, 0.35], horizon: [0.42, 0.38, 0.42], glow: [1.35, 0.52, 0.13] },
-  { at: 2, sun: [0.95, 0.38, 0.11], sky: [0.37, 0.39, 0.485], bounce: [0.25, 0.225, 0.215], zenith: [0.1, 0.2, 0.44], horizon: [0.5, 0.47, 0.47], glow: [1.35, 0.62, 0.2] },
-  { at: 6, sun: [1.42, 0.78, 0.34], sky: [0.46, 0.5, 0.6], bounce: [0.31, 0.285, 0.265], zenith: [0.125, 0.26, 0.54], horizon: [0.54, 0.55, 0.57], glow: [1.05, 0.6, 0.27] },
-  { at: 14, sun: [1.5, 1.14, 0.79], sky: [0.54, 0.6, 0.71], bounce: [0.36, 0.34, 0.315], zenith: [0.145, 0.31, 0.635], horizon: [0.52, 0.6, 0.7], glow: [0.62, 0.46, 0.28] },
-  { at: 24, sun: [1.45, 1.27, 1.01], sky: [0.59, 0.66, 0.77], bounce: [0.39, 0.37, 0.34], zenith: [0.158, 0.336, 0.675], horizon: [0.5, 0.62, 0.76], glow: [0.36, 0.3, 0.2] },
-  { at: 45, sun: [1.42, 1.3, 1.1], sky: [0.6, 0.67, 0.78], bounce: [0.4, 0.38, 0.35], zenith: [0.16, 0.34, 0.68], horizon: [0.5, 0.62, 0.77], glow: [0.28, 0.25, 0.19] },
-  { at: 75, sun: [1.46, 1.36, 1.17], sky: [0.62, 0.69, 0.79], bounce: [0.43, 0.41, 0.37], zenith: [0.15, 0.335, 0.7], horizon: [0.52, 0.64, 0.78], glow: [0.25, 0.23, 0.19] },
+  { at: -18, sun: [0, 0, 0], sky: [0.075, 0.088, 0.118], bounce: [0.053, 0.048, 0.048], zenith: [0.0032, 0.0062, 0.017], horizon: [0.026, 0.031, 0.05], glow: [0, 0, 0] },
+  { at: -12, sun: [0, 0, 0], sky: [0.079, 0.094, 0.133], bounce: [0.056, 0.053, 0.055], zenith: [0.006, 0.013, 0.04], horizon: [0.042, 0.055, 0.1], glow: [0.05, 0.022, 0.012] },
+  { at: -6, sun: [0, 0, 0], sky: [0.108, 0.137, 0.225], bounce: [0.074, 0.078, 0.1], zenith: [0.022, 0.055, 0.155], horizon: [0.13, 0.17, 0.29], glow: [0.6, 0.2, 0.05] },
+  { at: -3, sun: [0, 0, 0], sky: [0.155, 0.185, 0.28], bounce: [0.108, 0.108, 0.13], zenith: [0.042, 0.095, 0.235], horizon: [0.26, 0.265, 0.35], glow: [1.05, 0.36, 0.08] },
+  { at: 0, sun: [0, 0, 0], sky: [0.22, 0.24, 0.325], bounce: [0.155, 0.145, 0.155], zenith: [0.07, 0.14, 0.31], horizon: [0.38, 0.35, 0.385], glow: [1.35, 0.52, 0.13] },
+  { at: 2, sun: [1.05, 0.44, 0.13], sky: [0.265, 0.29, 0.375], bounce: [0.2, 0.18, 0.175], zenith: [0.088, 0.18, 0.375], horizon: [0.45, 0.425, 0.435], glow: [1.45, 0.66, 0.21] },
+  { at: 6, sun: [1.85, 1.02, 0.45], sky: [0.32, 0.36, 0.455], bounce: [0.25, 0.225, 0.21], zenith: [0.105, 0.225, 0.45], horizon: [0.51, 0.52, 0.55], glow: [1.2, 0.68, 0.3] },
+  { at: 14, sun: [2.2, 1.66, 1.12], sky: [0.38, 0.445, 0.565], bounce: [0.295, 0.27, 0.245], zenith: [0.12, 0.265, 0.535], horizon: [0.52, 0.6, 0.7], glow: [0.75, 0.55, 0.33] },
+  { at: 24, sun: [2.3, 1.98, 1.54], sky: [0.42, 0.495, 0.635], bounce: [0.32, 0.297, 0.268], zenith: [0.13, 0.285, 0.575], horizon: [0.53, 0.65, 0.79], glow: [0.45, 0.38, 0.26] },
+  { at: 45, sun: [2.38, 2.2, 1.88], sky: [0.435, 0.52, 0.675], bounce: [0.335, 0.315, 0.285], zenith: [0.13, 0.285, 0.58], horizon: [0.54, 0.67, 0.83], glow: [0.36, 0.33, 0.26] },
+  { at: 75, sun: [2.44, 2.3, 2.02], sky: [0.45, 0.535, 0.69], bounce: [0.355, 0.335, 0.3], zenith: [0.12, 0.275, 0.585], horizon: [0.56, 0.69, 0.84], glow: [0.33, 0.31, 0.26] },
 ];
 
 /** Share of windows with a lamp on, and of shops that are open, by the hour. */
@@ -64,6 +67,8 @@ export const smooth = (low: number, high: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 const bright = ({ x, y, z }: Cartesian3) => x * 0.2126 + y * 0.7152 + z * 0.0722;
+/** How long a camera exposes in such a light. It leaves the night darker than the day, as eyes do. */
+const exposure = (level: number) => 1 / (0.96 + 0.5 * level);
 
 /** The clock, and with it the sun, the moon and the colours of the sky. */
 export class Daylight {
@@ -126,12 +131,6 @@ export class Daylight {
     return new Date(this.now + JAPAN).toISOString().slice(11, 16);
   }
 
-  /** The map looks best in the morning. */
-  morning(): void {
-    this.clock.currentTime = JulianDate.fromIso8601("2026-04-10T00:20:00Z");
-    this.scene.light = this.sunLight;
-  }
-
   private readonly toSun = new Cartesian3();
   private readonly toMoon = new Cartesian3();
   /** Sets `shared` to the light of this moment for someone who has `up` overhead. */
@@ -171,7 +170,7 @@ export class Daylight {
     const { sun, sky, bounce, zenith, horizon, glow } = shared;
     const closed = smooth(0.55, 0.95, cloud);
     if (closed > 0) {
-      const level = bright(sky) + bright(sun) * 0.26 * smooth(0, 25, height);
+      const level = bright(sky) + bright(sun) * 0.24 * smooth(0, 25, height);
       const gloom = 1 - 0.3 * rain - 0.28 * storm - 0.1 * flakes;
       const grey = (to: Cartesian3, r: number, g: number, b_: number) => {
         const k = level * gloom;
@@ -203,12 +202,14 @@ export class Daylight {
     shared.moon.y = toMoon.y;
     shared.moon.z = toMoon.z;
     shared.moon.w = (0.25 + 0.75 * dark) * (1 - closed);
-    if (height > -0.6) this.scene.light = this.sunLight;
+    if (height > 0) this.scene.light = this.sunLight;
     else {
       this.scene.light = this.moonLight;
       Cartesian3.negate(moonlight > 0 ? toMoon : up, this.moonLight.direction);
-      Cartesian3.fromElements(0.105 * moonlight, 0.135 * moonlight, 0.2 * moonlight, sun);
+      // Faint enough that its shadows do not stand out between the lamps of a town.
+      Cartesian3.fromElements(0.046 * moonlight, 0.059 * moonlight, 0.086 * moonlight, sun);
     }
+    shared.store = exposure(bright(sky) + 0.6 * bright(sun)) / ROOM;
     if (shared.flash > 0) {
       // Lightning: for a moment everything is as bright as by day.
       const light = shared.flash * 0.8;

@@ -8,6 +8,8 @@ export interface Options {
   /** Smooth edges: samples per pixel. */
   samples: 1 | 2 | 4;
   shadows: "off" | "soft" | "sharp";
+  /** How often to look around each spot to find how dark corners are. 0 to leave them as they are. */
+  corners: number;
   /** Steps to find what a wet street mirrors. 0 for no mirror images. */
   mirrors: number;
   /** How far you can see, in metres. */
@@ -23,6 +25,8 @@ export interface Settings {
   fps: "auto" | 30 | 60 | "max";
   custom: Options;
   showFps: boolean;
+  /** Whether one looks around with the mouse alone, or by dragging the view. */
+  mouse: "move" | "drag";
   /** Times the normal speed of looking around. */
   look: number;
   pace: Pace;
@@ -33,10 +37,10 @@ export interface Settings {
 }
 
 export const PRESETS: Record<Tier, Options> = {
-  low: { scale: 0.6, samples: 1, shadows: "off", mirrors: 0, view: 160, street: 60, cars: 14, people: 50 },
-  medium: { scale: 0.8, samples: 2, shadows: "soft", mirrors: 12, view: 240, street: 120, cars: 26, people: 140 },
-  high: { scale: 1, samples: 2, shadows: "soft", mirrors: 12, view: 300, street: 180, cars: 40, people: 240 },
-  ultra: { scale: 1, samples: 4, shadows: "sharp", mirrors: 20, view: 400, street: 260, cars: 64, people: 340 },
+  low: { scale: 0.6, samples: 1, shadows: "off", corners: 0, mirrors: 0, view: 160, street: 60, cars: 14, people: 50 },
+  medium: { scale: 0.8, samples: 2, shadows: "soft", corners: 10, mirrors: 12, view: 240, street: 120, cars: 26, people: 140 },
+  high: { scale: 1, samples: 2, shadows: "soft", corners: 10, mirrors: 12, view: 300, street: 180, cars: 40, people: 240 },
+  ultra: { scale: 1, samples: 4, shadows: "sharp", corners: 16, mirrors: 20, view: 400, street: 260, cars: 64, people: 340 },
 };
 const NAMES: Record<Tier, string> = { low: "Low", medium: "Medium", high: "High", ultra: "Ultra" };
 
@@ -47,12 +51,14 @@ export interface Device {
 }
 
 /** Guesses from the graphics chip, memory and kind of device what will run well. */
-export function detectDevice(canvas: HTMLCanvasElement): Device {
+export function detectDevice(): Device {
+  const canvas = document.createElement("canvas");
   const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
   const info = gl?.getExtension("WEBGL_debug_renderer_info");
   const full = String((gl && (info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER))) ?? "");
   // Such as "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x000046A6) Direct3D11 vs_5_0 ps_5_0, D3D11)".
   const chip = (/^ANGLE \([^,]*, (.*?)(?: \(0x| Direct3D| OpenGL|, )/.exec(full)?.[1] ?? full).replace(/\((?:R|TM)\)/gi, "").replace(/^ANGLE Metal Renderer: /, "").trim();
+  gl?.getExtension("WEBGL_lose_context")?.loseContext();
   const { deviceMemory = 8 } = navigator as Navigator & { deviceMemory?: number };
   const cores = navigator.hardwareConcurrency || 4;
   const phone = matchMedia("(pointer: coarse)").matches;
@@ -68,7 +74,7 @@ export function detectDevice(canvas: HTMLCanvasElement): Device {
 }
 
 const KEY = "xplore-settings";
-const START: Settings = { graphics: "auto", fps: "auto", custom: PRESETS.medium, showFps: false, look: 1, pace: "japan", hour: 17, weather: "auto", season: "auto" };
+const START: Settings = { graphics: "auto", fps: "auto", custom: PRESETS.medium, showFps: false, mouse: "move", look: 1, pace: "japan", hour: 17, weather: "auto", season: "auto" };
 
 function read(): Settings {
   try {
@@ -84,15 +90,13 @@ export class SettingsMenu {
   value = read();
   /** The hour on the clock outside, 0 to 24. */
   hourNow = () => this.value.hour;
+  /** Told after every change. */
+  changed = () => {};
   private readonly dialog = document.getElementById("settings") as HTMLDialogElement;
   private readonly form = this.dialog.querySelector("form")!;
 
-  constructor(
-    readonly device: Device,
-    private readonly changed: () => void,
-  ) {
+  constructor(readonly device: Device) {
     const { dialog, form } = this;
-    for (const button of document.querySelectorAll<HTMLElement>(".open-settings")) button.onclick = () => this.open();
     form.addEventListener("input", (e) => this.take(e.target as HTMLInputElement));
     dialog.querySelector<HTMLElement>("#settings-reset")!.onclick = () => this.set({ ...START });
     const weather = form.elements.namedItem("weather") as HTMLSelectElement;
@@ -107,13 +111,8 @@ export class SettingsMenu {
     return graphics === "custom" ? custom : PRESETS[graphics === "auto" ? this.device.tier : graphics];
   }
 
-  get isOpen(): boolean {
-    return this.dialog.open;
-  }
-
   open(): void {
     if (this.dialog.open) return;
-    document.exitPointerLock();
     this.show();
     this.dialog.showModal();
     const timer = setInterval(() => (this.dialog.open ? this.showHour() : clearInterval(timer)), 500);
@@ -141,6 +140,7 @@ export class SettingsMenu {
     if (name === "graphics") this.set({ ...now, graphics: value as Settings["graphics"], custom: this.options });
     else if (name === "fps") this.set({ ...now, fps: value === "30" || value === "60" ? (Number(value) as 30 | 60) : (value as "auto" | "max") });
     else if (name === "showFps") this.set({ ...now, showFps: checked });
+    else if (name === "mouse") this.set({ ...now, mouse: value as Settings["mouse"] });
     else if (name === "look") this.set({ ...now, look: Number(value) });
     else if (name === "pace") this.set({ ...now, pace: value as Pace, hour: this.hourNow() });
     // Who picks an hour does not want the clock in Japan.
@@ -151,7 +151,7 @@ export class SettingsMenu {
       // Any change to a part makes it your own mix.
       const custom = { ...this.options };
       if (name === "shadows") custom.shadows = value as Options["shadows"];
-      else if (name === "mirrors") custom.mirrors = Number(value);
+      else if (name === "corners" || name === "mirrors") custom[name] = Number(value);
       else if (name === "samples") custom.samples = Number(value) as Options["samples"];
       else if (name === "scale") custom.scale = Number(value) / 100;
       else if (name === "view" || name === "street" || name === "cars" || name === "people") custom[name] = Number(value);
@@ -181,6 +181,7 @@ export class SettingsMenu {
     pick("graphics", value.graphics);
     pick("fps", String(value.fps));
     pick("pace", value.pace);
+    pick("mouse", value.mouse);
     this.showHour();
     fill("weather", value.weather);
     fill("season", value.season);
@@ -192,6 +193,7 @@ export class SettingsMenu {
     fill("people", options.people, options.people ? `Up to ${options.people}` : "Off");
     fill("shadows", options.shadows);
     fill("samples", options.samples);
+    fill("corners", options.corners);
     fill("mirrors", options.mirrors);
     fill("look", value.look, `${Math.round(value.look * 100)}%`);
     (form.elements.namedItem("showFps") as HTMLInputElement).checked = value.showFps;

@@ -8,12 +8,12 @@ import { PICTURE, SIGNS } from "./temple-paint";
  */
 
 export const paint = (stuff: number, r: number, g: number, b: number): Paint => ({ stuff, color: [r, g, b] });
-const RED = paint(Stuff.Plain, 200, 62, 38);
-const DARK_RED = paint(Stuff.Plain, 132, 40, 28);
+const RED = paint(Stuff.Timber, 200, 62, 38);
+const DARK_RED = paint(Stuff.Timber, 132, 40, 28);
 const WHITE = paint(Stuff.Plain, 238, 231, 217);
 const YELLOW = paint(Stuff.Plain, 226, 178, 62);
 const BLACK = paint(Stuff.Plain, 34, 31, 30);
-const DARK = paint(Stuff.Plain, 52, 34, 28);
+const DARK = paint(Stuff.Timber, 52, 34, 28);
 const LAMP = paint(Stuff.Plain, 255, 226, 172);
 const RIDGE = paint(Stuff.Plain, 84, 89, 98);
 const STRAW = paint(Stuff.Plain, 206, 172, 104);
@@ -558,6 +558,7 @@ export function shops(length: number, width: number, seed: number): Mesh {
         m.floor(GOODS, a + 0.24, front + out + 0.1, b - 0.24, front + out + 0.48, h + 0.19);
         for (const e of [a + 0.2, b - 0.2]) m.wall(cloth, [e, front + out], [e, front + out + 0.5], 0.1, h);
       }
+      m.lamp(x, front - 1.4, [1, 0.76, 0.48], 6, 0.42);
     }
     m.box(RED, a, front - 0.09, 2.3, b, front + 0.09, 2.42, true);
     m.at(x, front - 0.14, 0, 0, () => sign(m, 0, 2.46, w - 0.3, 0.52, SIGNS[kind % SIGNS.length]));

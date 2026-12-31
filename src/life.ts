@@ -6,10 +6,11 @@ import type { Land } from "./land";
 import { metresPerDegree } from "./map-data";
 import type { Net } from "./net";
 import type { Place } from "./places";
+import type { Houses } from "./squares";
 import { shared } from "./shared";
 import type { Block, Solid } from "./solid";
-import type { Furnished } from "./street-plan";
-import { type Gap, Strollers } from "./strollers";
+import type { Standing } from "./street-plan";
+import { type Aside, type Gap, Strollers } from "./strollers";
 import { type Body, hidden, Traffic, type Watcher } from "./traffic";
 import type { Choice } from "./walker";
 import { inTraffic, sidewalks } from "./walkways";
@@ -61,13 +62,16 @@ export class Life {
   private from?: Spot;
   private known = [Infinity, 0];
   private asking = false;
+  /** How many tiles of the city were missing when the streets were learnt, and when to look for more of them. */
+  private lacked = 0;
+  private next = 0;
   private trip = 0;
   /** The streets were filled with cars, and with people. */
   private readonly full = { cars: false, people: false };
   private making?: Promise<void>;
   private readonly player: Body = { x: 0, y: 0, vx: 0, vy: 0 };
   /** What stands on the pavements, as it was told. */
-  private readonly solids = new Map<string, Pick<Furnished, "lon" | "lat" | "solids">>();
+  private readonly solids = new Map<string, Standing>();
 
   constructor(
     private readonly scene: Scene,
@@ -75,6 +79,7 @@ export class Life {
     /** How warmly people dress, from 0 in summer to 1. */
     private readonly cold: () => number,
     private readonly solid: Solid,
+    private readonly city: Houses,
   ) {
     this.beams = new Beams(scene);
   }
@@ -129,12 +134,12 @@ export class Life {
     this.crowd?.destroy();
     this.crowd = next;
     this.made = made;
-    this.strollers = next && new Strollers(next.people, this.gap);
+    this.strollers = next && new Strollers(next.people, this.gap, this.aside);
     if (this.strollers) this.strollers.visitors = kind === "sights" ? 4 : kind === "old town" ? 3 : 1.3;
     this.full.people = false;
     if (this.net) this.strollers?.learn(this.net);
     this.expect(next, near);
-    if (this.from) for (const one of this.solids.values()) this.avoid(one);
+    if (this.from) for (const [name, one] of this.solids) this.avoid(name, one);
   }
 
   /** Where somebody could arrive near a point: at `spots` that are not in the water, or on a pavement. */
@@ -163,7 +168,13 @@ export class Life {
     this.zero = this.solid.local(Cartesian3.fromDegrees(from.lon, from.lat, from.height));
     this.fleet?.settle(from.lon, from.lat, from.height);
     this.crowd?.settle(from.lon, from.lat, from.height);
-    for (const one of this.solids.values()) this.avoid(one);
+    for (const [name, one] of this.solids) this.avoid(name, one);
+  }
+
+  /** The last houses have come. Before anybody looks, everyone goes where these leave room. */
+  arrange(): void {
+    this.strollers?.measureAgain();
+    this.full.people = false;
   }
 
   leave(): void {
@@ -186,15 +197,13 @@ export class Life {
   }
 
   /** Says what stands in the way of people in one square, such as poles or trees. */
-  stands(name: string, what: Pick<Furnished, "lon" | "lat" | "solids">): void {
-    // A square may be made again when the player comes back.
-    if (this.solids.has(name)) return;
+  stands(name: string, what: Standing): void {
     this.solids.set(name, what);
-    if (this.from) this.avoid(what);
+    if (this.from) this.avoid(name, what);
   }
-  private avoid({ lon, lat, solids }: Pick<Furnished, "lon" | "lat" | "solids">): void {
+  private avoid(name: string, { lon, lat, solids }: Standing): void {
     const [x, y] = this.metres(lon, lat);
-    this.strollers?.avoid(solids.map((v, i) => (i % 3 === 0 ? v + x : i % 3 === 1 ? v + y : v)));
+    this.strollers?.avoid(name, solids.map((v, i) => (i % 3 === 0 ? v + x : i % 3 === 1 ? v + y : v)));
   }
 
   /** Where the spot of arrival is for `solid`. */
@@ -206,6 +215,8 @@ export class Life {
     return this.solid.gap([x + a, y + b, z + c], ux, uy, wall > 0 ? -aside - 0.2 : -aside, wall < 0 ? aside + 0.2 : aside, room);
   };
 
+  private readonly aside: Aside = (x, y, z) => this.solid.aside(x + this.zero[0], y + this.zero[1], z + this.zero[2], 0.27);
+
   /** Metres east and north of the spot of arrival, along the ground. */
   private metres(lon: number, lat: number): [number, number] {
     const from = this.from!;
@@ -213,11 +224,12 @@ export class Life {
     return [(lon - from.lon) * perLon, (lat - from.lat) * perLat];
   }
 
-  private async learn(lon: number, lat: number, x: number, y: number): Promise<void> {
+  private async learn(lon: number, lat: number, x: number, y: number, reach: number): Promise<void> {
     const { trip, from } = this;
     this.asking = true;
     this.known = [x, y];
-    const net = await this.land.net(lon, lat, KNOWN, from!).catch((err: unknown) => {
+    this.lacked = this.city.missing(lon, lat, reach);
+    const net = await this.land.net(lon, lat, KNOWN, from!, this.city.wallsAround(lon, lat, reach, from)).catch((err: unknown) => {
       console.warn("Could not find the streets for cars and people", err);
       return null;
     });
@@ -234,7 +246,18 @@ export class Life {
     const { from, fleet, traffic, crowd, strollers, beams, player, full } = this;
     if (!from) return;
     const [x, y] = this.metres(lon, lat);
-    if (!this.asking && Math.hypot(x - this.known[0], y - this.known[1]) > APART) void this.learn(lon, lat, x, y);
+    if (!this.asking) {
+      // Where cars can drive depends on the houses, of which some may have been missing.
+      const reach = Math.min(KNOWN - 40, range * 0.66) + 12;
+      const now = performance.now();
+      let more = false;
+      if (this.lacked && now > this.next) {
+        this.next = now + 1_000;
+        const missing = this.city.missing(lon, lat, reach);
+        more = missing < this.lacked && (!missing || this.city.calm);
+      }
+      if (more || Math.hypot(x - this.known[0], y - this.known[1]) > APART) void this.learn(lon, lat, x, y, reach);
+    }
     if (!this.net) return;
     const { walls, urban } = this.net;
     if (dt > 0) {
@@ -283,6 +306,7 @@ export class Life {
         beams.car(s, t, way, size.length, size.width, lit, brakes, share);
       }
     }
+    beams.person(...(place(x, y, 0).slice(0, 2) as [number, number]));
     if (crowd && strollers) {
       crowd.show = true;
       crowd.update(dt, strollers.people, player, place);
@@ -308,8 +332,12 @@ export class Life {
       found.push({ corners: [p + a + c, q + b + d, p - a + c, q - b + d, p - a - c, q - b - d, p + a - c, q + b - d], reach: 0.32 });
     }
     for (const { out, x: u, y: v } of this.strollers?.people ?? []) if (!out && Math.hypot(u - x, v - y) < 3) found.push({ corners: [u - x, v - y], reach: 0.4 });
-    for (const { lon: east, lat: north, solids } of this.solids.values()) {
+    for (const { lon: east, lat: north, solids, bars = [] } of this.solids.values()) {
       const [p, q] = this.metres(east, north);
+      for (let i = 0; i < bars.length; i += 5) {
+        const [a, b, c, d] = [bars[i] + p - x, bars[i + 1] + q - y, bars[i + 2] + p - x, bars[i + 3] + q - y];
+        if (Math.min(a, c) < 2 && Math.max(a, c) > -2 && Math.min(b, d) < 2 && Math.max(b, d) > -2) found.push({ corners: [a, b, c, d], reach: bars[i + 4] + 0.28 });
+      }
       for (let i = 0; i < solids.length; i += 3) {
         const [u, v] = [solids[i] + p - x, solids[i + 1] + q - y];
         if (Math.abs(u) < 4 && Math.abs(v) < 4) found.push({ corners: [u, v], reach: solids[i + 2] + 0.28 });

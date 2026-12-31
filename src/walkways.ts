@@ -1,5 +1,6 @@
 import type { P2, P3 } from "./mesh";
-import type { Lane, Net, Node } from "./net";
+import type { Lane } from "./lanes";
+import type { Net, Node } from "./net";
 import type { Signal } from "./signals";
 
 /** Numbers for each point of a walk: x, y and z, the metres from its start, and east and north of the way it runs there. */

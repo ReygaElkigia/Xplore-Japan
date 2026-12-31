@@ -52,6 +52,11 @@ export class Lamps {
     this.changed = true;
   }
 
+  /** The player has arrived somewhere, so all distances are new. */
+  enter(): void {
+    this.changed = true;
+  }
+
   /** Paints a new picture when lamps came or went, or the player walked on. */
   update(): void {
     if (shared.night <= 0) return;

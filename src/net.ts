@@ -1,44 +1,13 @@
 import { streetAt } from "./decks";
 import { kiosksIn } from "./kiosks";
-import { chain, crowdOn, cut, halfOf, joinUp, keyOf, kinksOn, latOf, lonOf, MAP, mapTile, metresPerDegree, type Point, raisedAt, type Road, ROUNDS, sew, signalOf, stoneStreets, stones, stopsOf, xOf, yOf } from "./map-data";
+import { columnsOf, type End, type Lane, PER_SPOT, WallGrid } from "./lanes";
+import { chain, crowdOn, cut, halfOf, isStone, joinUp, keyOf, kinksOn, latOf, lonOf, MAP, mapTile, metresPerDegree, type Point, raisedAt, type Road, ROUNDS, sew, signalOf, stopsOf, xOf, yOf } from "./map-data";
 import type { P2, P3 } from "./mesh";
 import { spotsAlong } from "./road-plan";
 import { nearestOn } from "./shapes";
-import type { Signal } from "./signals";
 import { paintedNear } from "./survey";
 import { type Block, type Path, PER_STEP, type Walkways, walkways } from "./walkways";
 
-/** How a street is joined to others at one of its ends. */
-export interface End {
-  /** Which of the nodes. */
-  node: number;
-  /** Metres from the node to where the street begins. Between lies the junction. */
-  trim: number;
-  /** Metres from where the street begins to the line at which cars stop, or -1 when they need not. */
-  stop: number;
-  /** The same to the middle of the crossing for people, or -1 when there is none. */
-  zebra: number;
-  signal?: Signal;
-}
-/** Numbers for each spot along a street: x, y and z, and the way to the left. */
-export const PER_SPOT = 5;
-/** The middle line of a street, with what cars and people have to know. In metres, x east and y north. */
-export interface Lane {
-  spots: Float32Array;
-  length: number;
-  /** From the middle to the kerb. */
-  half: number;
-  /** Half of the width of a walk that lies between both directions, or 0. */
-  middle: number;
-  /** Where a walk that lies higher than the road starts or ends to climb, in metres from the start. */
-  kinks?: number[];
-  /** Width of the pavements. */
-  pavement: number;
-  cars: boolean;
-  /** Leads over water, and nothing on it gets in the way of what goes on below. */
-  bridge: boolean;
-  ends: [End, End];
-}
 export interface Node {
   at: P3;
   /** In order against the clock, with the way each leaves in radians to the left of east. */
@@ -55,8 +24,11 @@ export interface Net extends Walkways {
   urban: number;
 }
 
-/** The streets around a spot, as far as `reach` metres, joined over the edges of map tiles. Heights count from that of `origin`. */
-export async function netAround(lon: number, lat: number, reach: number, origin: { lon: number; lat: number; height: number }): Promise<Net> {
+/**
+ * The streets around a spot, as far as `reach` metres, joined over the edges of map tiles. Heights count from that
+ * of `origin`, and so do the `walls` of the 3D city, apart from their own heights. See `CityStreamer.wallsAround`.
+ */
+export async function netAround(lon: number, lat: number, reach: number, origin: { lon: number; lat: number; height: number }, city?: Float32Array): Promise<Net> {
   const [perLon, perLat] = metresPerDegree(origin.lat);
   const [x, y] = [xOf(lon), yOf(lat)];
   const unit = 1 / (perLon * (lonOf(x + 1) - lonOf(x)));
@@ -106,8 +78,10 @@ export async function netAround(lon: number, lat: number, reach: number, origin:
     const stone = isStone(road);
     const stops = stopsOf(road, junctions);
     const ends = [0, 1].map((end): End => ({ node: -1, trim: road.trim[end], stop: stops[end] ? (road.crossing[end] ? 6.8 : 1.0) : -1, zebra: road.crossing[end] ? 2.2 : -1 })) as [End, End];
-    return { spots: numbers, length: lengthOfLine(lines[i]), half: stone ? road.width / 2 : halfOf(road), middle: road.middle ?? 0, kinks: road.raised ? kinksOn(road.points) : undefined, pavement: stone ? 0 : (road.width - 2 * halfOf(road)) / 2, cars: !stone && halfOf(road) >= 1.7, bridge: !!road.deck, ends };
+    return { spots: numbers, length: lengthOfLine(lines[i]), half: stone ? road.width / 2 : halfOf(road), middle: road.middle ?? 0, kinks: road.raised ? kinksOn(road.points) : undefined, pavement: stone ? 0 : (road.width - 2 * halfOf(road)) / 2, cars: !stone && halfOf(road) >= 1.7, bridge: !!road.deck, ends, columns: [[], []] };
   });
+  const grid = city?.length ? new WallGrid(city) : undefined;
+  for (const lane of lanes) lane.columns = columnsOf(lane, grid, origin.height);
   const nodes = junctions.map((junction, n): Node => {
     const { arms, at } = junction;
     return {
@@ -181,18 +155,6 @@ function around(line: P2[], things: [x: number, y: number, away: number][]): P2[
       });
     }
   return [line];
-}
-
-/** Streets that are closed to cars: stone lanes of old quarters, and the grounds of the temple. */
-function isStone(road: Road): boolean {
-  if (road.width < 9 && stoneStreets(road.points[0])) return true;
-  const [x, y] = road.points[Math.floor(road.points.length / 2)];
-  return stones.some(({ corners }) =>
-    corners.reduce((odd, [ax, ay], i) => {
-      const [bx, by] = corners[(i + 1) % corners.length];
-      return ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax ? !odd : odd;
-    }, false),
-  );
 }
 
 /** Where the real markings are known, cars stop at the real lines and people walk over the real stripes. */

@@ -220,6 +220,38 @@ vec3 room(vec2 w, vec2 size, vec3 d, int which, float home, float seed, vec2 px)
 vec3 templeSide() { return czm_xEast * ${cos} - czm_xNorth * ${sin}; }
 vec3 templeAhead() { return czm_xEast * ${sin} + czm_xNorth * ${cos}; }
 
+// What a window mirrors: the houses across the street with the light that they are in, and the sky over them. out_ is
+// the way out of the wall, and spot where the window is, seen from above.
+vec3 opposite(vec3 bounce, vec3 out_, vec2 spot, float gloss) {
+  vec3 q = vec3(dot(bounce, czm_xEast), dot(bounce, czm_xNorth), dot(bounce, czm_xUp));
+  vec3 sky = skyLight(q.z + 0.05);
+  if (gloss < 0.4) return sky;
+  vec2 way = vec2(dot(out_, czm_xEast), dot(out_, czm_xNorth));
+  float far = 15.0 / max(dot(q.xy, way), 0.12), high = max(overStreet, 0.0) + q.z * far;
+  float s = dot(spot + q.xy * far, vec2(-way.y, way.x)) / 9.0, house = floor(s), pick = hash(house * 3.7 + floor(dot(spot, way) / 7.0) * 13.0);
+  bool old = u_timber_to > 0.0;
+  float top = old ? 6.0 + 3.0 * pick : 7.0 + 26.0 * pick * pick, blur = 0.02 * far;
+  // Clouds, soft as in a pane that is not quite flat.
+  sky += czm_xSun * 0.30 * smoothstep(mix(0.62, 0.30, czm_xCloud), 0.80, noise(vec3(q.xy / (max(q.z, 0.0) + 0.25) * 1.6, 5.0)));
+  if (high > top + blur) return sky;
+  // Rows of windows, and shops below.
+  vec2 cell = vec2(fract(s) * 9.0 / 1.8, high / 3.2), f = abs(fract(cell) - 0.5);
+  float pane = smoothstep(0.36, 0.28, f.x) * smoothstep(0.34, 0.26, f.y) * step(3.2, high);
+  float lit = step(hash(floor(cell.x) * 7.0 + floor(cell.y) * 31.0 + house), high < 3.4 ? czm_xShops : 0.4 * czm_xOffices);
+  vec3 wall = palette(fract(pick * 7.3)) * mix(1.0, 0.22, pane) * (high < 3.2 ? 0.45 : 1.0);
+  // They look at us, so the sun reaches them when this side is in the shade.
+  vec3 light = mix(czm_xBounce, czm_xSky, 0.5) + czm_xSun * max(dot(-out_, czm_lightDirectionEC), 0.0) * smoothstep(2.0, 9.0, high) * 0.9;
+  vec3 seen = wall * light + vec3(0.95, 0.78, 0.52) * lit * (high < 3.2 ? 0.8 : pane * 0.6) * czm_xNight;
+  return mix(seen, sky, smoothstep(top - blur, top + blur, high));
+}
+
+// Gives cloth another colour, and leaves alone what is grey or brown.
+vec3 dyed(vec3 c, float pick) {
+  float full = max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b);
+  vec3 other = pick < 0.28 ? c : pick < 0.52 ? c.gbr : pick < 0.76 ? c.brg : vec3(dot(c, vec3(0.45)));
+  return mix(c, mix(other, vec3(dot(c, vec3(0.38))), 0.35), smoothstep(0.13, 0.24, full));
+}
+
 vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) {
   vec3 p = fsInput.attributes.positionMC;
   float id = float(fsInput.featureIds.featureId_0);
@@ -297,6 +329,8 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
   vec3 own = base;
   float clad = hash(id + 61.0), seed = part * 1.9 + id, timber = 1.0;
   int use = int(told.x);
+  // Glass towers have a coat on their panes that throws back more light.
+  float coated = 1.0;
   if (use == TURRET) return turret(p, s, up, n, told.w - u_arrival - h, told.w - u_arrival - h + street, id, px, foot);
   // The large buildings around a castle are new.
   if (u_shops == 0.0 && told.z > 0.5) old = false;
@@ -414,8 +448,8 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
       deep = 0.10;
     } else if (is == GLASS) {
       front = GLASS_WALL;
-      // No two panes hang quite straight, which bends what they mirror.
       relief = (vec2(hash(floor(m.x / 0.9) + at.x * 4.0 + at.y * 31.0), hash(at.x * 5.0 + at.y * 3.0 + floor(m.x / 0.9))) - 0.5) * 0.030;
+      coated = 1.9;
     } else {
       int i = int(one * 4.99);
       front = HOUSE_WIDE + i;
@@ -441,6 +475,7 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
   if (front >= 0) {
     vec2 gx = dx / size, gy = dy / size, w = m + into.xy / into.z * deep;
     vec4 f = piece(front, m / size, gx, gy);
+    if (front == FLAT_BARS + 3) f.rgb = dyed(f.rgb, hash(seed * 5.7));
     float cover = min(1.0, f.a * 2.0), tint = max(0.0, f.a * 2.0 - 1.0);
     vec3 paint = f.rgb / max(cover, 0.02);
     // Grey metal is grey, brown or white, depending on the building.
@@ -457,6 +492,7 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
     if (open > 0.01) {
       if (behind >= 0) {
         vec4 b = piece(behind, w / size, gx, gy);
+        if (deep > 1.0) b.rgb = dyed(b.rgb, hash(seed * 3.3));
         shut = min(1.0, b.a * 2.0);
         back = linear(b.rgb / max(shut, 0.02)) * mix(vec3(1.0), 2.0 * own, max(0.0, b.a * 2.0 - 1.0));
       }
@@ -496,12 +532,21 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
     color = mix(back * mix(1.0, 0.66 + 0.34 * czm_xNight, step(0.3, byDay)), paint, cover);
     shine_ = lit * open + paint * (cover - plain) * lanterns * on * smoothstep(1.35, 1.8, m.y);
     relief *= behind < 0 && cloth > 0.5 ? 1.0 : plain;
+    // No two panes hang quite straight, which bends what they mirror.
+    float leaf = floor(w.x / size.x * 2.0) + 9.0 * seed;
+    relief += (vec2(hash(leaf), hash(leaf + 7.7)) - 0.5) * 0.030 * open;
     mine *= plain;
     // In the distance the pattern becomes an even tone, where it would only flicker.
     float blurred = smoothstep(0.35, 0.9, max(px.x / size.x, px.y / size.y));
     color = mix(color, mix(own * 0.92, vec3(0.10, 0.13, 0.16), is == STORE || is == SHED ? 0.08 : 0.34), blurred);
   }
-  gloss = max(glass, mine);
+  gloss = max(glass * coated, mine);
+  // Rain leaves darker streaks on bare walls, and runs down from the edge of every floor. What it does not wash turns brown.
+  float streaks = noise(vec3(s.x * 6.0, h * 0.22, id)) * noise(vec3(s.x * 1.1, 3.0, id + 5.0)), age = hash(id + 77.0);
+  vec2 run = noise2(vec3(s.x * 9.0, (h - m.y) * 3.1, id));
+  float drips = m.y < size.y ? smoothstep(0.48, 0.80, run.x) * exp((m.y - size.y) * (0.6 + 2.4 * run.y)) : 0.0;
+  color *= 1.0 - (0.26 * smoothstep(0.26, 0.6, streaks) + (0.14 + 0.34 * age) * drips) * plain;
+  color *= mix(vec3(1.0), vec3(0.80, 0.75, 0.66), (0.25 + 0.6 * age) * smoothstep(0.42, 0.78, noise(vec3(s * vec2(0.16, 0.11), id + 9.0))) * plain);
 
   // ---- Signs: a lit box over each shop, tall ones at the edge of some bays
   bool over = shops && street > 2.90 && street < 3.95;
@@ -528,11 +573,8 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
   color *= 1.0 - 0.7 * czm_xNight * clamp(dot(shine_, vec3(3.0)), 0.0, 1.0);
   glowing = shine_ * czm_xNight;
 
-  // Rain leaves darker streaks, most of all below the roof and on bare walls.
-  float streaks = noise(vec3(s.x * 6.0, h * 0.22, id)) * noise(vec3(s.x * 1.1, 3.0, id + 5.0));
-  color *= 1.0 - 0.26 * smoothstep(0.26, 0.6, streaks) * plain;
   if (eaves) return own * (0.8 + 0.4 * noise(p * 2.0));
-  // A darker plinth where the wall meets the street.
-  return color * mix(0.70, 1.0, smoothstep(0.0, 0.30, street));
+  // Dirt splashes up where the wall meets the street.
+  return color * mix(vec3(0.58, 0.55, 0.49), vec3(1.0), smoothstep(-0.05, 0.16 + 0.5 * run.x * run.y + 0.12 * age, street));
 }
 `;

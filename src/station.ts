@@ -21,7 +21,7 @@ interface Look {
   roof: Paint;
 }
 const [CREAM, WHITE] = [paint(Stuff.Plain, 232, 222, 200), paint(Stuff.Plain, 238, 236, 228)];
-const TIMBER = paint(Stuff.Plain, 70, 44, 30);
+const TIMBER = paint(Stuff.Timber, 70, 44, 30);
 const LOG = paint(Stuff.Bark, 112, 82, 56);
 const PLANKS = paint(Stuff.Boards, 128, 92, 62);
 const ROCK = paint(Stuff.Boulders, 132, 126, 118);

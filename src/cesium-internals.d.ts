@@ -30,6 +30,7 @@ declare module "cesium" {
     magnificationFilter: number;
   }
   export const ShadowMapShader: {
+    createShadowCastFragmentShader(fs: { sources: string[] }, ...rest: unknown[]): { sources: string[] };
     createShadowReceiveFragmentShader(fs: unknown, map: unknown, cast: boolean, isTerrain: boolean, hasNormal: boolean): { sources: string[] };
   };
   interface Primitive {
@@ -74,6 +75,10 @@ declare module "cesium" {
     getAttributeBySemantic(primitive: ModelPrimitive, semantic: string, setIndex?: number): ModelAttribute | undefined;
     getFeatureIdsByLabel(featureIds: ModelPrimitive["featureIds"], label: string | number): { setIndex?: number } | undefined;
   };
+  interface Cesium3DTile {
+    /** All tiles of the city lie between two lines of longitude and two of latitude. */
+    readonly boundingVolume: { rectangle: Rectangle };
+  }
   interface Cesium3DTileContent {
     _model?: Model;
   }
@@ -148,6 +153,8 @@ declare module "cesium" {
     _passes: { passState: object; cullingVolume: CullingVolume }[];
     update(frameState: unknown): void;
     _outOfView: boolean;
+    /** Metres to where each map ends. The last number is where shadows end. */
+    _cascadeSplits: Cartesian4[];
   }
   interface Scene {
     context: {

@@ -1,4 +1,5 @@
 import { streetAt } from "./decks";
+import type { Walls } from "./footprints";
 import { type Net, netAround } from "./net";
 import { groundAt, tileHeights } from "./relief";
 import { pave, type Paved } from "./road-plan";
@@ -10,11 +11,11 @@ import { grow, type Square, type Wood } from "./woods-plan";
 export type LandRequest =
   | { id: number; what: "tile"; x: number; y: number; level: number; size: number }
   | { id: number; what: "points"; points: Float64Array; street: boolean }
-  | { id: number; what: "street"; x: number; y: number; style: StreetStyle }
+  | { id: number; what: "street"; x: number; y: number; style: StreetStyle; walls?: Walls }
   | { id: number; what: "road"; x: number; y: number }
   | { id: number; what: "shore"; x: number; y: number; old: boolean }
-  | { id: number; what: "wood"; square: Square; far: boolean }
-  | { id: number; what: "net"; lon: number; lat: number; reach: number; origin: { lon: number; lat: number; height: number } };
+  | { id: number; what: "wood"; square: Square; far: boolean; walls?: Walls }
+  | { id: number; what: "net"; lon: number; lat: number; reach: number; origin: { lon: number; lat: number; height: number }; walls?: Walls };
 export interface LandReply {
   id: number;
   result?: Answer;
@@ -29,15 +30,15 @@ async function answer(request: LandRequest): Promise<Answer> {
     case "points":
       return (request.street ? streetAt : groundAt)(request.points);
     case "street":
-      return furnish(request.x, request.y, request.style);
+      return furnish(request.x, request.y, request.style, request.walls);
     case "road":
       return pave(request.x, request.y);
     case "shore":
       return shoreOf(request.x, request.y, request.old);
     case "wood":
-      return grow(request.square, request.far);
+      return grow(request.square, request.far, request.walls);
     case "net":
-      return netAround(request.lon, request.lat, request.reach, request.origin);
+      return netAround(request.lon, request.lat, request.reach, request.origin, request.walls);
   }
 }
 

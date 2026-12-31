@@ -1,14 +1,12 @@
+import type { Random } from "./random";
 import { GOTHIC, MINCHO } from "./signs";
 
-export type Random = () => number;
+export { type Random, randomFrom } from "./random";
 export type Point = readonly [number, number];
 type Style = string | CanvasGradient;
 
 /** Gives the memory of canvases back that are no longer needed. The browser itself would take its time. */
 export const release = (...canvases: HTMLCanvasElement[]): void => canvases.forEach((canvas) => (canvas.width = canvas.height = 0));
-
-/** The same row of numbers every time, between 0 and 1. */
-export const randomFrom = (seed: number): Random => () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647;
 
 /**
  * Draws in centimetres on a canvas whose origin is where a wall meets the floor. X goes right and
@@ -151,6 +149,16 @@ export class Pen {
     this.mask.fillStyle = this.marking;
     this.mask.font = this.c.font;
     this.mask.fillText(word, x, -y, widest);
+  }
+  /** A picture that was made dot by dot, and what its parts are made of. */
+  print(x: number, y: number, w: number, h: number, colors: ImageData, marks: ImageData): void {
+    for (const [c, data] of [[this.c, colors], [this.mask, marks]] as const) {
+      if (!c) continue;
+      const own = Object.assign(document.createElement("canvas"), { width: data.width, height: data.height });
+      own.getContext("2d")!.putImageData(data, 0, 0);
+      c.drawImage(own, x, -y - h, w, h);
+      release(own);
+    }
   }
   down(word: string, x: number, top: number, size: number, color: string, font = MINCHO): void {
     [...word].forEach((letter, i) => this.write(letter === "ー" ? "｜" : letter, x, top - (i + 0.5) * size * 1.06, size, color, { font }));

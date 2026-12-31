@@ -121,7 +121,7 @@ export const decksIn = remember(60, async (_, tx, ty): Promise<Deck[]> => {
     }),
   );
   const all = [...nodes.values()];
-  const ground = await groundAt(Float64Array.from(all.flatMap(({ around }) => around.flatMap(([x, y]) => [lonOf(x), latOf(y)]))));
+  const ground = await groundAt(Float64Array.from(all.flatMap(({ around }) => around.flatMap(([x, y]) => [lonOf(x), latOf(y)]))), true);
   let next = 0;
   for (const node of all) node.height = Math.max(...node.around.map(() => ground[next++] || 0));
 
@@ -170,11 +170,11 @@ export function placeOn(line: P2[], marks: number[], x: number, y: number): { fa
 }
 
 /**
- * Height of the street at any point, or NaN: that of a bridge of ours, and that of the ground elsewhere.
+ * Height of the street at any point, or NaN: that of a bridge of ours, and about that of the ground elsewhere.
  * What `low` tells of belongs to a way on the ground, which goes on below a bridge.
  */
 export async function streetAt(points: Float64Array, low: (i: number) => boolean = () => false): Promise<Float32Array> {
-  const out = await groundAt(points);
+  const out = await groundAt(points, true);
   const tiles = new Map<string, Point>();
   // Wide bridges reach over the edge of the tile that they are in.
   const near = 0.05;

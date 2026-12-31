@@ -50,6 +50,19 @@ const CASTLE: Light = [1.05, 0.95, 0.78];
 /** The Skytree changes its colour from one evening to the next: blue, purple and orange. */
 const TONIGHT = ([[0.35, 0.95, 1.6], [1.0, 0.5, 1.6], [1.5, 0.75, 0.3]] as const)[Math.floor(Date.now() / 86_400_000) % 3];
 
+/** What lights up a building at night also lights the ground at its foot. */
+function footlights(mesh: Mesh, flood: Light): void {
+  const most = Math.max(...flood);
+  const color: Light = [flood[0] / most, flood[1] / most, flood[2] / most];
+  const [west, south, east_, north] = mesh.foot;
+  const along = (from: number, to: number) => {
+    const count = Math.max(1, Math.round((to - from) / 8));
+    return Array.from({ length: count }, (_, i) => from + ((i + 0.5) * (to - from)) / count);
+  };
+  for (const x of along(west, east_)) for (const y of [south - 1.5, north + 1.5]) mesh.lamp(x, y, color, 9, 0.3);
+  for (const y of along(south, north)) for (const x of [west - 1.5, east_ + 1.5]) mesh.lamp(x, y, color, 9, 0.3);
+}
+
 const SITES: Site[] = [
   SENSO_JI,
   FUJI,
@@ -118,6 +131,7 @@ export class Landmarks {
     await Promise.all(
       buildings.map(async ({ make, turn = 0 }, i) => {
         const mesh = make();
+        if (site.flood) footlights(mesh, site.flood);
         const url = URL.createObjectURL(mesh.toFile());
         const at = spots[i];
         this.lamps.set(`${site.lat}/${i}`, CesiumMath.toDegrees(at.longitude), CesiumMath.toDegrees(at.latitude), mesh.lamps, CesiumMath.toRadians(turn - axis));

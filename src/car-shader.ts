@@ -76,26 +76,62 @@ float block(vec3 from, vec3 way, vec3 at, vec3 size) {
   float near = max(a.x, max(a.y, a.z)), far = min(b.x, min(b.y, b.z));
   return near < far && near > 0.0 ? near : 1e3;
 }
-// Someone who sits in the car, from the head down. Gives how far away, and the colour.
-void sitter(vec3 from, vec3 way, vec3 head, float pick, inout float near, inout vec3 seen) {
-  float t = ball(from, way, head - vec3(0.02, 0.0, 0.40), vec3(0.14, 0.225, 0.29));
+// A limb from one spot to another. Gives how far away, and in k how far along it.
+float limb(vec3 from, vec3 way, vec3 a, vec3 b, float r, out float k) {
+  vec3 ab = b - a, o = from - a;
+  float bb = dot(ab, ab), bw = dot(ab, way), bo = dot(ab, o), ow = dot(o, way);
+  float p = bb - bw * bw, q = bb * ow - bo * bw, h = q * q - p * (bb * dot(o, o) - bo * bo - r * r * bb);
+  k = 0.0;
+  if (h < 0.0) return 1e3;
+  float t = (-q - sqrt(h)) / p;
+  k = (bo + t * bw) / bb;
+  if (k > 0.0 && k < 1.0) return t;
+  // The round ends
+  o = k > 0.0 ? from - b : o;
+  k = clamp(k, 0.0, 1.0);
+  ow = dot(o, way);
+  h = ow * ow - dot(o, o) + r * r;
+  return h < 0.0 ? 1e3 : -ow - sqrt(h);
+}
+// Someone who sits in the car, from the head down, with both hands on the wheel or in the lap. Gives how far away, and the colour.
+void sitter(vec3 from, vec3 way, vec3 head, float pick, bool drives, inout float near, inout vec3 seen) {
+  // Nothing of them is further than this from the middle of the chest.
+  vec3 o = from - head + vec3(-0.12, 0.0, 0.3);
+  float along = dot(o, way);
+  if (dot(o, o) - along * along > 0.32) return;
+  float cloth = fract(pick * 7.31), k;
+  vec3 worn = cloth < 0.35 ? vec3(0.62, 0.64, 0.66) : cloth < 0.6 ? vec3(0.03, 0.035, 0.05) : cloth < 0.8 ? vec3(0.07, 0.11, 0.24) : vec3(0.34, 0.20, 0.14);
+  float t = ball(from, way, head - vec3(0.02, 0.0, 0.40), vec3(0.125, 0.195, 0.285));
   if (t > 0.0 && t < near) {
     near = t;
-    float cloth = fract(pick * 7.31);
-    seen = cloth < 0.35 ? vec3(0.62, 0.64, 0.66) : cloth < 0.6 ? vec3(0.03, 0.035, 0.05) : cloth < 0.8 ? vec3(0.07, 0.11, 0.24) : vec3(0.34, 0.20, 0.14);
-    seen *= 0.55 + 0.45 * smoothstep(-0.7, -0.2, (from + way * t).z - head.z);
+    vec3 q = from + way * t - head;
+    seen = worn * (0.55 + 0.45 * smoothstep(-0.7, -0.2, q.z)) * (0.8 + 0.2 * smoothstep(-0.08, 0.10, q.x));
+    // A collar, and the belt across the chest
+    if (q.z > -0.185) seen *= 0.6;
+    if (q.x > 0.0 && abs(q.z + 0.36 + 0.95 * q.y * sign(head.y)) < 0.036) seen = vec3(0.022);
+  }
+  vec3 bare = vec3(0.56, 0.36, 0.25);
+  t = limb(from, way, head - vec3(0.012, 0.0, 0.05), head - vec3(0.03, 0.0, 0.17), 0.052, k);
+  if (t > 0.0 && t < near) { near = t; seen = bare * 0.6; }
+  for (float s = -1.0; s < 2.0; s += 2.0) {
+    vec3 elbow = head + (drives ? vec3(0.10, s * 0.255, -0.47) : vec3(0.02, s * 0.24, -0.50));
+    vec3 hand = head + (drives ? vec3(0.375, s * 0.15, -0.36) : vec3(0.22, s * 0.07, -0.56));
+    t = limb(from, way, head + vec3(-0.03, s * 0.17, -0.225), elbow, 0.053, k);
+    if (t > 0.0 && t < near) { near = t; seen = worn * (0.92 - 0.3 * k); }
+    t = limb(from, way, elbow, hand, 0.042, k);
+    if (t > 0.0 && t < near) { near = t; seen = k > 0.82 ? bare * 0.9 : worn * 0.8; }
   }
   t = ball(from, way, head, vec3(0.098, 0.082, 0.122));
   if (t > 0.0 && t < near) {
     near = t;
     vec3 q = (from + way * t - head) / vec3(0.098, 0.082, 0.122);
-    float hair = smoothstep(-0.05, 0.05, q.z * 0.75 - q.x * 0.85 - 0.12);
+    float hair = smoothstep(-0.05, 0.05, q.z * 0.75 - q.x * 0.85 - 0.12 + 0.35 * step(0.86, abs(q.y)) * step(-0.25, q.z));
     // Eyes, brows, a nose and a mouth.
     vec2 face = vec2(abs(q.y), q.z);
     float eye = smoothstep(1.0, 0.7, length((face - vec2(0.36, 0.06)) / vec2(0.15, 0.075)));
     float brow = smoothstep(1.0, 0.6, length((face - vec2(0.37, 0.24)) / vec2(0.21, 0.045)));
     float mouth = smoothstep(1.0, 0.5, length((face - vec2(0.0, -0.44)) / vec2(0.24, 0.05)));
-    vec3 skin = vec3(0.56, 0.36, 0.25) * (1.0 - 0.75 * max(eye, brow * 0.8)) * mix(vec3(1.0), vec3(0.72, 0.42, 0.42), mouth) * (0.82 + 0.18 * smoothstep(0.30, 0.0, abs(q.y)));
+    vec3 skin = bare * (1.0 - 0.75 * max(eye, brow * 0.8)) * mix(vec3(1.0), vec3(0.72, 0.42, 0.42), mouth) * (0.82 + 0.18 * smoothstep(0.30, 0.0, abs(q.y)));
     // Many wear a mask.
     if (fract(pick * 17.3) < 0.3 && q.z < -0.08) skin = vec3(0.66, 0.68, 0.70) * (1.0 - 0.12 * step(0.5, fract(q.z * 6.0)));
     seen = mix(skin, mix(vec3(0.018, 0.014, 0.012), vec3(0.16, 0.09, 0.05), step(0.8, fract(pick * 3.7))), hair);
@@ -152,14 +188,14 @@ vec3 cabin(vec3 from, vec3 eye, int slot, vec3 wayEC, vec2 spot) {
     t = min(block(from, way, vec3(more.y - 0.24, y, top - 0.50), vec3(0.055, 0.235, 0.37)), block(from, way, vec3(more.y - 0.225, y, top - 0.015), vec3(0.045, 0.125, 0.085)));
     if (t < near) { near = t; seen = vec3(0.060, 0.058, 0.062) * (0.7 + 0.6 * smoothstep(-0.9, 0.1, (from + way * t).z - top)); }
   }
-  sitter(from, way, driver, pick, near, seen);
-  if (!bus && fract(pick * 11.7) < 0.42) sitter(from, way, vec3(driver.x - 0.01, -driver.y, top - 0.05), fract(pick * 5.3), near, seen);
+  sitter(from, way, driver, pick, true, near, seen);
+  if (!bus && fract(pick * 11.7) < 0.42) sitter(from, way, vec3(driver.x - 0.01, -driver.y, top - 0.05), fract(pick * 5.3), false, near, seen);
   if (more.w == 0.0) {
     // The bench at the back, sometimes with someone on it.
     float back = max(room.y + 0.25, more.y - 1.15);
     t = block(from, way, vec3(back, 0.0, top - 0.46), vec3(0.07, room.z * 0.88, 0.36));
     if (t < near) { near = t; seen = vec3(0.060, 0.058, 0.062); }
-    if (fract(pick * 23.1) < 0.3) sitter(from, way, vec3(back + 0.18, pick < 0.5 ? 0.33 : -0.33, top - 0.04), fract(pick * 9.1), near, seen);
+    if (fract(pick * 23.1) < 0.3) sitter(from, way, vec3(back + 0.18, pick < 0.5 ? 0.33 : -0.33, top - 0.04), fract(pick * 9.1), false, near, seen);
   }
   // The wheel and what is under the windscreen.
   t = (driver.x + 0.40 - 0.35 * (from.z - top + 0.42) - from.x) / (way.x + 0.35 * way.z);

@@ -1,4 +1,5 @@
 import { Cartographic, type CesiumTerrainProvider, HeightmapTerrainData, Math as CesiumMath, sampleTerrainMostDetailed } from "cesium";
+import type { Walls } from "./footprints";
 import type { LandReply, LandRequest } from "./land.worker";
 import type { Net } from "./net";
 import { SHARPEST } from "./ground";
@@ -25,6 +26,20 @@ const isRedone = (x: number, y: number) => fromStation(((x + 0.5) * 180) / 2 ** 
 Object.defineProperty(HeightmapTerrainData.prototype, "canUpsample", {
   get(this: { _mesh?: object }) {
     return this._mesh !== undefined;
+  },
+});
+
+/**
+ * The edges of tiles hang down to hide gaps. The ground gives way to the streets on it, see draw-order.ts, but what
+ * is upright does not, and showed as a thin line. Between the finest tiles a gap is a few millimetres wide, so there
+ * an edge of a centimetre will do.
+ */
+Object.defineProperty(HeightmapTerrainData.prototype, "_skirtHeight", {
+  get(this: { hem?: number }) {
+    return this.hem;
+  },
+  set(this: { hem?: number }, high?: number) {
+    this.hem = high && high < 0.4 ? 0.01 : high;
   },
 });
 
@@ -66,15 +81,16 @@ export class Land {
     const id = this.next++;
     const reply = await new Promise<LandReply>((resolve) => {
       this.waiting.set(id, resolve);
-      this.worker.postMessage({ id, ...question } as LandRequest);
+      const walls = "walls" in question && question.walls;
+      this.worker.postMessage({ id, ...question } as LandRequest, walls ? [walls.buffer] : []);
     });
     if (reply.failed) throw new Error("Could not work out the ground");
     return (reply.result ?? null) as T | null;
   }
 
-  /** Makes what stands along the streets of one square, see street-plan.ts. */
-  furnish(x: number, y: number, style: StreetStyle): Promise<Furnished | null> {
-    return this.ask<Furnished>({ what: "street", x, y, style });
+  /** Makes what stands along the streets of one square, see street-plan.ts. For `walls`, see `CityStreamer.wallsAround`. */
+  furnish(x: number, y: number, style: StreetStyle, walls?: Walls): Promise<Furnished | null> {
+    return this.ask<Furnished>({ what: "street", x, y, style, walls });
   }
 
   /** Makes the roads and pavements of one square, see road-plan.ts. */
@@ -88,13 +104,13 @@ export class Land {
   }
 
   /** Makes the trees and bushes of one square, see woods-plan.ts. */
-  grow(square: Square, far: boolean): Promise<Wood | null> {
-    return this.ask<Wood>({ what: "wood", square, far });
+  grow(square: Square, far: boolean, walls?: Walls): Promise<Wood | null> {
+    return this.ask<Wood>({ what: "wood", square, far, walls });
   }
 
   /** Finds out how the streets around are joined, for cars and people. See net.ts. */
-  net(lon: number, lat: number, reach: number, origin: { lon: number; lat: number; height: number }): Promise<Net | null> {
-    return this.ask<Net>({ what: "net", lon, lat, reach, origin });
+  net(lon: number, lat: number, reach: number, origin: { lon: number; lat: number; height: number }, walls?: Walls): Promise<Net | null> {
+    return this.ask<Net>({ what: "net", lon, lat, reach, origin, walls });
   }
 
   /** Fills in the height of every point. */

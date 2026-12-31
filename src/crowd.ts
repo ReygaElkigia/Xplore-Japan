@@ -2,7 +2,7 @@ import type { Scene } from "cesium";
 import { Movers } from "./movers";
 import { type Random, randomFrom } from "./pen";
 import { BONES, type Folk, makeUp, PEOPLE_PIECES, type Person, Tailor } from "./people";
-import { peopleShader, PER_PERSON } from "./people-shader";
+import { peopleShader, PER_PERSON, plasticShader } from "./people-shader";
 import { shared } from "./shared";
 import { Sheet } from "./sheet";
 import { Shell } from "./shell";
@@ -95,6 +95,10 @@ export class Crowd {
     this.movers = new Movers(scene, "people", count, PER_PERSON, 18);
   }
 
+  /** Lets another thread begin with the faces, while the first place loads. */
+  static early(): void {
+    sheet.early();
+  }
   private static painted?: Promise<void>;
   /** Faces, hair and clothes, which are the same in every place. */
   static paint(scene: Scene, rest: () => Promise<unknown>): Promise<void> {
@@ -106,8 +110,8 @@ export class Crowd {
     await Crowd.paint(scene, rest);
     const crowd = new Crowd(scene, count);
     const random = randomFrom(seed);
-    const shell = new Shell();
-    const tailor = new Tailor(shell, sheet);
+    const [shell, film] = [new Shell(), new Shell()];
+    const tailor = new Tailor(shell, film, sheet);
     for (const [slot, folk] of deal(random, folks, count).entries()) {
       const person = makeUp(random, folk, cold);
       crowd.people.push(person);
@@ -120,7 +124,8 @@ export class Crowd {
       if (slot % 6 === 5) await rest();
     }
     // Room for an umbrella.
-    await crowd.movers.build(shell, peopleShader(), crowd.people.map(() => [1.05, 1.4]));
+    await crowd.movers.build(shell, peopleShader(sheet), crowd.people.map(() => [1.05, 1.4]));
+    if (crowd.people.some(({ umbrella }) => umbrella.clear)) await crowd.movers.cover(film, plasticShader(), (slot) => crowd.bodies[slot].umbrella && crowd.people[slot].umbrella.clear);
     return crowd;
   }
 
@@ -162,7 +167,8 @@ export class Crowd {
     const { time } = shared;
     const speed = one.speed / (person.tall / BONES.tall);
     const gown = person.folk === "kimono";
-    const stride = (0.55 + 0.6 * speed) * (gown ? 0.72 : 1);
+    // Who hurries makes quicker steps, but not longer ones.
+    const stride = Math.min(1.5, 0.55 + 0.6 * speed) * (gown ? 0.72 : 1);
     body.phase = share(body.phase + (speed * dt) / stride);
     body.walks += (clamp((speed - 0.06) / 0.4, 0, 1) - body.walks) * Math.min(1, dt * 7);
     const { walks } = body;

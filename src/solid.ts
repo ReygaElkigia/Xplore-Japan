@@ -1,5 +1,6 @@
-import { Cartesian3, Matrix4, type Model, ModelReader, ModelUtility, Transforms } from "cesium";
-import { numbers, trianglesOf } from "./triangles";
+import { Cartesian3, Matrix4, type Model, ModelReader, Transforms } from "cesium";
+import { lineAt } from "./shapes";
+import { ownersOf, trianglesOf } from "./triangles";
 
 /** Metres around the player for which it is known what stands there, and how far one walks before that is renewed. */
 const REACH = 52;
@@ -37,9 +38,7 @@ function read(model: Model, toLocal: Matrix4): Shape[] {
     const triangles = trianglesOf(primitive);
     if (!triangles) return;
     const { points: raw, corners, count } = triangles;
-    const set = ModelUtility.getFeatureIdsByLabel(primitive.featureIds, model.featureIdLabel)?.setIndex;
-    const owner = set === undefined ? undefined : ModelUtility.getAttributeBySemantic(primitive, "_FEATURE_ID", set);
-    const owners = owner && numbers(owner, 1, count);
+    const owners = ownersOf(primitive, model, count);
     for (const { transform } of instances) {
       const m = Matrix4.multiplyTransformation(toLocal, transform, new Matrix4()) as unknown as number[];
       const points = new Float32Array(raw.length);
@@ -97,6 +96,8 @@ export class Solid {
   private things: Thing[] = [];
   private version = -1;
   private looked = -Infinity;
+  /** How many models nearby still have to be read. */
+  private unread = 0;
   /** Where the squares were made for, and the triangles in them, by their place in `corners`. */
   private middle: [x: number, y: number] = [Infinity, 0];
   private cells: number[][] = [];
@@ -150,7 +151,8 @@ export class Solid {
         console.warn("Could not read a shape, so nothing stops the player there", err);
       }
     }
-    if (!all && missing.length > 1) {
+    this.unread = all ? 0 : Math.max(0, missing.length - 1);
+    if (this.unread) {
       this.looked = -Infinity;
       if (!moved) return;
     }
@@ -229,9 +231,16 @@ export class Solid {
     return found;
   }
 
-  /** Where somebody ends up who wants to stand here with their feet `z` metres up, or nothing when there is no room. */
-  push(x: number, y: number, z: number, reach: number, blocks: Block[]): [x: number, y: number] | undefined {
+  /**
+   * Where somebody ends up who wants to stand here with their feet `z` metres up, or nothing when there is no room.
+   * Whatever was too close already where they come from only moves them by `give` metres, and never throws them aside.
+   */
+  push(x: number, y: number, z: number, reach: number, blocks: Block[], [fromX, fromY, give]: [x: number, y: number, give: number]): [x: number, y: number] | undefined {
     const near = [...this.walls(this.near(x, y, reach + 0.6), z).map((corners): Block => ({ corners, reach })), ...blocks];
+    for (const one of near) {
+      const [px, py, inside] = nearest(one.corners, fromX, fromY);
+      one.reach = Math.min(one.reach, Math.hypot(fromX - px, fromY - py) * (inside ? -1 : 1) + give);
+    }
     for (let turn = 0; turn < 8; turn++) {
       let [deep, ux, uy] = [0.003, 0, 0];
       for (const one of near) {
@@ -248,6 +257,21 @@ export class Solid {
       y += uy * deep;
     }
     return undefined;
+  }
+
+  /** Metres east and north that somebody has to step aside so as not to touch a wall, or nothing when they do not touch one. */
+  aside(x: number, y: number, z: number, reach: number): [number, number] | undefined {
+    let [deep, ux, uy] = [0.01, 0, 0];
+    for (const corners of this.walls(this.near(x, y, reach), z)) {
+      const [px, py, inside] = nearest(corners, x, y);
+      const [dx, dy] = [x - px, y - py];
+      const far = Math.hypot(dx, dy);
+      const depth = inside ? reach + far : reach - far;
+      if (depth <= deep || far < 1e-4) continue;
+      const s = (inside ? -1 : 1) / far;
+      [deep, ux, uy] = [depth, dx * s, dy * s];
+    }
+    return ux || uy ? [ux * deep, uy * deep] : undefined;
   }
 
   /** Metres up to the highest floor under a spot that is not above `z`. */
@@ -281,11 +305,13 @@ export class Solid {
    * number is the larger one when a house covers all of it.
    */
   gap([x, y, z]: P3, ux: number, uy: number, low: number, high: number, room: number): [low: number, high: number] | undefined {
-    if (Math.max(Math.abs(x - this.middle[0]), Math.abs(y - this.middle[1])) > REACH - 6) return undefined;
+    if (this.unread || Math.max(Math.abs(x - this.middle[0]), Math.abs(y - this.middle[1])) > REACH - 6) return undefined;
     const walls = this.walls(this.near(x, y, Math.max(-low, high) + 0.4), z);
+    // In the middle of a large house, there are no walls either.
+    if (!walls.length) return this.indoors(x, y, z, ux, uy) ? [1, -1] : [low, high];
     let [best, from]: [number, number | undefined] = [-Infinity, undefined];
-    let found: [number, number] = walls.length ? [1, -1] : [low, high];
-    for (let s = low; walls.length && s < high + 0.39; s += 0.2) {
+    let found: [number, number] = [1, -1];
+    for (let s = low; s < high + 0.39; s += 0.2) {
       const [px, py] = [x - uy * s, y + ux * s];
       const free = s <= high && walls.every((corners) => {
         const [qx, qy, inside] = nearest(corners, px, py);
@@ -295,18 +321,38 @@ export class Solid {
       else if (from !== undefined) {
         const to = s - 0.2;
         const value = Math.min(to, room) - Math.max(from, -room);
-        // Not where it is too tight for anybody, and not through a house.
-        if (to - from > 0.1 && value > best && !this.indoors(x - (uy * (from + to)) / 2, y + (ux * (from + to)) / 2, z, ux, uy)) [best, found] = [value, [from, to]];
+        // Not where two cannot pass each other, and not through a house.
+        if (to - from > 0.5 && value > best && !this.indoors(x - (uy * (from + to)) / 2, y + (ux * (from + to)) / 2, z, ux, uy)) [best, found] = [value, [from, to]];
         from = undefined;
       }
     }
     return found;
   }
-  /** Whether a spot lies in a house, and not just below a roof over the pavement, a bridge or a gate. */
+  /** Whether a spot lies in a house, and not just below a roof over the pavement, a bridge or a gate. (ux, uy) is the way one goes there. */
   private indoors(x: number, y: number, z: number, ux: number, uy: number): boolean {
     if ((this.floor(x, y) ?? -Infinity) < z + 2.2) return false;
+    // From inside, one sees the walls from behind.
+    const sides = Array.from({ length: 8 }, (_, i) => this.sideSeen(x, y, z, (i * Math.PI) / 4 + 0.1));
+    if (sides.filter((side) => side < 0).length > 3) return true;
+    // In some files, all of them are the wrong way round.
     const yaw = Math.atan2(ux, uy);
-    return Math.min(this.look(x, y, z, yaw, 14), this.look(x, y, z, yaw + Math.PI, 14)) < 14;
+    return sides.every((side) => side > 0) && Math.min(this.look(x, y, z, yaw, 14), this.look(x, y, z, yaw + Math.PI, 14)) < 14;
+  }
+  /** From where one sees the first wall in a direction: 1 from the front, -1 from behind, and 0 when there is none. */
+  private sideSeen(x: number, y: number, z: number, yaw: number): number {
+    const [ux, uy] = [Math.sin(yaw), Math.cos(yaw)];
+    let [far, side] = [REACH - RENEW, 0];
+    for (let s = 0; s <= far; s += CELL / 2)
+      for (const at of this.near(x + ux * s, y + uy * s, CELL / 2)) {
+        const line = lineAt(this.corners, at, z + 1.15);
+        if (!line) continue;
+        const [ax, ay, dx, dy] = [line[0] - x, line[1] - y, line[2] - line[0], line[3] - line[1]];
+        const across = ux * dy - uy * dx;
+        if (Math.abs(across) < 1e-9) continue;
+        const [there, t] = [(ax * dy - ay * dx) / across, (ax * uy - ay * ux) / across];
+        if (there > 0 && there < far && t >= 0 && t <= 1) [far, side] = [there, line[4] * ux + line[5] * uy > 0 ? -1 : 1];
+      }
+    return side;
   }
 
   /** Metres to the first wall in a direction, in radians to the right of north, or `most`. Walls count from `low` to `high` above the feet. */

@@ -1,3 +1,5 @@
+import type { Features } from "./face";
+import { facePiece } from "./face-paint";
 import type { Pen, Point } from "./pen";
 import { Mark, type Piece } from "./sheet";
 
@@ -46,8 +48,9 @@ function folds(p: Pen, n: number, x0: number, y0: number, x1: number, y1: number
 }
 const seam = (p: Pen, ...points: Point[]) =>
   p.over(() => {
-    p.line(dark(0.34), 0.4, ...points);
-    p.line(light(0.14), 0.35, ...points.map(([x, y]): Point => [x + 0.35, y]));
+    p.line(dark(0.09), 1.5, ...points);
+    p.line(dark(0.24), 0.5, ...points);
+    p.line(light(0.1), 0.5, ...points.map(([x, y]): Point => [x + 0.6, y]));
   });
 const button = (p: Pen, x: number, y: number, color = "#1d1b1a", r = 0.75) => {
   bare(p, () => p.oval(x, y, r, r, color));
@@ -57,7 +60,7 @@ const button = (p: Pen, x: number, y: number, color = "#1d1b1a", r = 0.75) => {
 // ---- Upper body: from the hips to the neck, or down to the knees for coats --------------------------
 
 type Draw = (p: Pen) => void;
-const top = (draw: Draw, low = 72): Piece => ({ x: -51, y: low - 1, w: 102, h: 148 - low, fine: 1.5, paint: (p) => {
+const top = (draw: Draw, low = 72): Piece => ({ x: -51, y: low - 1, w: 102, h: 148 - low, fine: 1.6, paint: (p) => {
   cloth(p, -52, low - 2, 104, 150 - low);
   draw(p);
   // The sides lie in the shade of the arms.
@@ -291,21 +294,12 @@ export const TOPS = {
   }, 42),
   /** From the neck to the feet, with the wide belt. */
   kimono: top((p) => {
-    flowers(p, -50, 6, 100, 60, 26);
-    flowers(p, -50, 112, 100, 28, 7);
+    flowers(p, -50, 6, 100, 60, 90);
+    flowers(p, -50, 112, 100, 28, 20);
     folds(p, 14, -48, 14, 48, 80, 1.5, 24);
     seam(p, [14, 6], [11, 92]);
     p.over(() => p.fade(14, 6, 5, 86, [dark(0.16), dark(0)], true));
-    // The collar: the left side lies over the right one.
-    bare(p, () => {
-      p.cut([-5, 150], [0, 139], [5, 150]);
-      p.line("#f7f4ee", 2.4, [6.4, 148], [-2.4, 136.6]);
-      p.line("#f7f4ee", 2.4, [-6.4, 148], [3, 136]);
-    });
-    p.mark = Mark.tint;
-    p.line(tint(1.16), 4.4, [-9, 148], [2, 133], [6, 122]);
-    p.line(tint(1.16), 4.4, [9, 148], [-4, 132], [-12, 118]);
-    seam(p, [11, 147], [-2, 131], [-10, 117]);
+    crossed(p, 132.5, 1.7);
     bare(p, () => {
       p.fade(-52, 95, 104, 24, ["#7c2230", "#b23a43", "#9c2c39", "#6d1c29"]);
       for (let x = -48; x < 52; x += 9) for (const y of [101, 113]) { p.oval(x + (y > 105 ? 4.5 : 0), y, 2.7, 2.7, "#e2b964"); p.oval(x + (y > 105 ? 4.5 : 0), y, 1.3, 1.3, "#9c2c39"); }
@@ -319,40 +313,51 @@ export const TOPS = {
     p.over(() => { for (let x = -50; x < 51; x += 3.2) p.line(light(0.12), 0.5, [x, 4], [x, 142]); });
     folds(p, 14, -48, 14, 48, 80, 1.5, 24);
     seam(p, [14, 6], [11, 92]);
-    p.cut([-5.4, 150], [0, 134], [5.4, 150]);
-    p.mark = Mark.tint;
-    p.line(tint(1.2), 4.2, [-8, 148], [2, 130], [5, 100]);
-    p.line(tint(1.2), 4.2, [8, 148], [-4, 129], [-13, 112]);
+    crossed(p, 129.5, 0.9);
     bare(p, () => { p.fade(-52, 89, 104, 8, ["#1b1d24", "#3b3f4b", "#1b1d24"]); for (let x = -50; x < 51; x += 4) p.shape("#a8a18d", [x, 92], [x + 1.4, 93.2], [x, 94.4], [x - 1.4, 93.2]); });
   }, 4),
 } satisfies Record<string, Piece>;
 export type Top = keyof typeof TOPS;
 
+/** The neckline of a kimono, down to `deep`. Its left side lies over the right one, and `under` centimetres of the white one below show. */
+function crossed(p: Pen, deep: number, under: number): void {
+  p.cut([-7, 150], [-5.4, 143.5], [0, deep], [5.4, 143.5], [7, 150]);
+  for (const s of [-1, 1]) {
+    bare(p, () => p.line("#f4f1ea", under * 2, [s * 7, 150], [s * 5.4, 143.5], [-s * 1.2, deep - 2.6]));
+    const [out, wide] = [under + 2.1, 4.2];
+    const path = (k: number): Point[] => [[s * (7 + k), 150], [s * (5.4 + k), 143.5], [s * k * 0.75, deep - k * 0.9], [-s * 9, deep - 14 - k]];
+    p.mark = Mark.tint;
+    p.line(tint(s > 0 ? 1.18 : 1.05), wide, ...path(out));
+    seam(p, ...path(out - wide / 2));
+    seam(p, ...path(out + wide / 2));
+  }
+}
+
 function flowers(p: Pen, x: number, y: number, w: number, h: number, n: number): void {
   bare(p, () => {
     for (let i = 0; i < n; i++) {
-      const [u, v, r] = [p.between(x + 4, x + w - 4), y + h * p.r() ** 1.6, p.between(1.8, 4.2)];
-      const color = p.pick(["#f5d9e0", "#f1a7b8", "#fbf3ea", "#e8606f", "#f2c661"]);
+      const [u, v, r] = [p.between(x + 4, x + w - 4), y + h * p.r() ** 1.3, p.between(0.9, 2.1)];
+      const color = p.pick(["#e6cfd2", "#d3a3aa", "#ece4da", "#b9686c", "#d9bd86"]);
       for (let k = 0; k < 5; k++) p.oval(u + Math.cos(k * 1.257) * r * 0.62, v + Math.sin(k * 1.257) * r * 0.62, r * 0.5, r * 0.5, color);
       p.oval(u, v, r * 0.28, r * 0.28, "#e0a53a");
-      if (p.r() < 0.6) p.oval(u + r * 1.5, v - r * 0.9, r * 0.75, r * 0.34, "#6f9a5b");
+      if (p.r() < 0.6) p.oval(u + r * 1.5, v - r * 0.9, r * 0.75, r * 0.34, "#74866a");
     }
   });
 }
 
 // ---- Skirts, sleeves, legs ---------------------------------------------------------------------------
 
-const skirt = (draw: Draw): Piece => ({ x: -51, y: 39, w: 102, h: 62, fine: 1.1, paint: (p) => { cloth(p, -52, 38, 104, 64); draw(p); } });
+const skirt = (draw: Draw): Piece => ({ x: -51, y: 39, w: 102, h: 62, fine: 1.4, paint: (p) => { cloth(p, -52, 38, 104, 64); draw(p); } });
 export const SKIRTS = {
   pleats: skirt((p) => {
     for (let x = -51; x < 51; x += 5.1) { p.mark = Mark.tint; p.fade(x, 38, 5.1, 58, [tint(0.6), tint(1.05), tint(1.24)], true); seam(p, [x, 38], [x + 0.6, 94]); }
   }),
   plain: skirt((p) => { folds(p, 26, -48, 42, 48, 84, 1.7, 22, 1.3); seam(p, [-52, 96], [52, 96]); }),
-  flowers: skirt((p) => { flowers(p, -50, 41, 100, 56, 46); folds(p, 22, -48, 42, 48, 84, 1.7, 22, 1.2); }),
+  flowers: skirt((p) => { flowers(p, -50, 41, 100, 56, 150); folds(p, 22, -48, 42, 48, 84, 1.7, 22, 1.2); }),
 } satisfies Record<string, Piece>;
 export type Skirt = keyof typeof SKIRTS;
 
-const sleeve = (draw: Draw): Piece => ({ x: -19, y: 76, w: 38, h: 64, fine: 0.9, paint: (p) => { cloth(p, -20, 74, 40, 68); draw(p); } });
+const sleeve = (draw: Draw): Piece => ({ x: -19, y: 76, w: 38, h: 64, fine: 1.4, paint: (p) => { cloth(p, -20, 74, 40, 68); draw(p); } });
 export const SLEEVES = {
   plain: sleeve((p) => { folds(p, 20, -17, 80, 17, 128, 0.55, 12, 1.2); seam(p, [-20, 82], [20, 82]); }),
   down: sleeve((p) => { for (let y = 74; y < 140; y += 8) { p.mark = Mark.tint; p.fade(-20, y, 40, 8, [tint(0.52), tint(1.05), tint(1.38), tint(0.82), tint(0.5)]); } }),
@@ -361,7 +366,7 @@ export const SLEEVES = {
 } satisfies Record<string, Piece>;
 export type Sleeve = keyof typeof SLEEVES;
 
-const leg = (draw: Draw): Piece => ({ x: -27, y: 2, w: 54, h: 90, fine: 0.9, paint: (p) => { cloth(p, -28, 0, 56, 94); draw(p); } });
+const leg = (draw: Draw): Piece => ({ x: -27, y: 2, w: 54, h: 90, fine: 1.3, paint: (p) => { cloth(p, -28, 0, 56, 94); draw(p); } });
 export const LEGS = {
   suit: leg((p) => {
     folds(p, 12, -24, 40, 24, 56, 0.5, 13); folds(p, 8, -24, 6, 24, 16, 0.4, 12);
@@ -409,132 +414,30 @@ export type Shoe = keyof typeof SHOES;
 
 // ---- Heads -------------------------------------------------------------------------------------------
 
-/** Height of the chin. The head is 22 cm tall. */
-export const CHIN = 144;
-/** Centimetres from the middle of a face to where its picture ends. */
-export const FACE = 15;
-interface Face {
-  /** Height of the opening of the eyes, and how much they lean. */
-  eye?: number;
-  slant?: number;
-  brow?: number;
-  lips?: string;
-  lashes?: boolean;
-  mask?: string;
-  glasses?: string;
-  beard?: number;
-  old?: boolean;
-  young?: boolean;
-  smile?: number;
+/** A face: its shape, and the picture of its skin. */
+export interface Face {
+  features: Features;
+  piece: Piece;
 }
-const face = ({ eye = 0.5, slant = 0.12, brow = 0.55, lips = "rgba(176,72,66,0.42)", lashes = false, mask, glasses, beard = 0, old = false, young = false, smile = 0.25 }: Face): Piece => ({
-  x: -FACE, y: CHIN - 6, w: 2 * FACE, h: 29, fine: 4,
-  paint: (p) => {
-    p.mark = Mark.tint;
-    p.box(-30, CHIN - 8, 60, 34, tint(1));
-    const y = (v: number) => CHIN + v;
-    p.over(() => {
-      // Soft shade: below the chin, around the eyes, beside the nose, at the temples.
-      const soft = (x: number, v: number, rx: number, ry: number, color: string, a: number) => {
-        p.c.save();
-        p.c.translate(x, -y(v));
-        p.c.scale(rx, ry);
-        const g = p.c.createRadialGradient(0, 0, 0, 0, 0, 1);
-        g.addColorStop(0, `rgba(${color},${a})`);
-        g.addColorStop(1, `rgba(${color},0)`);
-        p.c.fillStyle = g;
-        p.c.fillRect(-1, -1, 2, 2);
-        p.c.restore();
-      };
-      const [warm, pink, pale] = ["96,40,20", "206,84,70", "255,238,220"];
-      p.fade(-30, y(-8), 60, 9, ["rgba(80,32,14,0.42)", "rgba(80,32,14,0.30)", "rgba(80,32,14,0)"]);
-      for (const s of [-1, 1]) {
-        soft(s * 3.4, 10.8, 3, 2, warm, 0.20);
-        soft(s * 5.2, 6.6, 3.6, 2.6, pink, young ? 0.26 : 0.13);
-        soft(s * 1.9, 7.2, 1.2, 2.2, warm, 0.16);
-        soft(s * 10.4, 8, 3.4, 9, warm, 0.15);
-        soft(s * 13, 10, 3, 3.4, warm, 0.2);
-      }
-      soft(0, 8.4, 0.9, 3.4, pale, 0.34);
-      soft(0, 6.7, 1.3, 0.8, pale, 0.4);
-      soft(0, 15, 5, 2.6, pale, 0.18);
-      soft(0, 1.6, 2, 1.2, pale, 0.16);
-      soft(0, 2.9, 2.2, 0.6, warm, 0.22);
-      // Below the nose.
-      soft(0, 5.4, 2.2, 0.7, warm, 0.42);
-      for (const s of [-1, 1]) p.oval(s * 0.85, y(5.75), 0.48, 0.26, "rgba(70,24,16,0.62)");
-      if (beard) { soft(0, 2.4, 5.6, 3.8, "40,34,34", beard); soft(0, 5, 2.6, 0.8, "40,34,34", beard); }
-      if (old) {
-        for (const s of [-1, 1]) {
-          p.line("rgba(96,44,26,0.34)", 0.22, [s * 2.2, y(6.4)], [s * 3.3, y(4.8)], [s * 3.5, y(3.2)]);
-          p.line("rgba(96,44,26,0.30)", 0.18, [s * 2.2, y(9.2)], [s * 3.6, y(8.8)], [s * 4.7, y(9.5)]);
-          for (const k of [0, 0.7]) p.line("rgba(96,44,26,0.26)", 0.16, [s * 5.3, y(10.6 - k)], [s * 6.6, y(10.9 - k * 1.8)]);
-        }
-        for (const v of [15.2, 16.3]) p.line("rgba(96,44,26,0.22)", 0.18, [-4, y(v)], [0, y(v + 0.25)], [4, y(v)]);
-      }
-    });
-    bare(p, () => {
-      for (const s of [-1, 1]) {
-        const at = (u: number, v: number): Point => [s * (3.25 + u), y(10.55 + v + u * slant)];
-        const [wide, high] = [young ? 1.5 : 1.42, eye * (young ? 1.25 : 1)];
-        // The white, the iris behind the lids, and a spark.
-        const lids: Point[] = [at(-wide, -0.12), at(-wide * 0.5, high * 0.8), at(0.1, high), at(wide * 0.6, high * 0.74), at(wide, 0.05), at(wide * 0.5, -high * 0.55), at(-0.1, -high * 0.68), at(-wide * 0.6, -high * 0.5)];
-        p.shape("#ece7e2", ...lids);
-        p.c.save();
-        p.c.beginPath();
-        for (const [u, v] of lids) p.c.lineTo(u, -v);
-        p.c.clip();
-        p.oval(...at(0, 0.03), 0.66, 0.66, "#2a1a12");
-        p.oval(...at(0, 0.03), 0.34, 0.34, "#060404");
-        p.oval(...at(-0.2 * s, 0.26), 0.17, 0.17, "#ffffff");
-        p.c.restore();
-        p.line("#1c1210", lashes ? 0.30 : 0.2, lids[0], lids[1], lids[2], lids[3], lids[4]);
-        if (lashes) p.line("#1c1210", 0.2, lids[4], at(wide + 0.32, 0.3));
-      }
-    });
-    p.over(() => {
-      for (const s of [-1, 1]) {
-        // The fold of the lid.
-        p.line("rgba(80,34,20,0.38)", 0.16, [s * 2, y(11.15)], [s * 3.3, y(11.5 + eye * 0.35)], [s * 4.6, y(11.25)]);
-        const color = old ? "rgba(98,90,86,0.75)" : "rgba(30,20,16,0.80)";
-        for (let i = 0; i < 9; i++) p.line(color, brow * (0.42 - i * 0.015), [s * (1.7 + i * 0.36), y(12.7 + Math.sin(i * 0.35) * 0.55)], [s * (2.2 + i * 0.36), y(12.95 + Math.sin(i * 0.35 + 0.3) * 0.55)]);
-      }
-    });
-    if (mask) {
-      bare(p, () => {
-        p.shape(mask, [-7.4, y(8.4)], [-3, y(8.7)], [0, y(9.3)], [3, y(8.7)], [7.4, y(8.4)], [7.2, y(1.6)], [3.4, y(-0.6)], [0, y(-1)], [-3.4, y(-0.6)], [-7.2, y(1.6)]);
-        for (const s of [-1, 1]) { p.line(mask, 0.3, [s * 7.2, y(8)], [s * 12.4, y(9.6)]); p.line(mask, 0.3, [s * 7, y(2)], [s * 12.4, y(7)]); }
-      });
-      p.over(() => { for (const v of [2.6, 4.4, 6.2]) { p.line(dark(0.14), 0.3, [-7, y(v)], [0, y(v + 0.35)], [7, y(v)]); p.line(light(0.3), 0.25, [-7, y(v - 0.35)], [0, y(v)], [7, y(v - 0.35)]); } p.line(dark(0.16), 0.3, [-7.4, y(8.4)], [-3, y(8.7)], [0, y(9.3)], [3, y(8.7)], [7.4, y(8.4)]); });
-    } else
-      p.over(() => {
-        // Lips: the upper one darker, a thin line between them.
-        p.shape(lips, [-2.5, y(3.9 + smile * 0.5)], [-0.9, y(4.55)], [0, y(4.35)], [0.9, y(4.55)], [2.5, y(3.9 + smile * 0.5)], [0, y(3.8)]);
-        p.shape(lips, [-2.2, y(3.85 + smile * 0.4)], [0, y(3.7)], [2.2, y(3.85 + smile * 0.4)], [1, y(3.05)], [0, y(2.95)], [-1, y(3.05)]);
-        p.line("rgba(74,20,16,0.66)", 0.17, [-2.6, y(3.9 + smile * 0.6)], [-1.2, y(3.82)], [0, y(3.76)], [1.2, y(3.82)], [2.6, y(3.9 + smile * 0.6)]);
-        p.oval(0, y(3.4), 0.9, 0.2, light(0.18));
-      });
-    if (glasses)
-      bare(p, () => {
-        for (const s of [-1, 1]) {
-          p.c.strokeStyle = glasses;
-          const path: Point[] = [[1, 11.7], [5.6, 11.9], [5.7, 9.6], [4.6, 8.7], [2, 8.7], [1, 9.8], [1, 11.7]];
-          p.line(glasses, 0.34, ...path.map(([u, v]): Point => [s * u, y(v)]));
-          p.line(glasses, 0.34, [s * 5.6, y(11.4)], [s * 13, y(11)]);
-          p.over(() => p.shape(light(0.12), [s * 1.4, y(11.5)], [s * 3.4, y(11.6)], [s * 2, y(9)], [s * 1.4, y(9.4)]));
-        }
-        p.line(glasses, 0.34, [-1, y(11)], [1, y(11)]);
-      });
-  },
-});
-const MASK = "#eef1f3";
-/** Faces of men, women, older people and children. */
+const usual: Features = { eye: 0.46, slant: 0.08, fold: 0.6, nose: 1, wide: 1, lips: 1, smile: 0.15, cheeks: 0, bones: 1, jaw: 1, age: 0, brow: 1, beard: 0.25, rouge: 0, lashes: 0 };
+const hers: Features = { ...usual, eye: 0.54, slant: 0.09, fold: 0.9, nose: 0.84, wide: 0.86, lips: 1.1, cheeks: 0.25, bones: 0.45, jaw: 0.93, brow: 0.62, beard: 0, rouge: 0.55, lashes: 0.9 };
+const small: Features = { ...usual, child: true, eye: 0.56, nose: 0.6, wide: 0.85, cheeks: 1.2, bones: 0.15, jaw: 0.95, fold: 0.5, brow: 0.45, beard: 0, smile: 0.4 };
+const aged: Features = { ...usual, eye: 0.36, slant: -0.05, fold: 0.7, nose: 1.05, wide: 1.12, lips: 0.75, cheeks: -0.5, age: 1, brow: 0.8, beard: 0.3, smile: 0.3 };
+let seed = 40;
+const faces = (own: Features, ...all: Partial<Features>[]): Face[] =>
+  all.map((other) => {
+    const features = { ...own, ...other };
+    return { features, piece: facePiece(features, (seed += 7)) };
+  });
+const [WHITE, BLACK, PINK] = [[0.74, 0.76, 0.78], [0.026, 0.027, 0.032], [0.72, 0.58, 0.56]] as const;
+/** Faces of men, women, older people and children. Those with a mask come last. */
 export const FACES = {
-  man: [face({}), face({ eye: 0.42, brow: 0.7, beard: 0.16 }), face({ glasses: "#17181b", eye: 0.46 }), face({ mask: MASK, brow: 0.65 }), face({ beard: 0.28, eye: 0.44, brow: 0.75 }), face({ slant: 0.05, smile: 0.7, brow: 0.6 }), face({ mask: "#23252b", eye: 0.48 })],
-  woman: [face({ lashes: true, eye: 0.6, lips: "rgba(190,58,62,0.62)", brow: 0.4 }), face({ lashes: true, eye: 0.62, lips: "rgba(206,86,84,0.5)", brow: 0.38, smile: 0.7 }), face({ lashes: true, mask: MASK, eye: 0.58, brow: 0.4 }), face({ lashes: true, eye: 0.55, glasses: "#6b4a30", lips: "rgba(186,70,66,0.5)", brow: 0.4 }), face({ lashes: true, eye: 0.56, mask: "#f3dfe2", brow: 0.38 })],
-  old: [face({ old: true, eye: 0.36, slant: -0.06, brow: 0.6, smile: 0.5 }), face({ old: true, eye: 0.38, slant: -0.04, glasses: "#8a8f94", brow: 0.5 }), face({ old: true, eye: 0.36, mask: MASK, slant: -0.05 })],
-  child: [face({ young: true, eye: 0.66, brow: 0.34, smile: 0.7 }), face({ young: true, eye: 0.62, brow: 0.36, smile: 0.4 })],
-};
+  man: faces(usual, {}, { eye: 0.42, slant: 0.11, fold: 0.1, nose: 1.06, wide: 0.95, bones: 1.3, brow: 1.2, beard: 0.45, jaw: 1.02, cheeks: -0.4 }, { eye: 0.5, slant: 0.04, fold: 1, nose: 0.95, wide: 1.06, lips: 1.15, smile: 0.6, cheeks: 0.4, beard: 0.15, brow: 0.9 }, { eye: 0.4, slant: 0.14, fold: 0, wide: 1.1, nose: 0.9, cheeks: 0.7, jaw: 1.05, brow: 1.1, beard: 0.5, lips: 0.9 }, { age: 0.45, fold: 0.8, beard: 0.4, cheeks: 0.2, nose: 1.05, bones: 1.15 }, { mask: WHITE, brow: 1.1 }, { mask: BLACK, eye: 0.43, slant: 0.12, fold: 0.2 }),
+  woman: faces(hers, {}, { eye: 0.5, fold: 0.2, slant: 0.13, rouge: 0.8, smile: 0.4, jaw: 0.9 }, { eye: 0.58, fold: 1.1, slant: 0.05, lips: 1.2, rouge: 0.35, smile: 0.6, cheeks: 0.5, brow: 0.7 }, { age: 0.4, rouge: 0.6, eye: 0.48, jaw: 0.95 }, { eye: 0.52, rouge: 0.15, lashes: 0.5, cheeks: 0.6, wide: 0.95, jaw: 0.96 }, { mask: WHITE }, { mask: PINK, eye: 0.5, fold: 0.3, slant: 0.12 }),
+  oldMan: faces(aged, {}, { eye: 0.4, cheeks: 0.2, nose: 0.98, beard: 0.15, smile: 0.7 }, { mask: WHITE }),
+  oldWoman: faces(aged, { jaw: 0.94, nose: 0.88, wide: 1, rouge: 0.3, brow: 0.45, beard: 0, bones: 0.5 }, { jaw: 0.95, nose: 0.85, wide: 1, rouge: 0.15, brow: 0.4, beard: 0, bones: 0.5, cheeks: 0.3, smile: 0.8 }),
+  child: faces(small, {}, { eye: 0.5, slant: 0.12, fold: 0.1, smile: 0.7 }, { eye: 0.6, fold: 0.9, cheeks: 0.9 }),
+} satisfies Record<string, Face[]>;
 export type FaceKind = keyof typeof FACES;
 
 /** Strands from the crown down. The way around is that of the head. */
@@ -560,6 +463,28 @@ export const HAIR: Piece = {
   },
 };
 
+/** Four single locks beside each other, from the tip at y = 0 up to where they grow. */
+export const LOCK = { wide: 4.6, long: 26 } as const;
+export const LOCKS: Piece = {
+  x: 0, y: 0, w: 4 * LOCK.wide, h: LOCK.long, fine: 2.8,
+  paint: (p) => {
+    p.mark = Mark.tint;
+    p.c.lineCap = "round";
+    for (let k = 0; k < 4; k++) {
+      const mid = (k + 0.5) * LOCK.wide;
+      for (let i = 0; i < 130; i++) {
+        // Strands run together at the tip, and each ends where it likes.
+        const x = p.between(-1, 1);
+        const end = 0.4 + 7 * p.r() ** 2 + 5 * Math.abs(x) ** 3;
+        const [bent, k0] = [p.between(-0.25, 0.25), p.between(0.62, 1.25) * (i < 60 ? 0.8 : 1)];
+        const at = (y: number): Point => [mid + x * (0.55 + 1.5 * Math.min(1, y / 12)) + bent * Math.sin(y * 0.3 + k), y];
+        for (const [from, to, dim] of [[end, 11, 1.08], [11, 19, 0.95], [19, LOCK.long + 1, 0.72]] as const) if (to > from) p.line(tint(k0 * dim), p.between(0.1, 0.3) * (from === end ? 0.75 : 1.2), at(from), at((from + to) / 2), at(to + 0.1));
+      }
+    }
+    p.c.lineCap = "butt";
+  },
+};
+
 // ---- Things that people carry ----------------------------------------------------------------------
 
 export const BAGS = {
@@ -572,18 +497,7 @@ export const BAGS = {
 export type Bag = keyof typeof BAGS;
 
 /** One of eight pieces of an umbrella: the tip at the top, the edge at y = 0. */
-export const UMBRELLAS: Record<"cloth" | "clear", Piece> = {
-  cloth: { x: -24, y: 0, w: 48, h: 60, fine: 0.7, paint: (p) => { cloth(p, -25, -1, 50, 62); p.over(() => { p.fade(-24, 0, 48, 60, [light(0.08), dark(0.1)]); for (const s of [-1, 1]) p.line(dark(0.5), 0.6, [0, 60], [s * 23.6, 0]); }); } },
-  // Clear plastic: only its ribs, its edge and a few gleams can be seen.
-  clear: { x: -24, y: 0, w: 48, h: 60, fine: 0.9, paint: (p) => {
-    p.mark = Mark.bare;
-    for (const s of [-1, 1]) p.line("#dfe5e8", 1.5, [0, 60], [s * 23.4, 0]);
-    p.box(-25, 0, 50, 2, "#eef3f5");
-    p.line("#f6fafb", 1.3, [-9, 8], [-3.4, 42]);
-    p.line("#f6fafb", 0.9, [-5.6, 6], [-1.6, 36]);
-    p.line("#f6fafb", 0.8, [12, 6], [7.4, 26]);
-  } },
-};
+export const UMBRELLA: Piece = { x: -24, y: 0, w: 48, h: 60, fine: 0.7, paint: (p) => { cloth(p, -25, -1, 50, 62); p.over(() => { p.fade(-24, 0, 48, 60, [light(0.08), dark(0.1)]); for (const s of [-1, 1]) p.line(dark(0.5), 0.6, [0, 60], [s * 23.6, 0]); }); } };
 
 /** A hand that hangs down: the front is the side of the thumb. Lines part the fingers. */
 export const HAND: Piece = {

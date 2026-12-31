@@ -724,6 +724,18 @@ export function stoneStreets([x, y]: Point): "slabs" | "tiles" | undefined {
   return STONE_STREETS.find(([a, b, radius]) => Math.hypot((lon - a) * 111_320 * Math.cos((lat * Math.PI) / 180), (lat - b) * 110_950) < radius)?.[3];
 }
 
+/** Streets that are closed to cars: stone lanes of old quarters, and the grounds of the temple. */
+export function isStone(road: Road): boolean {
+  if (road.width < 9 && stoneStreets(road.points[0])) return true;
+  const [x, y] = road.points[Math.floor(road.points.length / 2)];
+  return stones.some(({ corners }) =>
+    corners.reduce((odd, [ax, ay], i) => {
+      const [bx, by] = corners[(i + 1) % corners.length];
+      return ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax ? !odd : odd;
+    }, false),
+  );
+}
+
 /** Stripes across the middle of a junction, in metres east and north of a point in it. */
 interface Band {
   from: Point;

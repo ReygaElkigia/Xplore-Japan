@@ -90,7 +90,7 @@ const tiles = (w: number, h: number, colors: string[], joint: string, offset = 0
 const swatches = {
   asphalt: swatch(1, "#4c4c4e", (c, r) => {
     blobs(["#48484a", "#515153", "#4a4a4c"], 60, 34)(c, r);
-    blobs(["#5a5a5c", "#404042", "#646466"], 5000, 0.9)(c, r);
+    blobs(["#525254", "#464648", "#555557"], 5000, 0.9)(c, r);
   }),
   plaza: swatch(2, "#a59d90", (c, r) => {
     // Concrete in large fields, with stains.

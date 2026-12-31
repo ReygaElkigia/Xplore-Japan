@@ -1,4 +1,4 @@
-import { Axis, BoundingSphere, Cartesian3, type CustomShader, Matrix4, Model, PixelDatatype, PixelFormat, Sampler, type Scene, Texture, TextureMagnificationFilter, TextureMinificationFilter, Transforms } from "cesium";
+import { Axis, BoundingSphere, Cartesian3, type CustomShader, Matrix4, Model, PixelDatatype, PixelFormat, Sampler, type Scene, ShadowMode, Texture, TextureMagnificationFilter, TextureMinificationFilter, Transforms } from "cesium";
 import type { Span } from "./mesh";
 import { drawOnly, joined, type View } from "./parts";
 import { OWN_LIGHT } from "./shaders";
@@ -15,13 +15,12 @@ const STEP = 64;
  */
 export class Movers {
   readonly values: Float32Array;
-  private model?: Model;
+  private readonly models: Model[] = [];
   private readonly texture: Texture;
   private readonly home = new Matrix4();
   private readonly from = new Cartesian3();
   private readonly there: boolean[] = [];
   private readonly ball = new BoundingSphere();
-  private spans: Shell["spans"] = [];
   private balls: [up: number, radius: number][] = [];
 
   constructor(
@@ -42,13 +41,21 @@ export class Movers {
 
   /** `balls` are around each thing: how high the middle is, and how far it is from there to the edge. */
   async build(shell: Shell, customShader: CustomShader, balls: [up: number, radius: number][]): Promise<void> {
-    this.spans = shell.spans;
     this.balls = balls;
+    await this.load(shell, customShader, () => true);
+  }
+  /** Something clear that moves with those that have it at the moment. */
+  async cover(shell: Shell, customShader: CustomShader, has: (slot: number) => boolean): Promise<void> {
+    await this.load(shell, customShader, has, ShadowMode.DISABLED);
+  }
+
+  private async load(shell: Shell, customShader: CustomShader, has: (slot: number) => boolean, shadows = ShadowMode.ENABLED): Promise<void> {
+    const { spans } = shell;
     const url = URL.createObjectURL(shell.toFile(REACH, 60));
     try {
-      const model = await Model.fromGltfAsync({ url, customShader, upAxis: Axis.Z, forwardAxis: Axis.X, allowPicking: false, show: false, ...OWN_LIGHT });
-      this.model = this.scene.primitives.add(model) as Model;
-      drawOnly(model, (view) => this.seen(view));
+      const model = await Model.fromGltfAsync({ url, customShader, shadows, upAxis: Axis.Z, forwardAxis: Axis.X, allowPicking: false, show: false, ...OWN_LIGHT });
+      this.models.push(this.scene.primitives.add(model) as Model);
+      drawOnly(model, (view) => this.seen(view, model, spans, has));
       await new Promise<void>((done, fail) => {
         model.readyEvent.addEventListener(() => done());
         model.errorEvent.addEventListener((err: unknown) => fail(err));
@@ -59,16 +66,16 @@ export class Movers {
   }
 
   get ready(): boolean {
-    return !!this.model?.ready;
+    return !!this.models[0]?.ready;
   }
   set show(on: boolean) {
-    if (this.model) this.model.show = on;
+    for (const model of this.models) model.show = on;
   }
   get show(): boolean {
-    return !!this.model?.show;
+    return !!this.models[0]?.show;
   }
   destroy(): void {
-    if (this.model) this.scene.primitives.remove(this.model);
+    for (const model of this.models) this.scene.primitives.remove(model);
     if (shared[this.key] === this.texture) shared[this.key] = undefined;
     this.texture.destroy();
   }
@@ -95,29 +102,29 @@ export class Movers {
   }
 
   /** Those that are there and can be seen. From afar and for shadows in the distance the coarse shapes do. */
-  private seen({ map, shows }: View): Span[] {
+  private seen({ map, shows }: View, { modelMatrix }: Model, spans: Shell["spans"], has: (slot: number) => boolean): Span[] {
     const { ball, values } = this;
     const eye = this.scene.camera.positionWC;
     const found: Span[] = [];
     for (let slot = 0; slot < this.count; slot++) {
-      if (!this.there[slot]) continue;
+      if (!this.there[slot] || !has(slot)) continue;
       const at = slot * this.texels * 4;
       const [up, radius] = this.balls[slot];
-      Matrix4.multiplyByPoint(this.model!.modelMatrix, Cartesian3.fromElements(values[at], values[at + 1], values[at + 2] + up, ball.center), ball.center);
+      Matrix4.multiplyByPoint(modelMatrix, Cartesian3.fromElements(values[at], values[at + 1], values[at + 2] + up, ball.center), ball.center);
       ball.radius = radius;
       if (!shows(ball)) continue;
       const rough = map === undefined ? Cartesian3.distance(ball.center, eye) > this.far : map > 1;
-      found.push(this.spans[slot][rough ? 1 : 0]);
+      found.push(spans[slot][rough ? 1 : 0]);
     }
     return joined(found);
   }
 
   /** To be called before `put` in every frame. Numbers near zero are exact, so places count from near the player. */
   follow({ x, y, z }: { x: number; y: number; z: number }): void {
-    const { model, from, home } = this;
-    if (!model || Math.hypot(x - from.x, y - from.y) < STEP * 1.5) return;
+    const { models, from, home } = this;
+    if (!models.length || Math.hypot(x - from.x, y - from.y) < STEP * 1.5) return;
     Cartesian3.fromElements(Math.round(x / STEP) * STEP, Math.round(y / STEP) * STEP, Math.round(z / 8) * 8, from);
-    Matrix4.multiplyByTranslation(home, from, model.modelMatrix);
+    for (const model of models) Matrix4.multiplyByTranslation(home, from, model.modelMatrix);
   }
 
   send(): void {

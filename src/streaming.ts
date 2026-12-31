@@ -1,10 +1,24 @@
-import { BoundingSphere, Cartesian3, type Cesium3DTile, Cesium3DTileColorBlendMode, type Cesium3DTileFeature, Cesium3DTileset, CullingVolume, type Scene } from "cesium";
-import { ownData } from "./map-data";
+import {
+  BoundingSphere,
+  Cartesian3,
+  Cartographic,
+  type Cesium3DTile,
+  Cesium3DTileColorBlendMode,
+  type Cesium3DTileFeature,
+  Cesium3DTileset,
+  Math as CesiumMath,
+  CullingVolume,
+  type Model,
+  type Scene,
+} from "cesium";
+import { PER_WALL, type Walls } from "./footprints";
+import { metresPerDegree, ownData } from "./map-data";
 import { OWN_LIGHT, shaderFor } from "./shaders";
 import type { Thing } from "./solid";
 import { kioskNames } from "./survey";
-import { measureParts } from "./triangles";
+import { measureParts, ownersOf } from "./triangles";
 import { describeBuilding } from "./uses";
+import { type ModelWalls, wallsOf } from "./walls";
 
 /** `base` is the simple version of every building; `bldg` the detailed version of some, `brid` bridges and `frn` the walls of castles. */
 export type TilesetKind = "base" | "bldg" | "brid" | "frn";
@@ -48,7 +62,19 @@ function distanceTo([w, s, e, n]: TilesetInfo["bbox"], lon: number, lat: number)
   return Math.hypot(dx, dy);
 }
 
+/** Metres from a point to a tile. The sphere around it reaches much further than what it holds. */
+function awayFrom({ boundingVolume: { rectangle } }: Cesium3DTile, lon: number, lat: number): number {
+  const { west, south, east, north } = rectangle;
+  return distanceTo([west, south, east, north].map((angle) => CesiumMath.toDegrees(angle)) as TilesetInfo["bbox"], lon, lat);
+}
+
 type Found = [string, Cesium3DTileFeature][];
+
+/** A tile that is there, as others see it. */
+interface Piece extends Thing {
+  kind: TilesetKind;
+  tile: Cesium3DTile;
+}
 
 /**
  * Hides the simple version of a building while its detailed version is drawn.
@@ -80,6 +106,11 @@ class DuplicateFilter {
   forget(tileset: Cesium3DTileset, kind: "base" | "bldg"): void {
     for (const tile of [...(this.tiles.get(tileset)?.keys() ?? [])]) this.remove(tileset, tile, kind);
     this.tiles.delete(tileset);
+  }
+
+  /** All buildings of a tile, without those that are never shown. */
+  inside(tile: Cesium3DTile): Found {
+    return [...this.tiles.values()].flatMap((tiles) => tiles.get(tile) ?? []);
   }
 
   /** Hides what a model replaces among things that are not buildings. */
@@ -164,6 +195,8 @@ export class CityStreamer {
   private readonly surroundings = new BoundingSphere();
   /** Until when no more tiles are measured. */
   private rest = 0;
+  /** What stands upright near the ground, for each part of a model. */
+  private readonly walls = new WeakMap<Model, Map<object, ModelWalls>>();
   /** How far the player can see, in metres. Nothing beyond is loaded. */
   range = 240;
 
@@ -206,31 +239,53 @@ export class CityStreamer {
 
   /** The finest version of everything that is loaded within so many metres of a spot. */
   around(at: Cartesian3, metres: number): Thing[] {
-    const found: Thing[] = [];
-    /** Adds what is there, and says whether that is all of it. */
-    const add = (tile: Cesium3DTile): boolean => {
-      const { center, radius } = tile.boundingSphere;
-      if (Cartesian3.distance(center, at) > radius + metres) return true;
+    const { longitude, latitude } = Cartographic.fromCartesian(at);
+    return this.gather(CesiumMath.toDegrees(longitude), CesiumMath.toDegrees(latitude), metres).found;
+  }
+  /** How many of the finest tiles within so many metres of a spot are not there. In the distance some never come. */
+  missing(lon: number, lat: number, metres: number): number {
+    return this.gather(lon, lat, metres, true).missing;
+  }
+  /** Nothing is on its way any more. */
+  get calm(): boolean {
+    return this.known && this.ready && this.pending === 0;
+  }
+  /** Where a coarse tile stands in for finer ones, `mixed` also gives those of them that are there. They come after it. */
+  private gather(lon: number, lat: number, metres: number, mixed = false): { found: Piece[]; missing: number } {
+    const found: Piece[] = [];
+    let finest = 0;
+    /** Adds what is there, and says whether something is there everywhere, if only a coarse version. */
+    const add = (tile: Cesium3DTile, kind: TilesetKind): boolean => {
+      if (awayFrom(tile, lon, lat) > metres) return true;
       const own = () => {
         const { content } = tile;
         const model = tile.contentReady ? content._model : undefined;
         if (!model?.ready) return false;
-        found.push({ model, hidden: content.featuresLength ? (owner) => !content.getFeature(owner).show : undefined });
+        found.push({ model, kind, tile, hidden: content.featuresLength ? (owner) => !content.getFeature(owner).show : undefined });
         return true;
       };
-      if (!tile.children.length) return own();
+      if (!tile.children.length) {
+        finest++;
+        return own();
+      }
       const before = found.length;
-      const all = tile.children.map(add).every(Boolean);
-      if (tile.refine !== REPLACE) return own() && all;
-      if (all) return true;
-      // Until all of the finer tiles are there, the coarse one stays.
+      const covered = tile.children.map((child) => add(child, kind)).every(Boolean);
+      if (tile.refine !== REPLACE) return own() && covered;
+      if (covered) return true;
+      // Until all of the finer tiles are there, the coarse one stays. It lacks most of the small buildings.
       const some = found.splice(before);
-      if (own()) return true;
-      found.push(...some);
-      return false;
+      const there = own();
+      if (mixed || !there) found.push(...some);
+      return there;
     };
-    for (const { tileset } of this.active.values()) if (tileset) add(tileset.root);
-    return found;
+    for (const { id, kind, bbox } of this.catalog) {
+      if (this.failed.has(id) || distanceTo(bbox, lon, lat) > metres) continue;
+      const tileset = this.active.get(id)?.tileset;
+      if (tileset) add(tileset.root, kind);
+      // Nobody knows yet how many it has.
+      else finest += 1_000;
+    }
+    return { found, missing: finest - found.filter(({ tile }) => !tile.children.length).length };
   }
 
   update(lon: number, lat: number): void {
@@ -256,13 +311,12 @@ export class CityStreamer {
    * Also loads what is behind and beside the player, so that turning around
    * never shows a half-built street.
    */
-  lookAround(on: boolean): void {
+  lookAround(): void {
     const { scene } = this;
     const { camera } = scene;
     // Cesium has a pass that loads tiles for where a camera flight will end. It
     // takes any volume, so it gets everything around the player.
-    camera.canPreloadFlight = () => on;
-    if (!on) return;
+    camera.canPreloadFlight = () => true;
     scene.preloadFlightCamera = camera;
     this.surroundings.center = camera.positionWC;
     this.surroundings.radius = this.range;
@@ -327,7 +381,58 @@ export class CityStreamer {
   /** Called every frame for each tile on screen. Has to wait for the graphics chip, so it takes turns with the rest. */
   private measure({ content: { _model } }: Cesium3DTile): void {
     const now = performance.now();
-    if (_model && now > this.rest && measureParts(_model)) this.rest = performance.now() + 3 * (performance.now() - now);
+    if (_model && now > this.rest && this.look(_model)) this.rest = performance.now() + 3 * (performance.now() - now);
+  }
+  private look(model: Model): boolean {
+    return measureParts(model, (primitive, { points, corners, count }, matrix) => {
+      const walls = wallsOf(points, corners, matrix, ownersOf(primitive, model, count));
+      if (!this.walls.has(model)) this.walls.set(model, new Map());
+      if (walls) this.walls.get(model)!.set(primitive, walls);
+    });
+  }
+
+  /**
+   * The walls of the city near the ground, as far as `metres` east, north, west and south of a spot. For each
+   * triangle there are `PER_WALL` numbers, in metres east and north of `from` and in metres of height.
+   */
+  wallsAround(lon: number, lat: number, metres: number, from = { lon, lat }): Walls {
+    const [perLon, perLat] = metresPerDegree(from.lat);
+    const [u, v] = [(lon - from.lon) * perLon, (lat - from.lat) * perLat];
+    let found = new Float32Array(PER_WALL << 12);
+    let size = 0;
+    let part = 0;
+    const { found: pieces } = this.gather(lon, lat, metres * 1.42, true);
+    // Many buildings are there more than once. The detailed version counts, and that in the finest tile.
+    const known = new Set<string>();
+    const twice = new Set<Cesium3DTileFeature>();
+    for (const { tile } of [...pieces.filter(({ kind }) => kind === "base"), ...pieces.filter(({ kind }) => kind === "bldg")].reverse()) {
+      const inside = this.duplicates.inside(tile);
+      for (const [id, feature] of inside) if (known.has(id)) twice.add(feature);
+      for (const [id] of inside) known.add(id);
+    }
+    for (const { model, hidden, tile } of pieces) {
+      if (!this.walls.has(model)) this.look(model);
+      for (const { lon: east, lat: north, corners, owners, reach } of this.walls.get(model)?.values() ?? []) {
+        part++;
+        const [x, y] = [(east - from.lon) * perLon - u, (north - from.lat) * perLat - v];
+        if (Math.abs(x) > metres + reach || Math.abs(y) > metres + reach) continue;
+        for (let i = 0; i < corners.length; i += 9) {
+          const [a, b, c, d, e, f] = [corners[i] + x, corners[i + 1] + y, corners[i + 3] + x, corners[i + 4] + y, corners[i + 6] + x, corners[i + 7] + y];
+          if (Math.min(a, c, e) > metres || Math.max(a, c, e) < -metres || Math.min(b, d, f) > metres || Math.max(b, d, f) < -metres) continue;
+          const owner = owners?.[i / 9] ?? 0;
+          if (owners && hidden && (hidden(owner) || twice.has(tile.content.getFeature(owner)))) continue;
+          if (size + PER_WALL > found.length) {
+            const more = new Float32Array(found.length * 2);
+            more.set(found);
+            found = more;
+          }
+          // No two buildings have the same number, as long as a tile has no more than four thousand.
+          found.set([a + u, b + v, corners[i + 2], c + u, d + v, corners[i + 5], e + u, f + v, corners[i + 8], (part % 4096) * 4096 + owner], size);
+          size += PER_WALL;
+        }
+      }
+    }
+    return found.slice(0, size);
   }
 
   private unload(id: string): void {

@@ -1,4 +1,4 @@
-import { LAMPLIGHT } from "./shaders";
+import { LAMPLIGHT, SHEEN } from "./shaders";
 
 /**
  * Clouds of noise come from a picture. To work them out takes longer for each pixel, and above all
@@ -18,6 +18,7 @@ export const WALKED = /* glsl */ `
 float skyShare = 1.0;
 ${NOISE}
 ${LAMPLIGHT}
+${SHEEN}
 // Asphalt is small stones in tar, light and dark ones. Other ground has finer grains.
 // Gives how they lean to the east and north, and how much lighter or darker they are.
 vec3 grains(vec2 p, float asphalt) {
@@ -29,15 +30,33 @@ vec3 grains(vec2 p, float asphalt) {
   vec2 slope = vec2(0.0);
   float near = 1.0 - smoothstep(0.0035, 0.0125, foot), close = 1.0 - smoothstep(0.0010, 0.0030, foot);
   if (near > 0.0) {
-    vec2 q = p * mix(70.0, 95.0, asphalt), at = floor(q), f = fract(q) - 0.5;
-    float pick = hash2(at);
-    vec2 off = f - 0.35 * (vec2(fract(pick * 17.0), fract(pick * 41.0)) - 0.5);
-    float stone = smoothstep(0.46, 0.20, length(off));
-    grain += ((pick - 0.42) * stone * 1.1 - (1.0 - stone) * 0.22) * near * mix(0.35, 0.85, asphalt);
+    // Every other row is shifted, and no stone has the size of the next one, or they would look like a print.
+    vec2 q = p * mix(70.0, 95.0, asphalt) + 0.8 * vec2(noise2(p * 31.0), noise2(p * 31.0 + 19.0));
+    q.x += 0.5 * mod(floor(q.y), 2.0);
+    vec2 at = floor(q), f = fract(q) - 0.5;
+    float pick = hash2(at), wide = 0.34 + 0.24 * fract(pick * 73.0);
+    vec2 off = f - 0.5 * (vec2(fract(pick * 17.0), fract(pick * 41.0)) - 0.5);
+    float stone = smoothstep(wide, wide * 0.45, length(off));
+    grain += ((pick - 0.42 + mix(0.1, 0.7, asphalt) * step(0.94, pick)) * stone * 1.1 - (1.0 - stone) * 0.22) * near * mix(0.5, 0.85, asphalt);
     slope = off * stone * near * mix(0.25, 0.9, asphalt);
     grain += (hash2(floor(p * 420.0)) - 0.5) * 0.35 * close;
   }
   return vec3(slope, grain);
+}
+
+// Dust, spills and the dirt of years, more of it along edges. side is how many metres one of them is away.
+float grime(vec2 p, float side) {
+  float cloud = noise2(p * 2.3) * 0.6 + noise2(p * 11.0) * 0.4;
+  float spill = noise2(p * 1.1 + 31.0) * 0.72 + noise2(p * 6.3) * 0.28;
+  return 0.75 * smoothstep(0.34, 0.0, side) * smoothstep(0.20, 0.80, cloud) + 0.30 * smoothstep(0.665, 0.70, spill) + 0.18 * smoothstep(0.30, 0.27, spill);
+}
+const vec3 DIRT = vec3(0.56, 0.52, 0.45);
+// Cracks in tar: how open they are, and how much of them somebody has filled. old goes from 0 to 1, and foot is the size of a pixel.
+vec2 cracks(vec2 p, float seed, float old, float foot) {
+  float field = noise2(p * 0.9 + 3.0) * 0.62 + noise2(p * 2.7) * 0.26 + noise2(p * 9.0) * 0.12;
+  float open = smoothstep(0.006 + foot, 0.0, abs(field - 0.52)) * smoothstep(0.88 - 0.34 * old, 0.96 - 0.34 * old, noise2(p * 0.17 + seed * 0.7));
+  float filled = smoothstep(0.030 + foot, 0.022, abs(field - 0.44)) * smoothstep(0.86, 0.93, noise2(p * 0.13 + seed * 1.3 + 40.0));
+  return vec2(open / (1.0 + foot * 90.0), filled);
 }
 
 // Light on the ground, with rain and snow. Low spots are where the rain gathers. The colour
@@ -76,10 +95,8 @@ vec4 walkedLight(vec3 color, vec2 p, vec3 eye, vec3 nEC, vec3 grain, float aspha
   vec3 soft = (dome * 0.86 + lampsAt(p, 0.0)) * (1.0 - 0.88 * below);
   vec3 shade = usedTo(color * soft);
   vec3 light = shade + color * czm_xSun * sun;
-  // Small stones and wet ground glint against a low sun.
-  float near = 1.0 - smoothstep(3.0, 13.0, length(eye));
-  float glint = pow(max(dot(reflect(normalize(eye), n), czm_lightDirectionEC), 0.0), mix(14.0, 120.0, max(wet, polish)));
-  light += czm_xSun * glint * (0.04 * near + 0.5 * wet + 0.35 * polish) * step(0.001, sun);
+  // Streets shine against a low sun, and wet ones most of all. Grass and earth hardly do.
+  light += czm_xSun * sheen(n, -normalize(eye), max(max(0.10 * hard, 0.85 * wet), polish)) * mix(0.12, 1.0, max(hard, wet)) * (1.0 - below) * (1.0 - snow);
   skyShare = pow(clamp(dot(shade, vec3(1.0)) / max(dot(light, vec3(1.0)), 1e-5), 0.0, 1.0), 0.4545);
   float shine = max(water, max(wet * 0.52, pool * 0.9)) * (1.0 - snow);
   return vec4(light, 1.0 - 0.5 * shine);

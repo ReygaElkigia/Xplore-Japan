@@ -1,9 +1,11 @@
 import { SIGNAL } from "./signals";
+import { IN_LEAF, NEEDLES } from "./street-sheet";
 
 /** Colours and patterns of our own models, by the numbers in `Stuff`. The sheet holds pictures and writing. */
 export const MODEL = /* glsl */ `
-${SIGNAL}float line(float x, float low, float high) {
-  float e = fwidth(x) * 0.75 + 0.001;
+${SIGNAL}${IN_LEAF}float line(float x, float low, float high) {
+  // Where a pattern begins again, x jumps from 1 to 0, but its way to the middle does not.
+  float e = fwidth(abs(x - 0.5)) * 0.75 + 0.001;
   return smoothstep(low - e, low + e, x) * (1.0 - smoothstep(high - e, high + e, x));
 }
 // 1 up close, 0 where a pattern of this size would only flicker.
@@ -159,6 +161,7 @@ vec3 model(FragmentInput fsInput, inout float gloss) {
       return c;
     }
     case 24: {
+      if (twigHidden(extra, s)) discard;
       // The clear parts are black, so the colour has to be divided by how much of it there is.
       vec4 t = texture(u_sheet, s);
       // Far away, twigs and spokes are finer than a pixel: then only some of them stay, more where they are dense.
@@ -178,22 +181,28 @@ vec3 model(FragmentInput fsInput, inout float gloss) {
       return c * pow(t.rgb / t.a, vec3(2.2));
     }
     case 25: {
-      float kind = floor(extra), own = fract(extra), leaves = 1.0, bloom = kind == 1.0 ? czm_xSeason.z : 0.0;
+      float kind = floor(extra), own = fract(extra), leaves = leavesOn(kind), bloom = kind == 1.0 ? czm_xSeason.z : 0.0;
       float falls = step(1.0, kind) * step(kind, 4.0);
-      if (falls > 0.0) leaves = max(czm_xSeason.x, bloom);
       // Leaves come and go in tufts.
       if (leaves < 0.99 && own * 0.7 + 0.3 * noise(p * 3.1) >= leaves) discard;
       leafy = 1.0;
       vec4 t = texture(u_sheet, bloom > own ? s + vec2(0.25, 0.0) : s);
       // Fewer gaps far away, where they get lost between the pixels.
       vec3 eye = fsInput.attributes.positionEC;
-      float far = length(eye), least = mix(0.5, 0.24, smoothstep(6.0, 45.0, far));
+      float far = length(eye), least = mix(0.5, own == 0.5 ? 0.34 : 0.24, smoothstep(6.0, 45.0, far));
       // Cards that are seen from the edge would look like streaks. Fronds and far cedars have no others behind them.
       if (own != 0.5) least += 0.9 * smoothstep(0.34, 0.12, abs(dot(normalize(cross(dFdx(eye), dFdy(eye))), eye)) / far);
       if (t.a < least) discard;
       float tone = t.r / t.a;
-      if (bloom > own) return vec3(0.68, 0.455, 0.51) * mix(0.55, 1.10, tone) * (0.80 + 0.34 * c.g / 0.25);
+      laden = smoothstep(0.25, 0.85, tone);
+      // Pale in front, and a deeper pink where the light has come through other petals.
+      if (bloom > own) return mix(vec3(0.38, 0.185, 0.235), vec3(0.82, 0.665, 0.695), smoothstep(0.34, 0.92, tone)) * (0.50 + 0.70 * c.g / 0.25);
       vec3 leaf = c;
+      // Cedars far away are made of layers: light at the tips of their branches, and dark below the next layer.
+      if (own == 0.5 && s.x < ${NEEDLES[2]}) {
+        laden = smoothstep(0.74, 0.12, (s.y - ${NEEDLES[1]}) / ${NEEDLES[3] - NEEDLES[1]});
+        leaf *= mix(0.30, 1.35, laden);
+      }
       if (kind == 2.0) leaf = mix(leaf, vec3(0.72, 0.44, 0.022), czm_xSeason.y);
       else if (kind == 3.0) leaf = mix(leaf, mix(vec3(0.42, 0.10, 0.018), vec3(0.55, 0.26, 0.03), fract(own * 7.0)), czm_xSeason.y);
       else if (kind == 1.0) leaf = mix(leaf, vec3(0.46, 0.12, 0.03), czm_xSeason.y);
@@ -361,6 +370,14 @@ vec3 model(FragmentInput fsInput, inout float gloss) {
       glowing = c * 1.5 * czm_xNight;
       glare = 0.30 * czm_xNight;
       return c * mix(1.7, 0.3, czm_xNight);
+    }
+    case 35: {
+      // Painted wood. The grain shows through the paint, which is worn off along a few cracks.
+      vec2 q = s + hash(floor(p.x * 0.7) + floor(p.y * 0.7) * 13.0) * 9.0;
+      float grain_ = 0.6 * noise(vec3(q.x * 42.0, q.y * 1.3, 1.0)) + 0.4 * noise(vec3(q.x * 110.0, q.y * 3.0, 5.0));
+      float crack = smoothstep(0.74, 0.90, noise(vec3(q.x * 24.0, q.y * 0.8, 9.0)));
+      gloss = 0.16;
+      return worn * mix(1.0, (0.84 + 0.30 * grain_) * (1.0 - 0.55 * crack), near(q.x * 42.0));
     }
     case 19: { gloss = 0.8; return c; }
     case 20: {

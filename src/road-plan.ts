@@ -2,13 +2,14 @@ import { type Arm, halfOf, kinksOn, latOf, lengthOf, lonOf, MAP, mapTile, metres
 import { type P2, type P3, type Region, toGlb } from "./mesh";
 import { randomAt, walkOf } from "./avenue";
 import { streetAt } from "./decks";
+import { groundAt } from "./relief";
 import { type Furnished, PARTS } from "./street-plan";
 import { type Painted, paintedNear } from "./survey";
 
 /** What a piece of street is. The numbers are read by the shader in road-paint.ts. */
 export const Floor = { Road: 0, Pavement: 1, Stone: 2, Kerb: 3, Junction: 4, Word: 5, Cover: 6, Corner: 7, Paint: 8, Wall: 9, Earth: 10 } as const;
 /** One square of streets, with its middle. */
-export type Paved = { file: Blob; /** Parts of it lie higher than the ground, and people have to climb there. */ raised?: boolean } & Pick<Furnished, "lon" | "lat" | "height">;
+export type Paved = { file: Blob; /** Parts of it lie higher than the ground, and have to carry people. */ raised?: boolean } & Pick<Furnished, "lon" | "lat" | "height">;
 /** What a road has, added up. For stone floors, the first one means tiles. */
 export const Has = { crossingAtStart: 1, crossingAtEnd: 2, stopAtStart: 4, stopAtEnd: 8, gutter: 16, lids: 32, bikes: 64, centre: 128, yellow: 256, sides: 512, surveyed: 1024 } as const;
 /** Height of the kerb stones and of the pavement behind them, in metres. */
@@ -16,6 +17,9 @@ const KERB = 0.15;
 export const PAVEMENT = 0.05;
 /** Width of a kerb stone. */
 const STONE = 0.17;
+/** Streets are no further than this from the ground they lie on, in metres, but are not cut into shorter pieces than these. */
+const BEND = 0.015;
+const SHORTEST = 1.2;
 
 /** Pictures on the sheet, as columns and rows of a grid of 8 by 8. See paintRoads. */
 const WORDS = { stop: [0, 1, 2], "20": [3, 6], "30": [4, 6], "40": [5, 6], ahead: [7], left: [8], right: [9], diamond: [10], bicycle: [11] } as const;
@@ -203,6 +207,53 @@ class Carpet {
     for (let i = 0; i < corners.length; i += 3) add(first[corners[i]], first[corners[i + 1]], first[corners[i + 2]]);
   }
 
+  /** A new corner halfway between two others. */
+  private half(a: number, b: number): number {
+    for (const list of [this.at, this.spots, this.kinds, this.sizes, this.more]) list.push((list[a * 2] + list[b * 2]) / 2, (list[a * 2 + 1] + list[b * 2 + 1]) / 2);
+    this.normals.push(...[0, 1, 2].map((k) => (this.normals[a * 3 + k] + this.normals[b * 3 + k]) / 2));
+    this.lies.push(this.lies[a] && this.lies[b]);
+    return this.lift.push((this.lift[a] + this.lift[b]) / 2) - 1;
+  }
+
+  /** Finds out how high each corner lies, and cuts triangles up where the ground below them bends, or it would come through. */
+  async fit(measure: (at: number[], lies: boolean[]) => Promise<Float32Array>): Promise<number[]> {
+    const heights = Array.from(await measure(this.at, this.lies));
+    const nameOf = (a: number, b: number) => Math.min(a, b) * 2 ** 26 + Math.max(a, b);
+    let open = this.corners.splice(0);
+    for (let turn = 0; turn < 3; turn++) {
+      const edges = new Map<number, [number, number]>();
+      open.forEach((a, i) => {
+        const b = open[i % 3 < 2 ? i + 1 : i - 2];
+        if (Math.hypot(this.at[a * 2] - this.at[b * 2], this.at[a * 2 + 1] - this.at[b * 2 + 1]) > SHORTEST) edges.set(nameOf(a, b), [a, b]);
+      });
+      const pairs = [...edges.values()];
+      // Three spots along each edge.
+      const shares = [0.5, 0.25, 0.75];
+      const between = (list: number[], a: number, b: number, t: number) => list[a] + (list[b] - list[a]) * t;
+      const ground = await measure(pairs.flatMap(([a, b]) => shares.flatMap((t) => [0, 1].map((k) => between(this.at, a * 2 + k, b * 2 + k, t)))), pairs.flatMap(([a, b]) => shares.map(() => this.lies[a] && this.lies[b])));
+      const [halves, first] = [new Map<number, number>(), heights.length];
+      pairs.forEach(([a, b], i) => {
+        if (!shares.some((t, k) => Math.abs(ground[i * 3 + k] - between(heights, a, b, t)) > BEND)) return;
+        halves.set(nameOf(a, b), this.half(a, b));
+        heights.push(ground[i * 3]);
+      });
+      const pieces: number[] = [];
+      for (let i = 0; i < open.length; i += 3) {
+        const ring = [0, 1, 2].flatMap((k) => {
+          const half = halves.get(nameOf(open[i + k], open[i + ((k + 1) % 3)]));
+          return half === undefined ? [open[i + k]] : [open[i + k], half];
+        });
+        // The pieces meet in one of the new corners.
+        const start = ring.findIndex((corner) => corner >= first);
+        if (start < 0) this.corners.push(...ring);
+        else for (let k = 1; k < ring.length - 1; k++) pieces.push(...[0, k, k + 1].map((n) => ring[(start + n) % ring.length]));
+      }
+      open = pieces;
+    }
+    for (const corner of open) this.corners.push(corner);
+    return heights;
+  }
+
   toFile(heights: ArrayLike<number>, middle: number): Blob {
     const points = new Float32Array(this.lift.length * 3);
     this.lift.forEach((lift, i) => {
@@ -331,12 +382,12 @@ export async function pave(px: number, py: number): Promise<Paved | null> {
   }
 
   if (!carpet.corners.length) return null;
-  const points = new Float64Array(carpet.at.length + 2);
-  points.set([lon, lat]);
-  for (let i = 0; i < carpet.at.length; i += 2) points.set([lon + carpet.at[i] / perLon, lat + carpet.at[i + 1] / perLat], i + 2);
-  const heights = await streetAt(points, (i) => i > 0 && carpet.lies[i - 1]);
-  if (Number.isNaN(heights[0])) return null;
-  return { file: carpet.toFile(heights.subarray(1), heights[0]), raised: carpet.raised, lon, lat, height: heights[0] };
+  const [height] = await streetAt(Float64Array.of(lon, lat));
+  if (Number.isNaN(height)) return null;
+  const inDegrees = (at: number[]) => Float64Array.from(at, (v, i) => (i % 2 ? lat + v / perLat : lon + v / perLon));
+  const heights = await carpet.fit((at, lies) => streetAt(inDegrees(at), (i) => lies[i]));
+  const [streets, ground] = await Promise.all([true, false].map((all) => groundAt(inDegrees(carpet.at), all)));
+  return { file: carpet.toFile(heights, height), raised: carpet.raised || streets.some((h, i) => h > ground[i] + 0.04), lon, lat, height };
 }
 
 /** The real markings around a square, in metres from its middle. */

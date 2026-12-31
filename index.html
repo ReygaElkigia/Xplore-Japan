@@ -11,47 +11,30 @@
       window.CESIUM_BASE_URL = new URL("./cesium/", document.baseURI).href;
     </script>
   </head>
-  <body data-mode="map">
+  <body data-mode="title">
     <main id="view" aria-label="3D view of Japan"></main>
-    <div id="markers" aria-label="Places on the map" role="group"></div>
 
-    <section id="panel" aria-label="Find a place">
-      <header class="sign">
-        <h1>Xplore Japan</h1>
-        <p>Pick a place, or click anywhere on the map, and start walking.</p>
+    <section id="title" aria-labelledby="game-name">
+      <div id="backdrop"></div>
+      <header>
+        <h1 id="game-name">Xplore Japan</h1>
+        <p>Walk through Japan on foot.</p>
       </header>
-      <div class="filters">
-        <label class="search">
-          <span class="visually-hidden">Search places</span>
-          <input id="search" type="search" placeholder="Search a place or city" autocomplete="off" />
-        </label>
-        <div class="selects">
-          <label>City <select id="city"></select></label>
-          <label>Type <select id="category"></select></label>
-          <label>Best in <select id="season"></select></label>
-        </div>
-      </div>
-      <p id="count" role="status"></p>
-      <ul id="list"></ul>
-      <div id="empty" hidden>
-        <p>No places match these filters.</p>
-        <button type="button" id="clear" class="button">Clear filters</button>
-      </div>
+      <nav class="sign menu" aria-label="Main menu">
+        <button type="button" id="play" class="first">
+          <span>Play</span><span lang="ja" aria-hidden="true">はじめる</span>
+          <small id="play-where"></small>
+        </button>
+        <button type="button" class="open-map"><span>Fast travel</span><span lang="ja" aria-hidden="true">行き先を選ぶ</span></button>
+        <button type="button" class="open-settings"><span>Settings</span><span lang="ja" aria-hidden="true">設定</span></button>
+        <button type="button" class="open-controls"><span>Controls</span><span lang="ja" aria-hidden="true">操作方法</span></button>
+        <button type="button" class="open-sources"><span>Credits</span><span lang="ja" aria-hidden="true">クレジット</span></button>
+      </nav>
+      <p id="title-note"></p>
     </section>
 
-    <button type="button" id="map-settings" class="button white open-settings">Settings</button>
-    <div id="zoom">
-      <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
-      <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
-    </div>
-
-    <div id="drop" role="dialog" aria-label="Walk from this point" hidden>
-      <p id="drop-detail"></p>
-      <button type="button" id="drop-go" class="button">Walk here</button>
-    </div>
-
     <div id="hud">
-      <div class="sign place-sign">
+      <div id="place-sign" class="sign">
         <h2 id="place-name"></h2>
         <p id="place-ja" lang="ja"></p>
         <p id="place-about"></p>
@@ -59,19 +42,21 @@
       <div id="corner">
         <p id="clock"></p>
         <p id="fps" hidden></p>
-        <button type="button" class="button white open-settings">Settings</button>
-        <button type="button" id="leave" class="button">Back to map</button>
+        <button type="button" class="icon open-map" aria-label="Map" title="Map (M)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.2 9 4l6 2.2L21 4v13.8L15 20l-6-2.2L3 20zM9 4v13.8M15 6.2V20" /></svg>
+          <kbd>M</kbd>
+        </button>
+        <button type="button" id="open-pause" class="icon" aria-label="Menu" title="Menu (Esc)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+          <kbd>Esc</kbd>
+        </button>
       </div>
       <p id="notice" role="status" hidden></p>
-      <figure id="minimap">
-        <canvas width="360" height="360" role="img" aria-label="Map of the streets around you"></canvas>
-        <figcaption id="compass"></figcaption>
-      </figure>
       <p id="keys">
         <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk
-        <kbd>Shift</kbd> run <kbd>Space</kbd> jump <kbd>O</kbd> settings
-        <span>Drag to look, or click to use the mouse</span>
+        <kbd>Shift</kbd> run <kbd>Space</kbd> jump <kbd>M</kbd> map
       </p>
+      <p id="hint" role="status" hidden></p>
       <div id="stick" aria-hidden="true"><span></span></div>
     </div>
 
@@ -84,11 +69,71 @@
       </div>
       <div class="actions">
         <button type="button" id="loading-start" class="button" hidden>Start now</button>
-        <button type="button" id="loading-cancel" class="button quiet">Cancel</button>
+        <button type="button" id="loading-back" class="button quiet">Back to menu</button>
       </div>
     </div>
 
-    <dialog id="settings" aria-labelledby="settings-title">
+    <dialog id="pause" aria-labelledby="pause-title">
+      <h2 id="pause-title">Paused</h2>
+      <p id="pause-where"></p>
+      <nav class="sign menu" aria-label="Menu">
+        <button type="button" id="resume" class="first"><span>Resume</span><span lang="ja" aria-hidden="true">再開</span></button>
+        <button type="button" class="open-map"><span>Fast travel</span><span lang="ja" aria-hidden="true">行き先を選ぶ</span></button>
+        <button type="button" class="open-settings"><span>Settings</span><span lang="ja" aria-hidden="true">設定</span></button>
+        <button type="button" class="open-controls"><span>Controls</span><span lang="ja" aria-hidden="true">操作方法</span></button>
+        <button type="button" id="leave"><span>Main menu</span><span lang="ja" aria-hidden="true">メインメニュー</span></button>
+      </nav>
+    </dialog>
+
+    <dialog id="map" aria-labelledby="map-title">
+      <section id="panel">
+        <header class="sign">
+          <h2 id="map-title">Fast travel</h2>
+          <p>Pick a place, or click any spot on the map.</p>
+        </header>
+        <div class="filters">
+          <label class="search">
+            <span class="visually-hidden">Search places</span>
+            <input id="search" type="search" placeholder="Search a place or city" autocomplete="off" spellcheck="false" />
+          </label>
+          <div class="selects">
+            <label>City <select id="city"></select></label>
+            <label>Type <select id="category"></select></label>
+            <label>Best in <select id="season"></select></label>
+          </div>
+        </div>
+        <p id="count" role="status"></p>
+        <ul id="list"></ul>
+        <div id="empty" hidden>
+          <p>No places match these filters.</p>
+          <button type="button" id="clear" class="button">Clear filters</button>
+        </div>
+      </section>
+      <div id="chart">
+        <canvas tabindex="0" role="application" aria-label="Map of Japan. Arrow keys move it, plus and minus zoom, Enter picks the middle."></canvas>
+        <div id="flag" hidden><svg viewBox="0 0 24 32" aria-hidden="true"><path d="M12 31C12 31 23 18.5 23 11.5a11 11 0 1 0-22 0C1 18.5 12 31 12 31z" /><circle cx="12" cy="11.5" r="4" /></svg></div>
+        <div id="pins"></div>
+        <div id="you" hidden><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 26 28 16 22 6 28z" /></svg><span>You are here</span></div>
+        <div id="chart-tools">
+          <button type="button" id="zoom-in" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></button>
+          <button type="button" id="zoom-out" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg></button>
+          <button type="button" id="find-me" aria-label="Where I am" title="Where I am"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /><circle cx="12" cy="12" r="6" /></svg></button>
+          <button type="button" id="find-japan" class="wide">All Japan</button>
+        </div>
+        <section id="spot" aria-labelledby="spot-name" hidden>
+          <img alt="" width="320" height="180" />
+          <button type="button" id="spot-close" class="icon" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
+          <h3 id="spot-name"></h3>
+          <p id="spot-ja" lang="ja"></p>
+          <p id="spot-about"></p>
+          <button type="button" id="spot-go" class="button"></button>
+        </section>
+        <p id="chart-credit"><a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">GSI Japan (地理院タイル)</a></p>
+        <button type="button" id="map-close" class="button white">Close map</button>
+      </div>
+    </dialog>
+
+    <dialog id="settings" class="window" aria-labelledby="settings-title">
       <form method="dialog">
         <h2 id="settings-title">Settings</h2>
         <fieldset>
@@ -119,6 +164,16 @@
           </div>
         </fieldset>
         <fieldset>
+          <legend>Looking around</legend>
+          <div class="choices halves mouse-only">
+            <label><input type="radio" name="mouse" value="move" /><span>Move the mouse</span></label>
+            <label><input type="radio" name="mouse" value="drag" /><span>Hold and drag</span></label>
+          </div>
+          <div class="rows">
+            <label><span>Look speed</span><input type="range" name="look" min="0.4" max="2.4" step="0.1" /><output></output></label>
+          </div>
+        </fieldset>
+        <fieldset>
           <legend>Frames per second</legend>
           <div class="choices">
             <label><input type="radio" name="fps" value="auto" /><span>Auto</span></label>
@@ -136,14 +191,47 @@
           <label><span>Cars</span><input type="range" name="cars" min="0" max="80" step="2" /><output></output></label>
           <label><span>People</span><input type="range" name="people" min="0" max="400" step="10" /><output></output></label>
           <label><span>Shadows</span><select name="shadows"><option value="off">Off</option><option value="soft">Normal</option><option value="sharp">Sharp</option></select></label>
+          <label><span>Shading in corners</span><select name="corners"><option value="0">Off</option><option value="10">Normal</option><option value="16">Fine</option></select></label>
           <label><span>Reflections</span><select name="mirrors"><option value="0">Off</option><option value="12">Normal</option><option value="20">Sharp</option></select></label>
           <label><span>Smooth edges</span><select name="samples"><option value="1">Off</option><option value="2">2x</option><option value="4">4x</option></select></label>
-          <label><span>Look speed</span><input type="range" name="look" min="0.4" max="2.4" step="0.1" /><output></output></label>
         </fieldset>
         <div class="actions">
           <button type="button" id="settings-reset" class="button white">Reset</button>
           <button class="button">Done</button>
         </div>
+      </form>
+    </dialog>
+
+
+    <dialog id="controls" class="window" aria-labelledby="controls-title">
+      <form method="dialog">
+        <h2 id="controls-title">Controls</h2>
+        <table class="mouse-only">
+          <tr><th scope="row">Walk</th><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow up and down</td></tr>
+          <tr><th scope="row">Look</th><td>Mouse, or <kbd>Q</kbd><kbd>E</kbd></td></tr>
+          <tr><th scope="row">Run</th><td>Hold <kbd>Shift</kbd></td></tr>
+          <tr><th scope="row">Jump</th><td><kbd>Space</kbd></td></tr>
+          <tr><th scope="row">Map</th><td><kbd>M</kbd></td></tr>
+          <tr><th scope="row">Menu</th><td><kbd>Esc</kbd></td></tr>
+        </table>
+        <table class="touch-only">
+          <tr><th scope="row">Walk</th><td>Push the stick at the lower left</td></tr>
+          <tr><th scope="row">Run</th><td>Push it to the edge</td></tr>
+          <tr><th scope="row">Look</th><td>Drag anywhere else</td></tr>
+          <tr><th scope="row">Map and menu</th><td>The buttons at the top</td></tr>
+        </table>
+        <div class="actions"><button class="button">Done</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="sources" class="window" aria-labelledby="sources-title">
+      <form method="dialog">
+        <h2 id="sources-title">Credits</h2>
+        <p>Buildings and terrain: <a href="https://www.mlit.go.jp/plateau/" target="_blank" rel="noopener">Project PLATEAU</a>, Ministry of Land, Infrastructure, Transport and Tourism of Japan (CC BY 4.0).</p>
+        <p>Maps, streets and aerial photos: <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">GSI tiles (地理院タイル)</a>, Geospatial Information Authority of Japan.</p>
+        <p>Drawn with <a href="https://cesium.com/platform/cesiumjs/" target="_blank" rel="noopener">CesiumJS</a>. Lettering: Overpass.</p>
+        <p>Building shapes and streets are real. Shops, signs, adverts, cars and people are made up for this game.</p>
+        <div class="actions"><button class="button">Done</button></div>
       </form>
     </dialog>
 

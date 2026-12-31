@@ -47,6 +47,8 @@ export const Stuff = {
    * With 1 as the extra number, it is the yellow floor with dots in front of it.
    */
   Stairs: 34,
+  /** Painted wood, with its grain along the longer side. */
+  Timber: 35,
 } as const;
 
 export interface Paint {
@@ -123,6 +125,21 @@ export class Mesh {
     this.lamps.push(px, py, r, g, b, reach, power);
   }
 
+  /** The west, south, east and north end of what stands on the ground. */
+  get foot(): [west: number, south: number, east: number, north: number] {
+    const ends: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+    const { points } = this;
+    for (let i = 0; i < points.length; i += 3) {
+      if (points[i + 2] > 3) continue;
+      const [x, y] = [points[i], points[i + 1]];
+      ends[0] = Math.min(ends[0], x);
+      ends[1] = Math.min(ends[1], y);
+      ends[2] = Math.max(ends[2], x);
+      ends[3] = Math.max(ends[3], y);
+    }
+    return ends;
+  }
+
   private place([x, y, z]: P3): P3 {
     const f = this.frame;
     return [f.x + x * f.cos - y * f.sin, f.y + x * f.sin + y * f.cos, f.z + z];
@@ -152,7 +169,8 @@ export class Mesh {
   wall(paint: Paint, [x0, y0]: P2, [x1, y1]: P2, z0: number, z1: number, region?: Region, extra = 0): void {
     const l = Math.hypot(x1 - x0, y1 - y0);
     const [a, b, c, d] = region ?? [0, 0, l, z1 - z0];
-    this.quad(paint, [[x0, y0, z0], [x1, y1, z0], [x1, y1, z1], [x0, y0, z1]], [[a, b], [c, b], [c, d], [a, d]], undefined, extra);
+    const lying = paint.stuff === Stuff.Timber && l > z1 - z0;
+    this.quad(paint, [[x0, y0, z0], [x1, y1, z0], [x1, y1, z1], [x0, y0, z1]], lying ? [[b, a], [b, c], [d, c], [d, a]] : [[a, b], [c, b], [c, d], [a, d]], undefined, extra);
   }
 
   floor(paint: Paint, x0: number, y0: number, x1: number, y1: number, z: number): void {
@@ -267,11 +285,18 @@ export class Mesh {
     });
     const corner = (i: number, side: number, up: number): P3 => [points[i][0] + sides[i][0] * side, points[i][1] + sides[i][1] * side, points[i][2] + up];
     const loop: [number, number][] = [[-1, 0], [1, 0], [1, height], [-1, height]];
-    for (let i = 1; i < points.length; i++)
+    for (let i = 1; i < points.length; i++) {
+      const long = Math.hypot(...sub(points[i], points[i - 1]));
       for (let k = 0; k < 4; k++) {
         const [a, b] = [loop[k], loop[(k + 1) % 4]];
-        this.quad(paint, [corner(i - 1, ...a), corner(i, ...a), corner(i, ...b), corner(i - 1, ...b)]);
+        const wide = k % 2 ? height : width;
+        this.quad(
+          paint,
+          [corner(i - 1, ...a), corner(i, ...a), corner(i, ...b), corner(i - 1, ...b)],
+          paint.stuff === Stuff.Timber ? [[0, 0], [0, long], [wide, long], [wide, 0]] : undefined,
+        );
       }
+    }
     for (const i of [0, points.length - 1]) this.quad(paint, loop.map((k) => corner(i, ...k)) as [P3, P3, P3, P3]);
   }
 
