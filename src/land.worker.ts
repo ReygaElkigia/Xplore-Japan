@@ -1,29 +1,43 @@
-import { groundAt, setBridges, tileHeights } from "./relief";
+import { streetAt } from "./decks";
+import { type Net, netAround } from "./net";
+import { groundAt, tileHeights } from "./relief";
+import { pave, type Paved } from "./road-plan";
+import { type Shore, shoreOf } from "./shore-plan";
 import { type Furnished, furnish, type StreetStyle } from "./street-plan";
+import { grow, type Square, type Wood } from "./woods-plan";
 
 /** Works out the shape of the ground and what stands along the streets, away from the thread that draws. */
 export type LandRequest =
-  | { id: number; what: "bridges"; areas: number[][] }
   | { id: number; what: "tile"; x: number; y: number; level: number; size: number }
-  | { id: number; what: "points"; points: Float64Array }
-  | { id: number; what: "street"; x: number; y: number; style: StreetStyle };
+  | { id: number; what: "points"; points: Float64Array; street: boolean }
+  | { id: number; what: "street"; x: number; y: number; style: StreetStyle }
+  | { id: number; what: "road"; x: number; y: number }
+  | { id: number; what: "shore"; x: number; y: number; old: boolean }
+  | { id: number; what: "wood"; square: Square; far: boolean }
+  | { id: number; what: "net"; lon: number; lat: number; reach: number; origin: { lon: number; lat: number; height: number } };
 export interface LandReply {
   id: number;
-  result?: Float32Array | Furnished | null;
+  result?: Answer;
   failed?: boolean;
 }
+type Answer = Float32Array | Furnished | Paved | Shore | Wood | Net | null;
 
-async function answer(request: LandRequest): Promise<Float32Array | Furnished | null> {
+async function answer(request: LandRequest): Promise<Answer> {
   switch (request.what) {
-    case "bridges":
-      setBridges(request.areas);
-      return null;
     case "tile":
       return tileHeights(request.x, request.y, request.level, request.size);
     case "points":
-      return groundAt(request.points);
+      return (request.street ? streetAt : groundAt)(request.points);
     case "street":
       return furnish(request.x, request.y, request.style);
+    case "road":
+      return pave(request.x, request.y);
+    case "shore":
+      return shoreOf(request.x, request.y, request.old);
+    case "wood":
+      return grow(request.square, request.far);
+    case "net":
+      return netAround(request.lon, request.lat, request.reach, request.origin);
   }
 }
 

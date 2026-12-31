@@ -1,7 +1,16 @@
-import { latOf, lengthOf, lonOf, MAP, mapTile, pavementOf, type Point, type Road, stoneStreets } from "./map-data";
-import { Mesh, type P2 } from "./mesh";
-import { groundAt } from "./relief";
+import { along, avenueOf, freeOf, nearestOther, randomAt, walkOf } from "./avenue";
+import { lightsAt } from "./climate";
+import { streetAt } from "./decks";
+import { Houses } from "./houses";
+import { around, entrance, kiosksNear, lift } from "./kiosks";
+import { castleAt, inTemple, isUnpaved, isWild, latOf, lengthOf, lonOf, MAP, mapTile, metresPerDegree, pavementOf, type Point, raisedAt, signalOf, stoneStreets, stopsOf, xOf, yOf } from "./map-data";
+import { Mesh, type P2, type Parted, SEASONAL } from "./mesh";
+import * as plants from "./plants";
+import { inside as within, nearestOn } from "./shapes";
+import * as more from "./street-details";
 import * as things from "./street-things";
+import { standingNear } from "./survey";
+import { isDeep, LEDGE, SLOPE, watersOf } from "./waters";
 
 /** Streets are furnished in squares, `PARTS` along each side of a map tile: about 125 metres each. */
 export const PARTS = 4;
@@ -11,16 +20,21 @@ export interface StreetStyle {
   old: boolean;
   /** How many shops and signs there are: 0 for none, 1 as usual. */
   shops: number;
-  /** The city data has no lamps or trees of its own here. */
-  lamps: boolean;
-  trees: boolean;
 }
 export interface Furnished {
-  file: Blob;
+  whole: Parted;
+  /** Small things that nobody can see from afar. */
+  fine?: Parted;
+  /** The walls of houses that the 3D data lacks. */
+  houses?: Blob;
   lon: number;
   lat: number;
   /** Height of the ground in the middle, which all heights in the model count from. */
   height: number;
+  /** Light that falls on the street, see `Mesh.lamp`. */
+  lamps: number[];
+  /** What stands in the way of people: metres from the middle, x and y, and a radius. */
+  solids: number[];
 }
 
 interface Thing {
@@ -29,33 +43,38 @@ interface Thing {
   draw(ground: number): void;
 }
 
-/** Repeatable random numbers for a spot, so that a street looks the same on every visit. */
-function randomAt(x: number, y: number): () => number {
-  let seed = (Math.round(x * 2 ** 14) * 73_856_093) ^ (Math.round(y * 2 ** 14) * 19_349_663);
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
-  };
-}
-
 /** Everything along the streets of one square as a single model, or null when there is nothing. */
 export async function furnish(px: number, py: number, style: StreetStyle): Promise<Furnished | null> {
   const [tx, ty] = [Math.floor(px / PARTS), Math.floor(py / PARTS)];
-  const { roads, buildings } = await mapTile(MAP, tx, ty);
+  const tile = await mapTile(MAP, tx, ty);
+  const { roads, buildings, junctions } = tile;
   const [west, north, size] = [px / PARTS, py / PARTS, 1 / PARTS];
   const [lon, lat] = [lonOf(west + size / 2), latOf(north + size / 2)];
-  const [perLon, perLat] = [111_320 * Math.cos((lat * Math.PI) / 180), 110_950];
+  const [perLon, perLat] = metresPerDegree(lat);
   const local = ([x, y]: Point): P2 => [(lonOf(x) - lon) * perLon, (latOf(y) - lat) * perLat];
   const half = local([west + size, north + size / 2])[0];
   const inside = ([x, y]: P2) => x >= -half && x < half && y >= -half && y < half;
 
-  const m = new Mesh();
+  const [m, f, houses] = [new Mesh(), new Mesh(), new Houses()];
   const list: Thing[] = [];
-  const put = (at: P2, turn: number, draw: () => void, own = true) => {
-    if (own && inside(at)) list.push({ at, draw: (z) => m.at(at[0], at[1], z, turn, draw) });
+  const solids: number[] = [];
+  /** `solid` is how much room something takes away from people: circles, each with a radius and its middle. */
+  const terraced = roads.some(({ raised }) => raised);
+  const { kiosks, taken } = await kiosksNear(tx, ty, lon, lat);
+  type Circle = [radius: number, x?: number, y?: number];
+  const stand = (at: P2, turn: number, draw: () => void, solid: Circle[], free: (at: P2, room?: number) => boolean) => {
+    if (!inside(at)) return;
+    const [c, s] = [Math.cos(turn), Math.sin(turn)];
+    const circles = solid.map(([radius, x = 0, y = 0]) => ({ radius, at: [at[0] + c * x - s * y, at[1] + s * x + c * y] as P2 }));
+    if (!free(at) || circles.some((one) => !free(one.at, one.radius))) return;
+    const up = terraced ? raisedAt([xOf(lon + at[0] / perLon), yOf(lat + at[1] / perLat)]) : 0;
+    list.push({ at, draw: (z) => m.at(at[0], at[1], z + up, turn, () => f.at(at[0], at[1], z + up, turn, draw)) });
+    for (const one of circles) solids.push(...one.at, one.radius);
   };
+  /** Puts something where it belongs by rule, unless the way down to a subway is there. */
+  const put = (at: P2, turn: number, draw: () => void, ...solid: Circle[]) => stand(at, turn, draw, solid, (p, room) => !taken(p, room));
+  const BICYCLE: Circle[] = [[0.22, 0.55], [0.24], [0.22, -0.55]];
+  const SHELTER: Circle[] = [...[-1.8, -0.9, 0, 0.9, 1.8].map((x): Circle => [0.24, x, 0.54]), [0.3, 1.82, 0]];
 
   const streets = roads.filter((r) => r.kind === "road").map((road) => ({ road, line: road.points.map(local) }));
   const near = streets.filter(({ line }) => line.some(([x, y]) => Math.abs(x) < half + 120 && Math.abs(y) < half + 120));
@@ -73,12 +92,54 @@ export async function furnish(px: number, py: number, style: StreetStyle): Promi
     return best;
   };
 
+  // ---- What really stands there
+  for (const way of kiosks) {
+    if (way.what !== "subway" || !inside(way.at)) continue;
+    // The street may rise along it.
+    const ends = [-0.5, 0.5].map((k) => {
+      const end = { z: 0 };
+      list.push({ at: [way.at[0] + Math.cos(way.way) * way.long * k, way.at[1] + Math.sin(way.way) * way.long * k], draw: (z) => (end.z = z) });
+      return end;
+    });
+    stand(way.at, way.way - Math.PI / 2, () => entrance(m, way, (ends[1].z - ends[0].z) / way.long), around(way), () => true);
+  }
+  const standing = (await standingNear(lon, lat, 260)).map((one) => ({ ...one, at: [(one.lon - lon) * perLon, (one.lat - lat) * perLat] as P2 }));
+  /** Whether everything on the streets here was surveyed, so that nothing of the kind is placed by rule. */
+  const surveyed = standing.some(({ built }) => !built);
+  for (const { what, at, turn, long, wide } of standing) {
+    if (what === "subway" || !inside(at)) continue;
+    const r = randomAt(at[0] + 31, at[1]);
+    // Its front is at the side of the road, or of the pavement when one uses it from there.
+    const road = near.map(({ line }) => nearestOn(line, ...at)).sort((a, b) => a.far - b.far)[0]?.to ?? [at[0], at[1] - 1];
+    const faces = (way: number) => Math.sin(way) * (road[0] - at[0]) - Math.cos(way) * (road[1] - at[1]);
+    // What is about as long as wide may have been measured either way.
+    const [quarter] = [0, 2, ...(long < wide * (what === "lift" ? 1.6 : 1.35) ? [1, 3] : [])].sort((a, b) => faces(turn + (b * Math.PI) / 2) - faces(turn + (a * Math.PI) / 2));
+    const own = (draw: () => void, turned: number, ...solid: Circle[]) => stand(at, turn + (quarter * Math.PI) / 2 + turned, draw, solid, () => true);
+    if (what === "lift") {
+      const [x, y] = quarter % 2 ? [wide, long] : [long, wide];
+      const r = Math.min(x, y) / 2;
+      own(() => lift(m, x, y), Math.PI, ...[-1, 0, 1].map((s): Circle => [r, s * (x / 2 - r), s * (y / 2 - r)]));
+    } else if (what === "shelter") {
+      const count = Math.max(1, Math.round(long / 4.2));
+      const step = Math.max(3.8, Math.min(4.2, long / count));
+      for (let i = 0; i < count; i++) {
+        const x = (i - (count - 1) / 2) * step;
+        own(() => m.at(x, 0, 0, 0, () => more.busShelter(m, r)), 0, ...SHELTER.map(([radius, u, v]): Circle => [radius, u! + x, v]));
+      }
+    } else if (what === "stop") own(() => more.busStop(m), 0, [0.2]);
+    else if (what === "phone") own(() => more.phoneBox(m), Math.PI, [0.6]);
+    else if (what === "post") own(() => more.postBox(m), Math.PI, [0.32]);
+    else if (what === "meter") own(() => more.parkingMeter(f), 0, [0.12]);
+    else if (what === "statue") own(() => more.statue(m, r), 0, [0.7]);
+    else own(() => more.stoneLantern(m), 0, [0.3]);
+  }
+
   // ---- Along the buildings
-  const shapes = buildings.map((b) => ({ size: b.size, ring: b.ring.map(local) })).filter(({ ring }) => ring.some(([x, y]) => Math.abs(x) < half + 40 && Math.abs(y) < half + 40));
+  const shapes = buildings.filter(({ ring: [[x, y]] }) => !inTemple(lonOf(x), latOf(y)) && !castleAt(lonOf(x), latOf(y))).map((b) => ({ ...b, ring: b.ring.map(local) })).filter(({ ring }) => ring.some(([x, y]) => Math.abs(x) < half + 40 && Math.abs(y) < half + 40));
   const large = shapes.filter((s) => s.size > 0).length / Math.max(1, shapes.length);
   // Streets with mostly solid buildings are shopping streets, others are quiet.
   const busy = Math.min(1, Math.max(0, (large - 0.25) / 0.4)) * Math.min(1, style.shops);
-  for (const { ring, size: floors } of shapes) {
+  for (const { ring, size: floors, own } of shapes) {
     let area = 0;
     ring.forEach(([x, y], i) => {
       const [u, v] = ring[(i + 1) % ring.length];
@@ -87,6 +148,8 @@ export async function furnish(px: number, py: number, style: StreetStyle): Promi
     if (Math.abs(area) < 40) continue;
     // Outwards is to the right when the corners run against the clock.
     const corners = area > 0 ? ring : [...ring].reverse();
+    const middle = [0, 1].map((k) => corners.reduce((sum, p) => sum + p[k], 0) / corners.length) as P2;
+    if (own && inside(middle)) list.push({ at: middle, draw: (z) => houses.add(corners, floors, style.old, z, m, randomAt(middle[0] + lon * 1000, middle[1] + lat * 1000)) });
     corners.forEach((a, i) => {
       const b = corners[(i + 1) % corners.length];
       const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -99,19 +162,41 @@ export async function furnish(px: number, py: number, style: StreetStyle): Promi
       const turn = Math.atan2(uy, ux);
       const r = randomAt(a[0] + lon * 1000, a[1] + lat * 1000);
       const street = nearest(on(length / 2, 0.5));
+      // Pipes and meters are on all walls, those of houses more than others.
+      const wall = randomAt(a[0] - lat * 700, a[1] + lon * 700);
+      const house = floors === 0;
+      if (street.away < 14 && street.away > -1.5) {
+        if (wall() < 0.55) put(on(wall() < 0.5 ? 0.16 : length - 0.16), turn, () => more.downPipe(f, house ? 2.75 : 3.7, style.old || wall() < 0.4));
+        if (wall() < (house ? 0.3 : busy < 0.3 ? 0.1 : 0)) put(on(length * (0.15 + wall() * 0.1)), turn, () => more.meters(f, wall));
+        if (wall() < 0.09) put(on(length * 0.5 + 0.8), turn, () => more.addressPlate(f, 2.1));
+      }
       if (street.away > 4 || street.away < -2.5) {
         // Side walls and backyards.
-        if (!style.old && street.away > 1 && r() < 0.35) put(on(length * 0.4, 0.06), turn, () => things.coolingUnit(m), true);
+        if (street.away < 1) return;
+        // Not where there may be a shop.
+        if (!style.old && busy < 0.5 && r() < 0.4) put(on(length * 0.4), turn, () => things.coolingUnit(m, f, r), [0.3, -0.15, -0.2], [0.3, 0.15, -0.2]);
+        else if (!house && busy > 0.3 && street.away < 12 && r() < 0.35) put(on(length * 0.6), turn, () => more.kitchenDuct(m, 7.5));
         return;
       }
       const room = street.away;
+      // What people leave in front of their houses.
+      if (house && room > -0.15 && length > 3.6) {
+        if (wall() < (style.old ? 0.5 : 0.4)) put(on(length * (0.55 + wall() * 0.2)), turn, () => plants.pots(f, wall, 2 + Math.floor(wall() * 4)), [0.28, 0.2, -0.2], [0.28, 0.8, -0.2]);
+        else if (wall() < 0.3) put(on(length * 0.3, 0.42), turn + (wall() < 0.5 ? 0 : Math.PI), () => more.bicycle(f, wall), ...BICYCLE);
+        if (wall() < 0.25) put(on(length * 0.5), turn, () => more.wallLamp(m, 2.15));
+      }
       if (!style.shops) return;
+      // The light from the shop windows on the pavement.
+      if (r() < (style.old ? 0.6 : 0.25 + 0.7 * busy)) {
+        const count = Math.max(1, Math.round(length / 4.6));
+        for (let k = 0; k < count; k++) put(on(((k + 0.5) * length) / count, 1.1), turn, () => m.lamp(0, 0, style.old || r() < 0.55 ? things.LIGHT.warm : things.LIGHT.white, 6.5, 0.4));
+      }
       if (style.old) {
         if (length > 3.6 && r() < 0.8) put(on(length / 2, 0.02), turn, () => things.eaves(m, length + 0.2, 3.98, 0.95));
         if (r() < 0.5) for (const s of length > 7 ? [1, length - 1] : [1]) put(on(s), turn, () => things.redLantern(m, 2.35, r() < 0.5));
         if (r() < 0.25) put(on(length * 0.3), turn, () => things.hangingSign(m, 4.4, 0.6, 1.9, 24 + Math.floor(r() * 8)));
-        if (r() < 0.2 && room > 0.2) put(on(length * 0.7, 0.6), turn, () => things.banner(m, 24 + Math.floor(r() * 8)));
-        if (r() < 0.05) put(on(length * 0.6, 0.42), turn, () => things.vendingMachine(m, r));
+        if (r() < 0.2 && room > 0.2) put(on(length * 0.7, 0.6), turn, () => things.banner(m, 24 + Math.floor(r() * 8)), [0.2]);
+        if (r() < 0.05) put(on(length * 0.6, 0.42), turn, () => things.vendingMachine(m, r), [0.45]);
         return;
       }
       const shops = Math.min(0.97, (0.12 + 0.75 * busy) * style.shops);
@@ -131,79 +216,191 @@ export async function furnish(px: number, py: number, style: StreetStyle): Promi
       if (length > 4 && r() < 0.22 * shops * 2) put(on(length / 2), turn, () => things.awning(m, Math.min(length - 0.8, 6), 2.5, r));
       if (r() < 0.05 + 0.1 * busy) {
         const count = 1 + Math.floor(r() * 2.6);
-        for (let k = 0; k < count; k++) put(on(Math.min(length - 0.7, 1 + k * 1.05), 0.42), turn, () => things.vendingMachine(m, r));
+        for (let k = 0; k < count; k++) put(on(Math.min(length - 0.7, 1 + k * 1.05), 0.42), turn, () => things.vendingMachine(m, r), [0.45]);
+        if (length > 2.6 + count) put(on(1 + count * 1.05 - 0.22, 0.32), turn, () => more.recycleBin(f), [0.3]);
       }
-      if (r() < 0.3 * shops && room > -0.2) put(on(length * 0.35, 0.7), turn + (r() - 0.5) * 0.5, () => things.standingBoard(m, sign()));
-      if (r() < 0.22 * shops && room > -0.2) for (const s of [0.2, 0.8]) put(on(length * s, 0.5), turn, () => things.banner(m, sign()));
+      if (floors > 0 && room > 0.1 && r() < 0.3 * shops) put(on(length * (0.5 + r() * 0.3), 0.15), turn, () => more.goods(f, r), [0.45, -0.4, -0.3], [0.45, 0.4, -0.3]);
+      if (room > 0.6 && r() < 0.16) {
+        const [count, first] = [1 + Math.floor(r() * 4), length * (0.15 + r() * 0.3)];
+        for (let k = 0; k < count && first + k * 0.7 < length - 0.7; k++) put(on(first + k * 0.7, 0.85), turn + 0.95 + (r() - 0.5) * 0.12, () => more.bicycle(f, r), ...BICYCLE);
+      }
+      if (r() < 0.1) put(on(length * 0.82), turn, () => more.poster(f, 1.55, Math.floor(r() * 12)));
+      if (r() < 0.3 * shops && room > -0.2) put(on(length * 0.35, 0.7), turn + (r() - 0.5) * 0.5, () => things.standingBoard(m, sign()), [0.32]);
+      if (r() < 0.22 * shops && room > -0.2) for (const s of [0.2, 0.8]) put(on(length * s, 0.5), turn, () => things.banner(m, sign()), [0.2]);
     });
   }
 
   // ---- Along the roads
+  const lit = lightsAt(lon, lat);
   const crossings = new Set<string>();
   for (const { road, line } of streets) {
     const { width } = road;
     const length = lengthOf(line);
-    const pavement = pavementOf(width);
+    const pavement = pavementOf(road);
     const drive = width - 2 * pavement;
     const r = randomAt(road.points[0][0] * 64, road.points[0][1] * 64);
     const old = style.old || stoneStreets(road.points[0]);
-    const [from, to] = [road.trim[0] + (road.crossing[0] ? 6 : 1), length - road.trim[1] - (road.crossing[1] ? 6 : 1)];
+    const [from, to] = freeOf(road, length);
     const on = (s: number, side: number) => along(line, s, side);
     const outside = (p: P2, clear: number) => nearestOther(streets, road, p) > clear;
 
-    if (width < 9 && !old) {
-      // Poles on one side, joined by wires.
-      const side = (r() < 0.5 ? -1 : 1) * (width / 2 - 0.3);
+    const poled = width < 9 && !road.deck && !old && !isUnpaved(lon, lat);
+    if (poled) {
+      // Poles on one side, joined by wires. They stand beside the drain.
+      const side = (r() < 0.5 ? -1 : 1) * (width / 2 - (width > 4 ? 0.62 : 0.2));
+      const way = side > 0 ? 0 : Math.PI;
       const count = Math.round((to - from) / 28);
       const spots = count > 0 ? Array.from({ length: count + 1 }, (_, i) => on(from + ((to - from) * i) / count, side)) : [];
       spots.forEach((spot, i) => {
         const other = spots[i + 1];
         const poles = randomAt(spot.at[0] + 7, spot.at[1]);
-        if (inside(spot.at) && outside(spot.at, 0.3)) put(spot.at, spot.turn + (side > 0 ? Math.PI : 0), () => things.utilityPole(m, poles));
+        if (inside(spot.at) && outside(spot.at, 0.3)) {
+          put(spot.at, spot.turn + way, () => things.utilityPole(m, f, poles), [0.2]);
+          // Lines to the houses around.
+          const walls = shapes.flatMap(({ ring }) => ring.map((p, k): P2 => [(p[0] + ring[(k + 1) % ring.length][0]) / 2, (p[1] + ring[(k + 1) % ring.length][1]) / 2]))
+            .map((p) => ({ p, d: Math.hypot(p[0] - spot.at[0], p[1] - spot.at[1]) })).filter(({ d }) => d > 2.5 && d < 13).sort((x, y) => x.d - y.d);
+          for (const { p } of walls.filter((_, k) => k % 3 === 0).slice(0, 3)) {
+            const foot: { z?: number } = {};
+            list.push({ at: p, draw: (z) => (foot.z = z) });
+            list.push({ at: spot.at, draw: (z) => things.dropWire(f, [...spot.at, z + 7.7], [...p, foot.z! + 4.9 + poles() * 0.8]) });
+          }
+        }
         if (!other || !inside(spot.at)) return;
         // The wires need the height at both ends.
         const next: { z?: number } = {};
         list.push({ at: other.at, draw: (z) => (next.z = z) });
-        list.push({ at: spot.at, draw: (z) => things.wires(m, [...spot.at, z], [...other.at, next.z!], [-Math.sin(spot.turn), Math.cos(spot.turn)]) });
+        list.push({ at: spot.at, draw: (z) => things.wires(m, [...spot.at, z], [...other.at, next.z!], [-Math.sin(spot.turn + way), Math.cos(spot.turn + way)]) });
       });
     }
-    if (pavement >= 1.5 && style.lamps)
-      for (let s = from + 6, i = 0; s < to; s += 17, i++) {
+    if (pavement >= 1.5)
+      for (let s = from + 6, i = 0; s < to; s += width > 18 ? 13 : 17, i++) {
         const side = (i % 2 ? 1 : -1) * (width / 2 - pavement + 0.45);
         const { at, turn } = on(s, side);
-        put(at, turn + (side > 0 ? 0 : Math.PI), () => things.streetLamp(m));
+        put(at, turn + (side > 0 ? 0 : Math.PI), () => things.streetLamp(m), [0.12]);
       }
-    if (pavement >= 2 && style.trees) {
-      const kind = r() < 0.15 ? "cherry" : "green";
-      for (let s = from + 3; s < to; s += 9)
-        for (const side of [-1, 1]) {
-          const { at } = on(s, side * (width / 2 - pavement + 0.75));
-          const own = randomAt(at[0] + 3, at[1]);
-          if (own() < 0.9 && outside(at, 0.5)) put(at, own() * 6, () => things.tree(m, kind, own));
-        }
+    // The trees themselves are made with those of the parks, see woods-plan.ts.
+    const avenue = avenueOf({ road, line }, streets, junctions, taken);
+    for (const { at, turn, side, s } of avenue?.spots ?? []) {
+      const own = randomAt(at[0] + 3, at[1] + 1);
+      if (road.raised) {
+        // Low azaleas between the cherries, and lanterns of stone here and there.
+        const { at: next, turn: way } = on(s + 0.8, side);
+        put(next, way, () => plants.hedge(m, avenue!.step - 1.6, own, true));
+        const lamp = on(s + avenue!.step / 2, side + Math.sign(side) * 0.12);
+        if (Math.round(s / avenue!.step) % 2) put(lamp.at, lamp.turn + (side > 0 ? 0 : Math.PI), () => more.stoneLantern(m), [0.3]);
+        continue;
+      }
+      put(at, turn, () => {
+        plants.treePit(f, own);
+        if (lit) m.lamp(0, 0, lit.color, 10, SEASONAL + 0.6);
+      });
+      const long = avenue!.step - 3;
+      if (!avenue!.hedges || s + long + 2 > to) continue;
+      const next = on(s + 1.4, side);
+      if (outside(next.at, 0.5) && !Array.from({ length: Math.ceil(long) + 1 }, (_, k) => on(s + 1.4 + Math.min(k, long), side).at).some((at) => taken(at, 0.35))) put(next.at, next.turn, () => plants.hedge(m, long, own));
     }
-    if (pavement >= 2)
+    // What makes a rest in the shade worthwhile, on the walk in the middle and on the widest pavements.
+    const step = avenue?.step ?? 14;
+    if (road.middle && !road.raised) {
+      const [first, last] = walkOf(road, length, junctions);
+      for (let s = first + 8 + step * 0.4, i = 0; s < last - 4; s += step / 2, i++)
+        for (const side of [-1, 1]) {
+          const { at, turn } = on(s, side * (road.middle - 2.35));
+          const [way, own] = [turn + (side > 0 ? 0 : Math.PI), randomAt(at[0], at[1] - 9)];
+          const what = (i + (side > 0 ? 0 : 3)) % 6;
+          if (what === 0 || what === 3) put(at, way, () => more.bench(f, 1.9), [0.4, -0.5], [0.4, 0.5]);
+          else if (what === 1) put(at, way, () => more.gardenLamp(m), [0.16]);
+          else if (what === 4) put(at, way, () => plants.trough(f, own), [0.45, -0.45], [0.45, 0.45]);
+          else if (what === 5 && i % 12 === 5 && side > 0) put(at, way, () => more.statue(m, own), [0.7]);
+        }
+    } else if (pavement >= 4.4 && !old)
+      for (const side of [-1, 1])
+        for (let s = from + 9 + r() * 20; s < to - 6; s += 26 + r() * 34) {
+          const { at, turn } = on(s, side * (width / 2 - pavement + 1.75));
+          const own = randomAt(at[0], at[1] - 9);
+          if (!outside(at, 1)) continue;
+          // One sits with the road behind.
+          if (road.deck || own() < 0.55) put(at, turn + (side > 0 ? Math.PI : 0), () => more.bench(f, 1.7), [0.4, -0.5], [0.4, 0.5]);
+          else put(at, turn, () => plants.trough(f, own), [0.45, -0.45], [0.45, 0.45]);
+        }
+    const kerbside = avenue?.hedges ? "hedge" : r() < 0.4 ? "beam" : "pipe";
+    if (pavement >= 2 && kerbside !== "hedge")
       for (let s = from + 1; s + 8 < to; s += 9)
         for (const side of [-1, 1]) {
           const { at, turn } = on(s, side * (width / 2 - pavement + 0.2));
-          if (randomAt(at[0], at[1] + 5)() < 0.45 && outside(at, 0.5)) put(at, turn, () => things.guardRail(m, 7));
+          if (randomAt(at[0], at[1] + 5)() < 0.45 && outside(at, 0.5)) put(at, turn + (side > 0 ? 0 : Math.PI), () => m.at(side > 0 ? 0 : -7, 0, 0, 0, () => (kerbside === "beam" ? more.beamRail(m, 7) : things.guardRail(m, 7))));
         }
 
-    // Traffic keeps left.
-    if (drive >= 5.5 && !old) {
-      const lanes = Math.max(1, Math.floor(drive / 2 / 3.1));
-      for (const way of [-1, 1])
-        for (let lane = 0; lane < Math.min(2, lanes); lane++)
-          for (let s = from + 6; s < to - 4; s += 13) {
-            const { at, turn } = on(s + (lane * 5) % 9, way * ((lane + 0.5) * drive) / 2 / lanes);
-            const own = randomAt(at[0] + lane, at[1] + 11);
-            if (own() > 0.26 || !outside(at, 2)) continue;
-            put(at, turn + (way > 0 ? 0 : Math.PI), () => (own() < 0.14 ? things.truck(m, own) : things.car(m, own)));
+    // ---- Signs, boxes and what else stands at the kerb
+    const kit = randomAt(road.points.at(-1)![0] * 64, road.points.at(-1)![1] * 64);
+    const stops = stopsOf(road, junctions);
+    /** At the left kerb for who drives towards `end`, turned to face them. */
+    const facing = (s: number, way: 1 | -1, off: number, draw: () => void) => {
+      const { at, turn } = on(s, way * off);
+      if (outside(at, 0.4)) put(at, turn - (way * Math.PI) / 2, draw, [0.1]);
+    };
+    const kerb = pavement ? drive / 2 + 0.42 : width / 2 - 0.16;
+    // Nothing of all that stands on bridges.
+    const crowded = !road.deck;
+    if (crowded && !old && length > 9)
+      for (const end of [0, 1] as const) {
+        const way = end ? 1 : -1;
+        const before = (metres: number) => (end ? length - road.trim[1] - metres : road.trim[0] + metres);
+        if (stops[end] && !road.crossing[end]) {
+          facing(before(0.9), way, kerb, () => more.signPost(m, ["stop"]));
+          // Where walls hide who comes from the side.
+          if (width < 7.5 && kit() < 0.45) facing(before(0.3), way, -kerb, () => more.curveMirror(m, kit() < 0.4));
+        } else if (road.crossing[end] && drive < 5.5) facing(before(5.4), way, kerb, () => more.signPost(m, ["crossing"]));
+        if (length < 40) continue;
+        const pickOne = kit();
+        if (pickOne < 0.3) facing(before(length * 0.72), way, kerb, () => more.signPost(m, [drive > 9 ? "forty" : "thirty", "noParking"], 3.0));
+        else if (pickOne < 0.55) facing(before(length * 0.6), way, kerb, () => more.signPost(m, ["noParking"]));
+        else if (drive < 5.5 && pickOne < 0.7) facing(before(length * 0.9), way, kerb, () => more.signPost(m, end ? ["oneWay"] : ["noEntry"]));
+        if (pavement && kit() < 0.35) facing(before(length * 0.38), way, kerb, () => more.hydrantSign(m, Math.floor(kit() * 4)));
+        if (drive >= 11 && length > 60 && kit() < 0.5 && !surveyed && !standing.some(({ what }) => what === "shelter")) {
+          const stop = before(length * 0.3);
+          facing(stop, way, kerb + 0.3, () => more.busStop(m));
+          const { at, turn } = on(stop - way * 3.4, way * (kerb + 1.3));
+          if (pavement >= 4.4 && outside(at, 1)) put(at, turn + (way > 0 ? 0 : Math.PI), () => more.busShelter(m, kit), ...SHELTER);
+        }
+      }
+    if (crowded && pavement >= 2.4)
+      for (const side of [-1, 1]) {
+        for (let s = from + 14 + kit() * 24; s < to - 4; s += 34 + kit() * 30) {
+          const { at, turn } = on(s, side * (drive / 2 + 0.62));
+          const [what, own] = [kit(), randomAt(at[0], at[1])];
+          if (!outside(at, 0.8)) continue;
+          if (what < 0.55) put(at, turn + (side > 0 ? Math.PI : 0), () => more.cabinet(m, own), [0.42]);
+          else if (what < 0.68) {
+            if (!surveyed) put(at, turn + (side > 0 ? Math.PI : 0), () => more.postBox(m), [0.32]);
+          } else if (what < 0.73) {
+            if (!surveyed) put(at, turn + (side > 0 ? Math.PI : 0), () => more.phoneBox(m), [0.6]);
           }
-    } else if (!old && width >= 4 && length > 26 && r() < 0.16) {
-      const { at, turn } = on(length * 0.5, width / 2 - 1.15);
-      put(at, turn, () => things.car(m, r));
+          else if (what < 0.95 && pavement >= 3)
+            // Bicycles, close together.
+            for (let k = 0; k < 4 + own() * 7; k++) {
+              const spot = on(s + k * 0.68, side * (drive / 2 + 1.08));
+              if (s + k * 0.68 < to - 1) put(spot.at, spot.turn + side * 0.85 + (own() - 0.5) * 0.12, () => more.bicycle(f, own), ...BICYCLE);
+            }
+        }
+        // Posts keep cars off the corners.
+        const kind = kit();
+        for (const end of [0, 1]) if (kit() < 0.6) for (const k of [0, 1, 2]) {
+          const { at, turn } = on(end ? to + 1 - k * 1.3 : from - 1 + k * 1.3, side * (drive / 2 + 0.45));
+          if (!road.crossing[end]) put(at, turn, () => more.bollard(f, kind), [0.1]);
+        }
+      }
+    if (crowded && !old && kit() < 0.1 && length > 30) {
+      const { at, turn } = on(length * (0.3 + kit() * 0.3), (drive / 2 - 1.2) * (kit() < 0.5 ? 1 : -1));
+      put(at, turn, () => more.coneBar(f, 2), [0.3], [0.3, 1], [0.3, 2]);
     }
+    if (old && length > 12)
+      for (let s = from + 5, i = 0; s < to; s += 17, i++) {
+        const side = (i % 2 ? 1 : -1) * (width / 2 - 0.32);
+        const { at, turn } = on(s, side);
+        if (outside(at, 0.4)) put(at, turn + (side > 0 ? 0 : Math.PI), () => more.shoppingLamp(m), [0.14]);
+      }
+
     // Traffic lights at both ends of the larger roads, on the near left side.
     for (const i of [0, 1] as const) {
       if (!road.crossing[i] || drive < 5.5 || length < road.trim[0] + road.trim[1] + 8) continue;
@@ -213,12 +410,45 @@ export async function furnish(px: number, py: number, style: StreetStyle): Promi
       const key = at.map((n) => Math.round(n / 5)).join();
       if (crossings.has(key)) continue;
       crossings.add(key);
-      put(at, turn + (i ? 0 : Math.PI), () => things.trafficLight(m, Math.min(5, drive / 2 - 0.4)));
+      const junction = junctions.find(({ arms }) => arms.some((a) => a.road === road && a.end === i));
+      const signal = junction ? signalOf(junction, junction.arms.find((a) => a.road === road && a.end === i)!) : { group: 0 as const, offset: 0 };
+      put(at, turn + (i ? 0 : Math.PI), () => things.trafficLight(m, f, Math.min(5, drive / 2 - 0.4), signal, drive >= 8), [0.14]);
+      // On the other side, a light for people only.
+      const across = on(s, -left * (drive / 2 + 0.6));
+      put(across.at, across.turn + (i ? Math.PI : 0), () => things.walkPole(m, signal), [0.1]);
+    }
+  }
+
+  // ---- Lamps and benches along the ways through parks
+  if (!isWild(lon, lat)) {
+    const ways = roads.filter(({ kind, deck, unseen }) => kind === "path" && !deck && !unseen).map((road) => ({ road, line: road.points.map(local) }));
+    const waters = watersOf(tile, tx, ty).filter(isDeep).map((water) => ({ rings: water.rings.map((ring) => ring.map(local)), shore: water.shore.map((edge) => edge.map(local)) }));
+    const homes = buildings.map(({ ring }) => [...ring, ring[0]].map(local)).filter((ring) => ring.some(([x, y]) => Math.abs(x) < half + 40 && Math.abs(y) < half + 40));
+    /** Whether something small can stand there: well away from streets, houses, the water and all other ways. */
+    const isFree = (way: (typeof ways)[number], [x, y]: P2) =>
+      nearest([x, y]).away > 6 &&
+      !inTemple(lon + x / perLon, lat + y / perLat) &&
+      ways.every(({ road, line }) => road === way.road || nearestOn(line, x, y).far > road.width / 2 + 0.4) &&
+      homes.every((ring) => !within(ring, x, y) && nearestOn(ring, x, y).far > 0.8) &&
+      waters.every(({ rings, shore }) => !rings.reduce((odd, ring) => (within(ring, x, y) ? !odd : odd), false) && shore.every((edge) => nearestOn(edge, x, y).far > LEDGE + SLOPE.most + 0.3));
+    for (const way of ways) {
+      const { road: { width, points }, line } = way;
+      const length = lengthOf(line);
+      const r = randomAt(points[0][0] * 64 + 5, points[0][1] * 64);
+      if (width < 2.4) continue;
+      for (let s = 4 + r() * 7, i = r() < 0.5 ? 0 : 1; s < length - 3; s += 23, i++) {
+        const side = (i % 2 ? 1 : -1) * (width / 2 + 0.42);
+        const [lamp, seat] = [along(line, s, side), along(line, s + 3.4, side + Math.sign(side) * 0.4)];
+        const turn = side > 0 ? 0 : Math.PI;
+        if (!inside(lamp.at) || !isFree(way, lamp.at)) continue;
+        put(lamp.at, lamp.turn + turn, () => more.gardenLamp(m), [0.16]);
+        if (r() < 0.6 && s + 5 < length && isFree(way, seat.at)) put(seat.at, seat.turn + turn, () => more.bench(f, 1.7), [0.4, -0.5], [0.4, 0.5]);
+      }
     }
   }
 
   if (!list.length) return null;
-  const heights = await groundAt(Float64Array.from([[0, 0] as P2, ...list.map((t) => t.at)].flatMap(([x, y]) => [lon + x / perLon, lat + y / perLat])));
+  const heights = await streetAt(Float64Array.from([[0, 0] as P2, ...list.map((t) => t.at)].flatMap(([x, y]) => [lon + x / perLon, lat + y / perLat])));
   const height = heights[0];
   if (Number.isNaN(height)) return null;
   list.forEach(({ draw }, i) => {
@@ -226,37 +456,5 @@ export async function furnish(px: number, py: number, style: StreetStyle): Promi
     draw(Number.isNaN(z) ? 0 : z - height);
   });
   if (!m.triangles) return null;
-  return { file: m.toFile(), lon, lat, height };
-}
-
-/** The spot `s` metres along a line and `side` metres to its left, and which way the line runs there. */
-function along(line: P2[], s: number, side: number): { at: P2; turn: number } {
-  for (let i = 1; ; i++) {
-    const [[ax, ay], [bx, by]] = [line[i - 1], line[i]];
-    const length = Math.hypot(bx - ax, by - ay) || 1e-6;
-    if (s > length && i < line.length - 1) {
-      s -= length;
-      continue;
-    }
-    const [ux, uy] = [(bx - ax) / length, (by - ay) / length];
-    return { at: [ax + ux * s - uy * side, ay + uy * s + ux * side], turn: Math.atan2(uy, ux) };
-  }
-}
-
-/** Metres to the edge of the nearest road apart from one, so that nothing stands in a side street. */
-function nearestOther(streets: { road: Road; line: P2[] }[], own: Road, [x, y]: P2): number {
-  let best = Infinity;
-  for (const { road, line } of streets) {
-    if (road === own) continue;
-    for (let i = 1; i < line.length; i++) {
-      const [[ax, ay], [bx, by]] = [line[i - 1], line[i]];
-      if (Math.min(ax, bx) - x > 40 || x - Math.max(ax, bx) > 40 || Math.min(ay, by) - y > 40 || y - Math.max(ay, by) > 40) continue;
-      const [dx, dy] = [bx - ax, by - ay];
-      const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
-      // The next piece of the same road starts where this one ends.
-      if (t === 0 || t === 1) continue;
-      best = Math.min(best, Math.hypot(x - ax - dx * t, y - ay - dy * t) - road.width / 2);
-    }
-  }
-  return best;
+  return { whole: m.toParts(), fine: f.triangles ? f.toParts() : undefined, houses: houses.toFile(), lon, lat, height, lamps: [...m.lamps, ...f.lamps], solids };
 }

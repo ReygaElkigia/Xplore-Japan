@@ -25,6 +25,28 @@ export const Stuff = {
   /** A picture from the sheet with light behind it. */
   LitSheet: 22,
   Wire: 23,
+  /** A picture from the sheet with a clear background, on both sides, in the colour of its paint. */
+  Cutout: 24,
+  /** A handful of leaves. The extra number is the kind of tree, plus how early in the year they fall. */
+  Leaf: 25,
+  Bark: 26,
+  Steel: 27,
+  Concrete: 28,
+  Mirror: 29,
+  /** Bottles and cans in a drinks machine, one for each metre of the pattern. */
+  Drinks: 30,
+  /** Cloth that moves in the wind, with a picture from the sheet. The extra number is how much. */
+  Flag: 31,
+  /** A lamp of a traffic light. The extra number says which one, see signals.ts. */
+  Signal: 32,
+  /** A clock that shows the time in the app: digits with their middle at 0 in metres, or with 1 as the extra number a round face from -1 to 1. */
+  Clock: 33,
+  /**
+   * A hole with stairs that lead down, as one sees it through its opening in the street: metres across from its
+   * middle, and along from the first step. Red is its width as a part of 6 m, green its length as a part of 16 m.
+   * With 1 as the extra number, it is the yellow floor with dots in front of it.
+   */
+  Stairs: 34,
 } as const;
 
 export interface Paint {
@@ -34,8 +56,27 @@ export interface Paint {
 }
 export type P3 = [number, number, number];
 export type P2 = [number, number];
+/** Colour of a light, 0 to 1. */
+export type Light = readonly [number, number, number];
 /** Left, bottom, right, top of a picture on the texture sheet, 0 to 1. */
 export type Region = [number, number, number, number];
+/** Some of the corners of a file: where they begin, and how many there are. */
+export type Span = [start: number, count: number];
+/** A part of a model that can be drawn alone, a ball around it, and the middle of the square that it is in. */
+export interface Part {
+  span: Span;
+  ball: [x: number, y: number, z: number, radius: number];
+  at: P2;
+}
+export interface Parted {
+  file: Blob;
+  parts: Part[];
+}
+
+/** Added to the power of lamps that are only on together with the lights in the trees. */
+export const SEASONAL = 10;
+/** Metres. */
+const PART = 9;
 
 const sub = (a: P3, b: P3): P3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a: P3, b: P3): P3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -52,7 +93,19 @@ export class Mesh {
   private readonly stuffs: number[] = [];
   private readonly colors: number[] = [];
   private readonly corners: number[] = [];
+  /** Seven numbers for each lamp, see `lamp`. */
+  readonly lamps: number[] = [];
   private frame = { x: 0, y: 0, z: 0, cos: 1, sin: 0 };
+  /** For every four corners, the spot that says which part of the model they belong to. */
+  private readonly homes: number[] = [];
+  private home?: P3;
+
+  /** Everything that is drawn meanwhile stays in one part of the model, that of this spot. */
+  together(x: number, y: number, draw: () => void): void {
+    this.home = this.place([x, y, 0]);
+    draw();
+    this.home = undefined;
+  }
 
   /** Draws with everything moved, and turned to the left by `turn` radians. */
   at(x: number, y: number, z: number, turn: number, draw: () => void): void {
@@ -62,6 +115,12 @@ export class Mesh {
     this.frame = { x: ox, y: oy, z: oz, cos: old.cos * cos - old.sin * sin, sin: old.sin * cos + old.cos * sin };
     draw();
     this.frame = old;
+  }
+
+  /** Light that falls on the street from here, as red, green and blue from 0 to 1, for `reach` metres around. */
+  lamp(x: number, y: number, [r, g, b]: Light, reach: number, power = 1): void {
+    const [px, py] = this.place([x, y, 0]);
+    this.lamps.push(px, py, r, g, b, reach, power);
   }
 
   private place([x, y, z]: P3): P3 {
@@ -75,8 +134,8 @@ export class Mesh {
     // From the diagonals, so that it also works where two corners are the same.
     const flat = unit(cross(sub(q[2], q[0]), sub(q[3], q[1])));
     const first = this.points.length / 3;
+    this.points.push(...q[0], ...q[1], ...q[2], ...q[3]);
     for (let i = 0; i < 4; i++) {
-      this.points.push(...q[i]);
       const n = normals?.[i];
       const f = this.frame;
       this.normals.push(...(n ? unit([n[0] * f.cos - n[1] * f.sin, n[0] * f.sin + n[1] * f.cos, n[2]]) : flat));
@@ -85,13 +144,15 @@ export class Mesh {
       this.colors.push(...paint.color, 255);
     }
     this.corners.push(first, first + 1, first + 2, first, first + 2, first + 3);
+    const [x, y] = this.home ?? q[0];
+    this.homes.push(x, y);
   }
 
   /** An upright rectangle from (x0, y0) to (x1, y1). */
-  wall(paint: Paint, [x0, y0]: P2, [x1, y1]: P2, z0: number, z1: number, region?: Region): void {
+  wall(paint: Paint, [x0, y0]: P2, [x1, y1]: P2, z0: number, z1: number, region?: Region, extra = 0): void {
     const l = Math.hypot(x1 - x0, y1 - y0);
     const [a, b, c, d] = region ?? [0, 0, l, z1 - z0];
-    this.quad(paint, [[x0, y0, z0], [x1, y1, z0], [x1, y1, z1], [x0, y0, z1]], [[a, b], [c, b], [c, d], [a, d]]);
+    this.quad(paint, [[x0, y0, z0], [x1, y1, z0], [x1, y1, z1], [x0, y0, z1]], [[a, b], [c, b], [c, d], [a, d]], undefined, extra);
   }
 
   floor(paint: Paint, x0: number, y0: number, x1: number, y1: number, z: number): void {
@@ -155,6 +216,48 @@ export class Mesh {
       this.quad(paint, [corner(a, s, t), corner(b, s, t), corner(b, u, v), corner(a, u, v)]);
   }
 
+  /** A round and bent body along some points, such as an arm. It gets thinner or thicker evenly. */
+  tube(paint: Paint, points: P3[], from: number, to: number, sides = 8, steps = 3): void {
+    const line: P3[] = [points[0]];
+    for (let i = 1; i < points.length; i++)
+      for (let k = 1; k <= steps; k++) {
+        // A smooth curve through all of them.
+        const t = k / steps;
+        const [a, b, c, d] = [points[Math.max(0, i - 2)], points[i - 1], points[i], points[Math.min(points.length - 1, i + 1)]];
+        const at = (j: number) => 0.5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t * t + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t ** 3);
+        line.push([at(0), at(1), at(2)]);
+      }
+    let side: P3 | undefined;
+    const rings = line.map((at, i) => {
+      const along = unit(sub(line[Math.min(line.length - 1, i + 1)], line[Math.max(0, i - 1)]));
+      // Each ring starts where the one before did, so that nothing twists.
+      const top: P3 = unit(cross(side ?? (Math.abs(along[2]) > 0.9 ? [1, 0, 0] : cross(along, [0, 0, 1])), along));
+      side = unit(cross(along, top));
+      const r = (from + ((to - from) * i) / (line.length - 1)) / 2;
+      const ways = Array.from({ length: sides + 1 }, (_, k): P3 => {
+        const [c, s] = [Math.cos((k / sides) * 2 * Math.PI), Math.sin((k / sides) * 2 * Math.PI)];
+        return [side![0] * c + top[0] * s, side![1] * c + top[1] * s, side![2] * c + top[2] * s];
+      });
+      return { ways, spots: ways.map((w): P3 => [at[0] + w[0] * r, at[1] + w[1] * r, at[2] + w[2] * r]) };
+    });
+    for (let i = 1; i < rings.length; i++)
+      for (let k = 0; k < sides; k++) {
+        const [a, b] = [rings[i - 1], rings[i]];
+        this.quad(paint, [a.spots[k], a.spots[k + 1], b.spots[k + 1], b.spots[k]], undefined, [a.ways[k], a.ways[k + 1], b.ways[k + 1], b.ways[k]]);
+      }
+  }
+
+  /** A thin line between two points: two narrow strips that cross. */
+  string(paint: Paint, a: P3, b: P3, thick: number): void {
+    const along = unit(sub(b, a));
+    const side = unit(cross(along, Math.abs(along[2]) > 0.95 ? [1, 0, 0] : [0, 0, 1]));
+    const top = cross(side, along);
+    for (const way of [side, top]) {
+      const [dx, dy, dz] = way.map((v) => (v * thick) / 2);
+      this.quad(paint, [[a[0] - dx, a[1] - dy, a[2] - dz], [b[0] - dx, b[1] - dy, b[2] - dz], [b[0] + dx, b[1] + dy, b[2] + dz], [a[0] + dx, a[1] + dy, a[2] + dz]]);
+    }
+  }
+
   /** A beam along a line of points, which are in the middle of its bottom. */
   beam(paint: Paint, points: P3[], width: number, height: number): void {
     const sides = points.map((_, i): P3 => {
@@ -176,55 +279,85 @@ export class Mesh {
     return this.corners.length / 3;
   }
 
-  /** The model as a glTF file, with z up. */
-  toFile(): Blob {
-    const parts = [
-      { data: new Float32Array(this.points), type: "VEC3", componentType: 5126, name: "POSITION" },
-      { data: new Float32Array(this.normals), type: "VEC3", componentType: 5126, name: "NORMAL" },
-      { data: new Float32Array(this.spots), type: "VEC2", componentType: 5126, name: "TEXCOORD_0" },
-      { data: new Float32Array(this.stuffs), type: "VEC2", componentType: 5126, name: "TEXCOORD_1" },
-      { data: new Uint8Array(this.colors), type: "VEC4", componentType: 5121, name: "COLOR_0", normalized: true },
-      { data: new Uint32Array(this.corners), type: "SCALAR", componentType: 5125, name: "" },
-    ];
-    const min = [Infinity, Infinity, Infinity];
-    const max = [-Infinity, -Infinity, -Infinity];
-    for (let i = 0; i < this.points.length; i++) {
-      min[i % 3] = Math.min(min[i % 3], Math.fround(this.points[i]));
-      max[i % 3] = Math.max(max[i % 3], Math.fround(this.points[i]));
+  /** The same as `toFile`, but with everything sorted by where it stands, in squares of so many metres. */
+  toParts(size = PART): Parted {
+    const { points, corners, homes } = this;
+    const cells = new Map<string, { at: P2; own: number[] }>();
+    for (let i = 0; i < corners.length; i += 6) {
+      const [x, y] = [Math.floor(homes[i / 3] / size), Math.floor(homes[i / 3 + 1] / size)];
+      const key = `${x},${y}`;
+      let cell = cells.get(key);
+      if (!cell) cells.set(key, (cell = { at: [(x + 0.5) * size, (y + 0.5) * size], own: [] }));
+      for (let k = 0; k < 6; k++) cell.own.push(corners[i + k]);
     }
-    let offset = 0;
-    const bufferViews = parts.map(({ data, name }) => {
-      const view = { buffer: 0, byteOffset: offset, byteLength: data.byteLength, target: name ? 34962 : 34963 };
-      offset += data.byteLength;
-      return view;
+    let start = 0;
+    const parts = [...cells.values()].map(({ at, own }): Part => {
+      const [low, high] = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+      for (const corner of own)
+        for (let k = 0; k < 3; k++) {
+          low[k] = Math.min(low[k], points[corner * 3 + k]);
+          high[k] = Math.max(high[k], points[corner * 3 + k]);
+        }
+      const span: Span = [start, own.length];
+      start += own.length;
+      const [x, y, z] = low.map((v, k) => (v + high[k]) / 2);
+      // Leaves and flags move a little.
+      return { span, ball: [x, y, z, Math.hypot(high[0] - x, high[1] - y, high[2] - z) + 0.3], at };
     });
-    const accessors = parts.map(({ type, componentType, normalized, name }, bufferView) => ({
-      bufferView,
-      type,
-      componentType,
-      ...(normalized && { normalized }),
-      count: name ? this.points.length / 3 : this.corners.length,
-      ...(name === "POSITION" && { min, max }),
-    }));
-    const attributes = Object.fromEntries(parts.flatMap(({ name }, i) => (name ? [[name, i]] : [])));
-    const json = JSON.stringify({
-      asset: { version: "2.0" },
-      scene: 0,
-      scenes: [{ nodes: [0] }],
-      nodes: [{ mesh: 0 }],
-      materials: [{ doubleSided: true }],
-      meshes: [{ primitives: [{ attributes, indices: parts.length - 1, material: 0 }] }],
-      accessors,
-      bufferViews,
-      buffers: [{ byteLength: offset }],
-    });
-    const text = new TextEncoder().encode(json.padEnd(Math.ceil(json.length / 4) * 4));
-    const head = (...numbers: number[]) => new Uint32Array(numbers);
-    return new Blob([
-      head(0x46546c67, 2, 28 + text.length + offset, text.length, 0x4e4f534a),
-      text,
-      head(offset, 0x004e4942),
-      ...parts.map((p) => p.data),
-    ]);
+    return { file: this.toFile([...cells.values()].flatMap(({ own }) => own)), parts };
   }
+
+  /** The model as a glTF file, with z up. */
+  toFile(corners = this.corners): Blob {
+    const { points, normals, spots, stuffs, colors } = this;
+    return toGlb({ POSITION: [3, new Float32Array(points)], NORMAL: [3, new Float32Array(normals)], TEXCOORD_0: [2, new Float32Array(spots)], TEXCOORD_1: [2, new Float32Array(stuffs)], COLOR_0: [4, new Uint8Array(colors)] }, corners);
+  }
+}
+
+/**
+ * A glTF file with one shape: numbers per corner with how many belong together, and three corners per
+ * triangle. `_FEATURE_ID_0` says which thing a corner belongs to, as in the files of the city.
+ */
+export function toGlb(attributes: Record<string, [size: 1 | 2 | 3 | 4, data: Float32Array<ArrayBuffer> | Uint8Array<ArrayBuffer>]>, corners: number[], reach?: { min: P3; max: P3 }): Blob {
+  const names = Object.keys(attributes);
+  const parts = [...Object.values(attributes).map(([size, data]) => ({ size, data })), { size: 1, data: new Uint32Array(corners) }];
+  const points = attributes.POSITION[1];
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < points.length; i++) {
+    min[i % 3] = Math.min(min[i % 3], points[i]);
+    max[i % 3] = Math.max(max[i % 3], points[i]);
+  }
+  let offset = 0;
+  const bufferViews = parts.map(({ data }, i) => {
+    const view = { buffer: 0, byteOffset: offset, byteLength: data.byteLength, target: names[i] ? 34962 : 34963 };
+    offset += data.byteLength;
+    return view;
+  });
+  const accessors = parts.map(({ size, data }, bufferView) => ({
+    bufferView,
+    type: ["SCALAR", "SCALAR", "VEC2", "VEC3", "VEC4"][size],
+    componentType: data instanceof Uint8Array ? 5121 : data instanceof Uint32Array ? 5125 : 5126,
+    ...(data instanceof Uint8Array && { normalized: true }),
+    count: data.length / size,
+    // Things that move need more room than their shape at rest.
+    ...(names[bufferView] === "POSITION" && { min, max, ...reach }),
+  }));
+  const owned = names.includes("_FEATURE_ID_0");
+  const extensions = owned ? { EXT_mesh_features: { featureIds: [{ featureCount: attributes._FEATURE_ID_0[1].length, attribute: 0 }] } } : undefined;
+  const json = JSON.stringify({
+    asset: { version: "2.0" },
+    extensionsUsed: owned ? ["EXT_mesh_features"] : undefined,
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    materials: [{ doubleSided: true }],
+    meshes: [{ primitives: [{ attributes: Object.fromEntries(names.map((name, i) => [name, i])), indices: names.length, material: 0, extensions }] }],
+    accessors,
+    bufferViews,
+    buffers: [{ byteLength: offset }],
+  });
+  const text = new TextEncoder().encode(json.padEnd(Math.ceil(json.length / 4) * 4));
+  const head = (...numbers: number[]) => new Uint32Array(numbers);
+  return new Blob([head(0x46546c67, 2, 28 + text.length + offset, text.length, 0x4e4f534a), text, head(offset, 0x004e4942), ...parts.map((p) => p.data)]);
 }

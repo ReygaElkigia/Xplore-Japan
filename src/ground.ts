@@ -1,6 +1,9 @@
 import { type ImageryTypes, type Rectangle, type Request, UrlTemplateImageryProvider } from "cesium";
 import type { GroundReply, GroundRequest } from "./ground.worker";
 
+/** Finest level of the pictures of the ground. */
+export const SHARPEST = 20;
+
 /** Ground that is painted in the browser, see ground.worker.ts. */
 export class PaintedGround extends UrlTemplateImageryProvider {
   private readonly worker = new Worker(new URL("./ground.worker.ts", import.meta.url), { type: "module" });
@@ -8,7 +11,7 @@ export class PaintedGround extends UrlTemplateImageryProvider {
   private next = 0;
 
   constructor(rectangle: Rectangle) {
-    super({ url: "painted", tileWidth: 512, tileHeight: 512, minimumLevel: 5, maximumLevel: 20, rectangle });
+    super({ url: "painted", tileWidth: 512, tileHeight: 512, minimumLevel: 5, maximumLevel: SHARPEST, rectangle });
     this.worker.onmessage = ({ data }: MessageEvent<GroundReply>) => {
       const asked = this.waiting.get(data.id);
       this.waiting.delete(data.id);

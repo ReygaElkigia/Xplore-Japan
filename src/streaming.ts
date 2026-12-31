@@ -1,8 +1,13 @@
-import { BoundingSphere, type Cesium3DTile, type Cesium3DTileFeature, Cesium3DTileset, CullingVolume, type Scene } from "cesium";
-import { shaderFor } from "./shaders";
+import { BoundingSphere, Cartesian3, type Cesium3DTile, Cesium3DTileColorBlendMode, type Cesium3DTileFeature, Cesium3DTileset, CullingVolume, type Scene } from "cesium";
+import { ownData } from "./map-data";
+import { OWN_LIGHT, shaderFor } from "./shaders";
+import type { Thing } from "./solid";
+import { kioskNames } from "./survey";
+import { measureParts } from "./triangles";
+import { describeBuilding } from "./uses";
 
-/** `base` is the simple version of every building; `bldg` the detailed version of some. */
-export type TilesetKind = "base" | "bldg" | "brid" | "frn" | "veg";
+/** `base` is the simple version of every building; `bldg` the detailed version of some, `brid` bridges and `frn` the walls of castles. */
+export type TilesetKind = "base" | "bldg" | "brid" | "frn";
 
 export interface TilesetInfo {
   id: string;
@@ -16,7 +21,7 @@ export interface TilesetInfo {
 }
 
 /** How far from the player each layer keeps its full detail, in metres. */
-const FULL_DETAIL: Record<TilesetKind, number> = { base: 260, bldg: 150, brid: 150, frn: 70, veg: 110 };
+const FULL_DETAIL: Record<TilesetKind, number> = { base: 260, bldg: 150, brid: 150, frn: 70 };
 /** Phones have far less memory, and a browser tab that uses too much is closed. */
 const SHARE = matchMedia("(pointer: coarse)").matches ? 0.5 : 1;
 /** Screen height over twice the tangent of half the field of view: 900 px at 72 degrees. */
@@ -25,7 +30,7 @@ const PIXELS_PER_RADIAN = 620;
  * Megabytes each layer may keep. With less than the surroundings need, tiles are
  * thrown out and unpacked again without end, which shows as stutter and flicker.
  */
-const CACHE: Record<TilesetKind, number> = { base: 192, bldg: 640, brid: 384, frn: 192, veg: 192 };
+const CACHE: Record<TilesetKind, number> = { base: 192, bldg: 640, brid: 384, frn: 192 };
 
 /** `Cesium3DTile.refine` of tiles whose children take their place. */
 const REPLACE = 1;
@@ -62,6 +67,8 @@ class DuplicateFilter {
   replaced: ReadonlySet<string> = new Set();
   /** Those of which only the simple version is shown. */
   simplified: ReadonlySet<string> = new Set();
+  /** Goes up whenever buildings are hidden or shown. */
+  changes = 0;
 
   watch(tileset: Cesium3DTileset, kind: "base" | "bldg"): void {
     this.tiles.set(tileset, new Map());
@@ -77,7 +84,6 @@ class DuplicateFilter {
 
   /** Hides what a model replaces among things that are not buildings. */
   clean({ content }: Cesium3DTile): void {
-    if (this.replaced.size === 0) return;
     for (let i = 0; i < content.featuresLength; i++) {
       const feature = content.getFeature(i);
       if (this.replaced.has(feature.getProperty("gml_id"))) feature.show = false;
@@ -85,11 +91,13 @@ class DuplicateFilter {
   }
 
   private add(tileset: Cesium3DTileset, tile: Cesium3DTile, kind: "base" | "bldg"): void {
+    this.changes++;
     const { content } = tile;
     const found: Found = [];
     for (let i = 0; i < content.featuresLength; i++) {
       const feature = content.getFeature(i);
       const id = feature.getProperty("gml_id") as string | undefined;
+      describeBuilding(feature, kind === "bldg");
       if (id && (this.replaced.has(id) || (kind === "bldg" && this.simplified.has(id)))) feature.show = false;
       else if (id) found.push([id, feature]);
     }
@@ -107,6 +115,7 @@ class DuplicateFilter {
     if (this.drawn.has(tile)) return;
     const found = this.tiles.get(tileset)?.get(tile);
     if (!found) return;
+    this.changes++;
     this.drawn.add(tile);
     for (const [id] of found) {
       const count = this.detailed.get(id) ?? 0;
@@ -122,6 +131,7 @@ class DuplicateFilter {
 
   private undraw(tileset: Cesium3DTileset, tile: Cesium3DTile): void {
     if (!this.drawn.delete(tile)) return;
+    this.changes++;
     for (const [id] of this.tiles.get(tileset)?.get(tile) ?? []) {
       const count = this.detailed.get(id)! - 1;
       if (count > 0) this.detailed.set(id, count);
@@ -152,32 +162,75 @@ export class CityStreamer {
   private readonly failed = new Set<string>();
   private readonly duplicates = new DuplicateFilter();
   private readonly surroundings = new BoundingSphere();
+  /** Until when no more tiles are measured. */
+  private rest = 0;
   /** How far the player can see, in metres. Nothing beyond is loaded. */
   range = 240;
 
   private constructor(
     private readonly scene: Scene,
     private readonly catalog: TilesetInfo[],
+    /** Ways down to the subway and the like, which are built with the streets. */
+    private readonly kiosks: string[],
   ) {}
 
   static async create(scene: Scene): Promise<CityStreamer> {
-    const res = await fetch("./data/tilesets.json");
-    if (!res.ok) throw new Error(`City catalogue: HTTP ${res.status}`);
-    return new CityStreamer(scene, await res.json());
+    const [catalog, kiosks] = await Promise.all([ownData("tilesets.json").then((res) => res.json()), kioskNames()]);
+    return new CityStreamer(scene, catalog, kiosks);
   }
 
   hasBuildings(lon: number, lat: number): boolean {
     return this.catalog.some((t) => (t.kind === "base" || t.kind === "bldg") && distanceTo(t.bbox, lon, lat) === 0);
   }
 
-  /** The areas that have bridges, as west, south, east and north. */
-  get bridges(): number[][] {
-    return this.catalog.filter((t) => t.kind === "brid").map((t) => t.bbox);
+  /** Whether it is clear what the city data holds around the player. */
+  get known(): boolean {
+    return [...this.active.values()].every(({ tileset }) => tileset);
   }
 
-  /** Whether the city data has things of this kind here. */
-  has(kind: TilesetKind, lon: number, lat: number): boolean {
-    return this.catalog.some((t) => t.kind === kind && distanceTo(t.bbox, lon, lat) === 0);
+  /** Whether the city data has things of this kind within so many metres. Its outlines promise more than there is. */
+  has(kind: TilesetKind, lon: number, lat: number, metres: number): boolean {
+    const at = Cartesian3.fromDegrees(lon, lat, this.scene.camera.positionCartographic.height);
+    const holds = (tile: Cesium3DTile): boolean => {
+      const { center, radius } = tile.boundingSphere;
+      const away = Cartesian3.distance(center, at);
+      return tile.children.length ? away < radius + metres && tile.children.some(holds) : away < metres + radius * 0.4;
+    };
+    return [...this.active.values()].some(({ info, tileset }) => info.kind === kind && tileset && holds(tileset.root));
+  }
+
+  /** Goes up whenever buildings are hidden or shown. */
+  get changes(): number {
+    return this.duplicates.changes;
+  }
+
+  /** The finest version of everything that is loaded within so many metres of a spot. */
+  around(at: Cartesian3, metres: number): Thing[] {
+    const found: Thing[] = [];
+    /** Adds what is there, and says whether that is all of it. */
+    const add = (tile: Cesium3DTile): boolean => {
+      const { center, radius } = tile.boundingSphere;
+      if (Cartesian3.distance(center, at) > radius + metres) return true;
+      const own = () => {
+        const { content } = tile;
+        const model = tile.contentReady ? content._model : undefined;
+        if (!model?.ready) return false;
+        found.push({ model, hidden: content.featuresLength ? (owner) => !content.getFeature(owner).show : undefined });
+        return true;
+      };
+      if (!tile.children.length) return own();
+      const before = found.length;
+      const all = tile.children.map(add).every(Boolean);
+      if (tile.refine !== REPLACE) return own() && all;
+      if (all) return true;
+      // Until all of the finer tiles are there, the coarse one stays.
+      const some = found.splice(before);
+      if (own()) return true;
+      found.push(...some);
+      return false;
+    };
+    for (const { tileset } of this.active.values()) if (tileset) add(tileset.root);
+    return found;
   }
 
   update(lon: number, lat: number): void {
@@ -190,7 +243,7 @@ export class CityStreamer {
 
   /** Leaves buildings out of everything that is loaded from now on: altogether, or only their detailed version. */
   leaveOut(all: ReadonlySet<string>, detailed: ReadonlySet<string>): void {
-    this.duplicates.replaced = all;
+    this.duplicates.replaced = new Set([...this.kiosks, ...all]);
     this.duplicates.simplified = detailed;
   }
 
@@ -240,6 +293,7 @@ export class CityStreamer {
     this.active.set(info.id, entry);
     try {
       const tileset = await Cesium3DTileset.fromUrl(info.url, {
+        ...OWN_LIGHT,
         maximumScreenSpaceError: (info.error * PIXELS_PER_RADIAN) / (FULL_DETAIL[info.kind] * SHARE),
         cacheBytes: CACHE[info.kind] * SHARE * 1024 * 1024,
         maximumCacheOverflowBytes: 256 * SHARE * 1024 * 1024,
@@ -250,6 +304,9 @@ export class CityStreamer {
         cullRequestsWhileMoving: false,
       });
       tileset.customShader = shaderFor(info.kind);
+      // The colours of buildings carry what is known about them, see uses.ts. They tint nothing.
+      tileset.colorBlendMode = Cesium3DTileColorBlendMode.MIX;
+      tileset.colorBlendAmount = 0;
       // The player may have left, or left and come back, in the meantime.
       if (this.active.get(info.id) !== entry) {
         tileset.destroy();
@@ -257,6 +314,7 @@ export class CityStreamer {
       }
       if (info.kind === "base" || info.kind === "bldg") this.duplicates.watch(tileset, info.kind);
       else tileset.tileLoad.addEventListener((tile: Cesium3DTile) => this.duplicates.clean(tile));
+      tileset.tileVisible.addEventListener((tile: Cesium3DTile) => this.measure(tile));
       this.scene.primitives.add(tileset);
       entry.tileset = tileset;
     } catch (err) {
@@ -264,6 +322,12 @@ export class CityStreamer {
       if (this.active.get(info.id) === entry) this.active.delete(info.id);
       this.failed.add(info.id);
     }
+  }
+
+  /** Called every frame for each tile on screen. Has to wait for the graphics chip, so it takes turns with the rest. */
+  private measure({ content: { _model } }: Cesium3DTile): void {
+    const now = performance.now();
+    if (_model && now > this.rest && measureParts(_model)) this.rest = performance.now() + 3 * (performance.now() - now);
   }
 
   private unload(id: string): void {

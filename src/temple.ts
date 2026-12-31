@@ -365,6 +365,34 @@ export function hozomon(): Mesh {
   return m;
 }
 
+/** The gate in the east, built in 1618: four pillars carry it, with four more in front and four behind. */
+export function nitenmon(): Mesh {
+  const m = new Mesh();
+  const [xs, ys] = [[-4.05, -1.6, 1.6, 4.05], [-2.5, 0, 2.5]];
+  m.box(STONE, -5.3, -3.7, -1, 5.3, 3.7, 0.15);
+  walls(m, { xs, ys, z: 0.15, height: 4.5, r: 0.25, front: ["niche", "open", "niche"], back: ["niche", "open", "niche"], side: ["open", "open"] });
+  for (const s of SIDES) {
+    m.wall(PANELS, [s * 4.05, -2.5], [s * 4.05, 2.5], 0.15, 4.65, [0, 0, 4.2, 3.45]);
+    m.wall(PANELS, [s * 1.6, -2.5], [s * 1.6, 2.5], 0.15, 3.5, [0, 0, 4.2, 2.3]);
+    m.wall(WHITE, [s * 1.6, -2.5], [s * 1.6, 2.5], 3.5, 4.65);
+    m.wall(DARK, [s * 1.6, 0], [s * 4.05, 0], 0.15, 4.65);
+    m.post(RED, s * 1.6, 0, 0.15, 4.65, 0.28, 12);
+    m.box(RED, s * 1.6 - 0.1, -2.5, 3.4, s * 1.6 + 0.1, 2.5, 3.65);
+    for (const z of [0.15, 1.7, 3.4]) m.box(RED, s * 4.05 - 0.1, -2.5, z, s * 4.05 + 0.1, 2.5, z + 0.24);
+    // The doors, folded back beside the way.
+    m.box(DARK_RED, s * 1.44 - 0.05, 0.3, 0.3, s * 1.44 + 0.05, 1.85, 3.35);
+    for (const z of [0.7, 1.8, 2.9]) m.box(GOLD, s * 1.44 - 0.07, 0.3, z, s * 1.44 + 0.07, 0.9, z + 0.09);
+  }
+  // Two of the four kings who guard the directions of the sky.
+  guardian(m, 2.82, -1.25, 0.45, 2.7, paint(Stuff.Plain, 82, 128, 122), GOLD);
+  guardian(m, -2.82, -1.25, 0.45, 2.7, paint(Stuff.Plain, 172, 78, 56), LATTICE);
+  m.floor(PANELS, -4.05, -2.5, 4.05, 2.5, 4.64);
+  brackets(m, 8.3, 5.2, 4.65, 0.85, 1.6);
+  sign(m, -3.78, 4.5, 1, 1.45, PICTURE.nitenmon);
+  roof(m, { w: 12.7, d: 10.5, z: 6.1, rise: 3.3, hip: 0, lift: 0, walls: [8.5, 5.4], scale: 0.75 });
+  return m;
+}
+
 export function hall(): Mesh {
   const m = new Mesh();
   const middle = 2.6;

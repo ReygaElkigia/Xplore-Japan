@@ -57,6 +57,7 @@
         <p id="place-about"></p>
       </div>
       <div id="corner">
+        <p id="clock"></p>
         <p id="fps" hidden></p>
         <button type="button" class="button white open-settings">Settings</button>
         <button type="button" id="leave" class="button">Back to map</button>
@@ -92,7 +93,7 @@
         <h2 id="settings-title">Settings</h2>
         <fieldset>
           <legend>Graphics</legend>
-          <div class="choices" id="graphics">
+          <div class="choices thirds" id="graphics">
             <label><input type="radio" name="graphics" value="auto" /><span>Auto</span></label>
             <label><input type="radio" name="graphics" value="low" /><span>Low</span></label>
             <label><input type="radio" name="graphics" value="medium" /><span>Medium</span></label>
@@ -102,6 +103,20 @@
           </div>
           <p id="settings-device"></p>
           <p id="settings-now"></p>
+        </fieldset>
+        <fieldset>
+          <legend>Time and weather</legend>
+          <div class="choices thirds">
+            <label><input type="radio" name="pace" value="japan" /><span>Japan time</span></label>
+            <label><input type="radio" name="pace" value="fast" /><span>Fast day</span></label>
+            <label><input type="radio" name="pace" value="still" /><span>Fixed</span></label>
+          </div>
+          <p id="settings-time"></p>
+          <div class="rows">
+            <label><span>Time of day</span><input type="range" name="hour" min="0" max="23.5" step="0.5" /><output></output></label>
+            <label><span>Weather</span><select name="weather"></select></label>
+            <label><span>Season</span><select name="season"><option value="auto">Like in Japan now</option><option value="spring">Spring</option><option value="summer">Summer</option><option value="autumn">Autumn</option><option value="winter">Winter</option></select></label>
+          </div>
         </fieldset>
         <fieldset>
           <legend>Frames per second</legend>
@@ -118,7 +133,10 @@
           <label><span>Resolution</span><input type="range" name="scale" min="40" max="100" step="5" /><output></output></label>
           <label><span>View distance</span><input type="range" name="view" min="120" max="500" step="20" /><output></output></label>
           <label><span>Street objects</span><input type="range" name="street" min="0" max="300" step="20" /><output></output></label>
+          <label><span>Cars</span><input type="range" name="cars" min="0" max="80" step="2" /><output></output></label>
+          <label><span>People</span><input type="range" name="people" min="0" max="400" step="10" /><output></output></label>
           <label><span>Shadows</span><select name="shadows"><option value="off">Off</option><option value="soft">Normal</option><option value="sharp">Sharp</option></select></label>
+          <label><span>Reflections</span><select name="mirrors"><option value="0">Off</option><option value="12">Normal</option><option value="20">Sharp</option></select></label>
           <label><span>Smooth edges</span><select name="samples"><option value="1">Off</option><option value="2">2x</option><option value="4">4x</option></select></label>
           <label><span>Look speed</span><input type="range" name="look" min="0.4" max="2.4" step="0.1" /><output></output></label>
         </fieldset>

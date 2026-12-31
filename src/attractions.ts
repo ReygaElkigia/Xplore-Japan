@@ -43,9 +43,7 @@ function board(pictures: Region[], z: number, w: number, h: number): () => Mesh 
 function blob(m: Mesh, color: ReturnType<typeof paint>, x: number, y: number, z: number, w: number, h: number, sides = 14): void {
   m.round(color, x, y, spread(-1, 1, 8).map((t): P2 => [Math.sqrt(Math.max(0, 1 - t * t)) * w, z + t * h]), sides);
 }
-function limb(m: Mesh, color: ReturnType<typeof paint>, points: P3[], from: number, to: number): void {
-  for (let i = 1; i < points.length; i++) m.bar(color, points[i - 1], points[i], from + ((to - from) * i) / points.length);
-}
+const limb = (m: Mesh, color: ReturnType<typeof paint>, points: P3[], from: number, to: number) => m.tube(color, points, from, to);
 
 /** A giant crab above the door of a seafood restaurant. */
 function crab(): Mesh {
@@ -84,10 +82,12 @@ function octopus(): Mesh {
     limb(m, WHITE, [[s * 1.6, -1.1, 7.95], [s * 2.2, -1.1, 8.5]], 0.28, 0.18);
   }
   m.round(paint(Stuff.Lacquer, 240, 150, 110), 0, -2.9, [[0.16, 6.35], [0.3, 6.6], [0.3, 6.75], [0.12, 6.9]], 10);
+  // Arms that curl up at their ends, with suckers below.
   for (let k = 0; k < 8; k++) {
     const a = (k / 8) * 2 * Math.PI + 0.2;
-    const line = [0.9, 1.9, 2.7, 3.2, 3.0].map((r, i): P3 => [Math.cos(a) * r, -1.2 + Math.sin(a) * r * 0.55, [6.2, 5.6, 5.5, 5.9, 6.5][i]]);
-    limb(m, skin, line, 0.75, 0.2);
+    const line = [0.8, 1.55, 2.4, 3.05, 3.3, 3.05, 2.7, 2.72].map((r, i): P3 => [Math.cos(a) * r, -1.2 + Math.sin(a) * r * 0.55, [6.35, 5.65, 5.3, 5.4, 5.95, 6.4, 6.25, 5.95][i]]);
+    limb(m, skin, line, 0.95, 0.16);
+    for (const [r, z, size] of [[1.9, 5.13, 0.17], [2.4, 4.98, 0.15], [2.8, 5.02, 0.12]]) blob(m, PALE, Math.cos(a) * r, -1.2 + Math.sin(a) * r * 0.55, z, size, 0.07, 8);
   }
   // A dish with six of them.
   for (let i = 0; i < 6; i++) blob(m, paint(Stuff.Lacquer, 190, 116, 44), -2.6 + i * 1.04, -0.9, 4.6, 0.5, 0.48, 10);
@@ -181,6 +181,48 @@ function torii(wide: number, high: number): () => Mesh {
   };
 }
 
+/** One of the two lions of stone that guard a gate. The right one opens its mouth, the left one keeps it shut. */
+function guardian(side: number): Mesh {
+  const m = new Mesh();
+  const stone = paint(Stuff.Stone, 158, 155, 146);
+  m.box(GRANITE, -1.05, -1.25, -0.4, 1.05, 1.25, 0.2);
+  m.box(GRANITE, -0.84, -1.04, 0.2, 0.84, 1.04, 0.42);
+  m.box(GRANITE, -0.6, -0.8, 0.42, 0.6, 0.8, 1.36);
+  m.box(GRANITE, -0.7, -0.9, 1.36, 0.7, 0.9, 1.54, true);
+  // They sit, and turn a little to each other.
+  m.at(0, 0.06, 1.54, side * -0.35, () => {
+    limb(m, stone, [[0, 0.36, 0.26], [0, 0.12, 0.52], [0, -0.1, 0.84]], 0.62, 0.46);
+    for (const s of SIDES) {
+      blob(m, stone, s * 0.2, 0.24, 0.24, 0.23, 0.27);
+      blob(m, stone, s * 0.25, -0.06, 0.08, 0.13, 0.09);
+      limb(m, stone, [[s * 0.15, -0.14, 0.74], [s * 0.19, -0.25, 0.4], [s * 0.17, -0.27, 0.06]], 0.24, 0.17);
+      blob(m, stone, s * 0.17, -0.34, 0.07, 0.115, 0.085);
+      // Ears that hang down, and brows over deep eyes.
+      limb(m, stone, [[s * 0.15, -0.14, 1.27], [s * 0.27, -0.16, 1.2], [s * 0.29, -0.2, 1.06]], 0.13, 0.05);
+      limb(m, stone, [[s * 0.03, -0.43, 1.13], [s * 0.11, -0.43, 1.18], [s * 0.19, -0.35, 1.14]], 0.07, 0.05);
+      blob(m, paint(Stuff.Stone, 60, 58, 54), s * 0.095, -0.425, 1.09, 0.035, 0.032, 8);
+    }
+    blob(m, stone, 0, -0.2, 1.07, 0.26, 0.24);
+    // The muzzle, with a broad nose, and a jaw below it.
+    const open = side > 0 ? 0.1 : 0.035;
+    blob(m, stone, 0, -0.41, 1.02, 0.15, 0.075);
+    blob(m, stone, 0, -0.54, 1.05, 0.06, 0.045, 10);
+    blob(m, stone, 0, -0.38, 1.0 - open, 0.13, 0.06);
+    if (side > 0) m.box(paint(Stuff.Stone, 52, 44, 40), -0.1, -0.46, 0.93, 0.1, -0.3, 0.98, true);
+    // Curls all around the head and down the chest.
+    for (let row = 0; row < 3; row++)
+      for (let k = 0; k <= 8; k++) {
+        const a = (k / 8 - 0.5) * (3.9 - row * 0.5);
+        blob(m, stone, Math.sin(a) * (0.25 + row * 0.03), -0.12 + Math.cos(a) * (0.17 + row * 0.03), 1.2 - row * 0.15, 0.075, 0.08, 7);
+      }
+    for (const [x, z] of [[0, 0.82], [0.12, 0.8], [-0.12, 0.8], [0.06, 0.7], [-0.06, 0.7]]) blob(m, stone, x, -0.33, z, 0.07, 0.075, 7);
+    // The tail stands up like a flame.
+    limb(m, stone, [[0, 0.5, 0.2], [0, 0.6, 0.55], [0, 0.46, 1.0]], 0.24, 0.05);
+    for (const s of SIDES) limb(m, stone, [[0, 0.52, 0.3], [s * 0.17, 0.58, 0.5], [s * 0.15, 0.5, 0.78]], 0.17, 0.04);
+  });
+  return m;
+}
+
 /** A red gate of two floors, as in front of Yasaka Shrine. */
 function shrineGate(): Mesh {
   const m = new Mesh();
@@ -208,14 +250,14 @@ function shrineGate(): Mesh {
   return m;
 }
 
-/** Four clock faces around the turret on the corner of Ginza 4-chome. */
+/** Four clock faces around the turret on the corner of Ginza 4-chome. They look exactly to the north, east, south and west. */
 function clockTurret(): Mesh {
   const m = new Mesh();
   const stone = paint(Stuff.Plain, 214, 204, 182);
   m.box(stone, -3.1, -3.1, 27, 3.1, 3.1, 37.8);
   for (let k = 0; k < 4; k++) m.at(0, 0, 0, (k * Math.PI) / 2, () => {
     for (const x of [-2.7, 2.7]) m.box(stone, x - 0.4, -3.25, 26, x + 0.4, -3.1, 37.8);
-    m.wall(LIT, [-2, -3.16], [2, -3.16], 31.2, 35.2, SPECIAL.clock);
+    m.wall(paint(Stuff.Clock, 255, 255, 255), [-1.6, -3.16], [1.6, -3.16], 32.2, 35.4, [-1, -1, 1, 1], 1);
     m.wall(paint(Stuff.Panes, 236, 230, 214), [-1.6, -3.16], [1.6, -3.16], 27, 30.4, [0, 0, 3, 3]);
   });
   m.box(stone, -3.6, -3.6, 37.8, 3.6, 3.6, 38.6, true);
@@ -275,9 +317,11 @@ export const ATTRACTIONS: Site[] = [
     lat: 35.694,
     lon: 139.7012,
     sheet: paintBillboards,
-    // The city data has the plain steel arch of this gate.
-    without: ["frn_20a3d605-92df-4b41-81c4-1035111e28a8", "frn_d05a756a-a40d-4e20-981e-91ddf178960f", "frn_37c603d0-bc71-49c3-9be2-0be872999c98"],
-    buildings: [{ east: -15.5, north: -14.6, turn: -16.4, make: streetGate(SPECIAL.kabukicho, 8.6, 5.4) }],
+    // Two streets of the quarter begin at a gate.
+    buildings: [
+      { east: -15.5, north: -14.6, turn: -16.4, make: streetGate(SPECIAL.kabukicho, 8.6, 5.4) },
+      { east: 104.5, north: -46.6, turn: -18, make: streetGate(SPECIAL.sakura, 6.4, 4.4) },
+    ],
   },
   {
     lat: 35.69385,
@@ -301,17 +345,18 @@ export const ATTRACTIONS: Site[] = [
       { east: 36.4, north: 18, turn: -96, make: board([SPECIAL.electric], 22, 15, 3.75) },
     ],
   },
-  { lat: 35.003699, lon: 135.77793, sheet: paintBillboards, buildings: [{ id: "bldg_93acca46-75ff-48d5-aaa5-c140c78ea8af", east: 0, north: 0, turn: -90, make: shrineGate }] },
+  { lat: 35.003699, lon: 135.77793, flood: [0.8, 0.52, 0.3], sheet: paintBillboards, buildings: [{ id: "bldg_93acca46-75ff-48d5-aaa5-c140c78ea8af", east: 0, north: 0, turn: -90, make: shrineGate }] },
   {
     // Wakamiya Avenue in Kamakura, with the second and third gate on the way to the shrine.
     lat: 35.3225,
     lon: 139.5535,
-    axis: 27.5,
+    axis: 26.94,
     sheet: paintBillboards,
     buildings: [
-      { east: 146, north: 165, make: torii(8.4, 9.4) },
-      { east: -95, north: -318, make: torii(8.8, 10.4) },
+      { east: 136.6, north: 143.3, make: torii(9.1, 10.4) },
+      { east: -81.2, north: -291.6, make: torii(8, 9.2) },
+      ...SIDES.map((s) => ({ east: -80 + s * 3.2 * 0.8915, north: -289 - s * 3.2 * 0.4531, make: () => guardian(s) })),
     ],
   },
-  { lat: 35.67166, lon: 139.76503, sheet: paintBillboards, buildings: [{ east: 2, north: -13, turn: 47, make: clockTurret }] },
+  { lat: 35.67166, lon: 139.76503, sheet: paintBillboards, buildings: [{ east: 1.9, north: -14.1, turn: 3, make: clockTurret }] },
 ];

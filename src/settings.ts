@@ -1,3 +1,6 @@
+import type { Pace, Season } from "./daylight";
+import { type Kind, KINDS } from "./weather";
+
 export type Tier = "low" | "medium" | "high" | "ultra";
 export interface Options {
   /** Share of the screen's own resolution. */
@@ -5,10 +8,15 @@ export interface Options {
   /** Smooth edges: samples per pixel. */
   samples: 1 | 2 | 4;
   shadows: "off" | "soft" | "sharp";
+  /** Steps to find what a wet street mirrors. 0 for no mirror images. */
+  mirrors: number;
   /** How far you can see, in metres. */
   view: number;
-  /** How far poles, signs, trees and cars are drawn, in metres. 0 for none. */
+  /** How far poles, signs, trees and bicycles are drawn, in metres. 0 for none. */
   street: number;
+  /** How many cars and people there can be around you at once. */
+  cars: number;
+  people: number;
 }
 export interface Settings {
   graphics: "auto" | Tier | "custom";
@@ -17,13 +25,18 @@ export interface Settings {
   showFps: boolean;
   /** Times the normal speed of looking around. */
   look: number;
+  pace: Pace;
+  /** Hour of the day, for clocks that do not follow the one in Japan. */
+  hour: number;
+  weather: "auto" | Kind;
+  season: Season;
 }
 
 export const PRESETS: Record<Tier, Options> = {
-  low: { scale: 0.6, samples: 1, shadows: "off", view: 160, street: 60 },
-  medium: { scale: 0.8, samples: 2, shadows: "soft", view: 240, street: 120 },
-  high: { scale: 1, samples: 2, shadows: "soft", view: 300, street: 180 },
-  ultra: { scale: 1, samples: 4, shadows: "sharp", view: 400, street: 260 },
+  low: { scale: 0.6, samples: 1, shadows: "off", mirrors: 0, view: 160, street: 60, cars: 14, people: 50 },
+  medium: { scale: 0.8, samples: 2, shadows: "soft", mirrors: 12, view: 240, street: 120, cars: 26, people: 140 },
+  high: { scale: 1, samples: 2, shadows: "soft", mirrors: 12, view: 300, street: 180, cars: 40, people: 240 },
+  ultra: { scale: 1, samples: 4, shadows: "sharp", mirrors: 20, view: 400, street: 260, cars: 64, people: 340 },
 };
 const NAMES: Record<Tier, string> = { low: "Low", medium: "Medium", high: "High", ultra: "Ultra" };
 
@@ -55,7 +68,7 @@ export function detectDevice(canvas: HTMLCanvasElement): Device {
 }
 
 const KEY = "xplore-settings";
-const START: Settings = { graphics: "auto", fps: "auto", custom: PRESETS.medium, showFps: false, look: 1 };
+const START: Settings = { graphics: "auto", fps: "auto", custom: PRESETS.medium, showFps: false, look: 1, pace: "japan", hour: 17, weather: "auto", season: "auto" };
 
 function read(): Settings {
   try {
@@ -69,6 +82,8 @@ function read(): Settings {
 /** Remembers the choices, and runs the window in which they are made. */
 export class SettingsMenu {
   value = read();
+  /** The hour on the clock outside, 0 to 24. */
+  hourNow = () => this.value.hour;
   private readonly dialog = document.getElementById("settings") as HTMLDialogElement;
   private readonly form = this.dialog.querySelector("form")!;
 
@@ -80,6 +95,8 @@ export class SettingsMenu {
     for (const button of document.querySelectorAll<HTMLElement>(".open-settings")) button.onclick = () => this.open();
     form.addEventListener("input", (e) => this.take(e.target as HTMLInputElement));
     dialog.querySelector<HTMLElement>("#settings-reset")!.onclick = () => this.set({ ...START });
+    const weather = form.elements.namedItem("weather") as HTMLSelectElement;
+    for (const [value, name] of [["auto", "Changing"], ...Object.entries(KINDS)]) weather.add(new Option(name, value));
     // A click beside the window closes it too.
     dialog.addEventListener("click", (e) => e.target === dialog && dialog.close());
     this.show();
@@ -99,6 +116,7 @@ export class SettingsMenu {
     document.exitPointerLock();
     this.show();
     this.dialog.showModal();
+    const timer = setInterval(() => (this.dialog.open ? this.showHour() : clearInterval(timer)), 500);
   }
 
   /** What automatic graphics settled on, as a line below the choices. */
@@ -113,8 +131,9 @@ export class SettingsMenu {
     } catch {
       // Private windows may refuse. The choice then lasts until the page closes.
     }
-    this.show();
+    // First the change, because the window shows the hour that follows from it.
     this.changed();
+    this.show();
   }
 
   private take({ name, value, checked }: HTMLInputElement): void {
@@ -123,15 +142,33 @@ export class SettingsMenu {
     else if (name === "fps") this.set({ ...now, fps: value === "30" || value === "60" ? (Number(value) as 30 | 60) : (value as "auto" | "max") });
     else if (name === "showFps") this.set({ ...now, showFps: checked });
     else if (name === "look") this.set({ ...now, look: Number(value) });
+    else if (name === "pace") this.set({ ...now, pace: value as Pace, hour: this.hourNow() });
+    // Who picks an hour does not want the clock in Japan.
+    else if (name === "hour") this.set({ ...now, hour: Number(value), pace: now.pace === "japan" ? "still" : now.pace });
+    else if (name === "weather") this.set({ ...now, weather: value as Settings["weather"] });
+    else if (name === "season") this.set({ ...now, season: value as Season });
     else {
       // Any change to a part makes it your own mix.
       const custom = { ...this.options };
       if (name === "shadows") custom.shadows = value as Options["shadows"];
+      else if (name === "mirrors") custom.mirrors = Number(value);
       else if (name === "samples") custom.samples = Number(value) as Options["samples"];
       else if (name === "scale") custom.scale = Number(value) / 100;
-      else if (name === "view" || name === "street") custom[name] = Number(value);
+      else if (name === "view" || name === "street" || name === "cars" || name === "people") custom[name] = Number(value);
       this.set({ ...now, graphics: "custom", custom });
     }
+  }
+
+  private readonly fill = (name: string, to: string | number, label?: string) => {
+    const field = this.form.elements.namedItem(name) as HTMLInputElement;
+    field.value = String(to);
+    if (label !== undefined) field.closest("label")!.querySelector("output")!.textContent = label;
+  };
+
+  /** Only a fixed time of day is still the one that was chosen. */
+  private showHour(): void {
+    const hour = this.value.pace === "still" ? this.value.hour : this.hourNow();
+    this.fill("hour", hour, `${Math.floor(hour)}:${String(Math.floor((hour % 1) * 60 + 0.01)).padStart(2, "0")}`);
   }
 
   /** Makes the window show the current choices. */
@@ -140,18 +177,22 @@ export class SettingsMenu {
     const pick = (name: string, to: string) => {
       for (const input of form.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`)) input.checked = input.value === to;
     };
-    const fill = (name: string, to: string | number, label?: string) => {
-      const field = form.elements.namedItem(name) as HTMLInputElement;
-      field.value = String(to);
-      if (label !== undefined) field.closest("label")!.querySelector("output")!.textContent = label;
-    };
+    const fill = this.fill;
     pick("graphics", value.graphics);
     pick("fps", String(value.fps));
+    pick("pace", value.pace);
+    this.showHour();
+    fill("weather", value.weather);
+    fill("season", value.season);
+    document.getElementById("settings-time")!.textContent = { japan: "Follows the clock in Japan, from sunrise to night.", fast: "A whole day passes in 24 minutes.", still: "It stays the same time of day." }[value.pace];
     fill("scale", Math.round(options.scale * 100), `${Math.round(options.scale * 100)}%`);
     fill("view", options.view, `${options.view} m`);
     fill("street", options.street, options.street ? `${options.street} m` : "Off");
+    fill("cars", options.cars, options.cars ? `Up to ${options.cars}` : "Off");
+    fill("people", options.people, options.people ? `Up to ${options.people}` : "Off");
     fill("shadows", options.shadows);
     fill("samples", options.samples);
+    fill("mirrors", options.mirrors);
     fill("look", value.look, `${Math.round(value.look * 100)}%`);
     (form.elements.namedItem("showFps") as HTMLInputElement).checked = value.showFps;
     document.getElementById("settings-device")!.textContent = `Auto picks ${NAMES[device.tier]} for ${device.name}, and lowers the detail when it runs slowly.`;

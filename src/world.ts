@@ -46,6 +46,9 @@ export async function createWorld(container: HTMLElement, credits: HTMLElement):
     creditContainer: credits,
     msaaSamples: 2,
     scene3DOnly: true,
+    // Blending see-through things in any order takes one more picture, and wipes out what
+    // the ground says about how much it mirrors. Nothing here needs it.
+    orderIndependentTranslucency: false,
     showRenderLoopErrors: false,
   });
 
@@ -82,6 +85,8 @@ export async function createWorld(container: HTMLElement, credits: HTMLElement):
   clock.shouldAnimate = false;
   scene.globe.baseColor = Color.fromCssColorString("#bebebe");
   scene.globe.depthTestAgainstTerrain = true;
+  // While a place loads, the camera may be below a rough piece of ground. To make that darker would take every shader twice.
+  scene.globe.undergroundColor = Color.TRANSPARENT;
   // Keeps the ground behind the player, instead of fetching it again on every turn.
   scene.globe.tileCacheSize = 1200;
   scene.screenSpaceCameraController.enableCollisionDetection = true;

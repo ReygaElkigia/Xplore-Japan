@@ -1,13 +1,32 @@
 import { Cartographic, type CesiumTerrainProvider, HeightmapTerrainData, Math as CesiumMath, sampleTerrainMostDetailed } from "cesium";
 import type { LandReply, LandRequest } from "./land.worker";
+import type { Net } from "./net";
+import { SHARPEST } from "./ground";
+import { fromStation } from "./map-data";
 import { LEVEL } from "./relief";
+import type { Paved } from "./road-plan";
+import type { Shore } from "./shore-plan";
 import type { Furnished, StreetStyle } from "./street-plan";
+import type { Square, Wood } from "./woods-plan";
 
 type Question = LandRequest extends infer R ? (R extends LandRequest ? Omit<R, "id"> : never) : never;
 
 /** Finest level that is made from the coarser official terrain. */
 const FINEST = LEVEL + 2;
 const SIZE = 65;
+/** Whether a tile right below LEVEL is made here although the official terrain has it, because it lacks our squares and roads. */
+const isRedone = (x: number, y: number) => fromStation(((x + 0.5) * 180) / 2 ** (LEVEL + 1) - 180, 90 - ((y + 0.5) * 180) / 2 ** (LEVEL + 1)) < 520;
+
+/**
+ * Finer ground than there is gets worked out from the tile above it. Cesium only finishes that one first
+ * when it says so itself, and plain heights do not. The finer tile then waited for ever, and arriving in
+ * a place took until the longest time was up.
+ */
+Object.defineProperty(HeightmapTerrainData.prototype, "canUpsample", {
+  get(this: { _mesh?: object }) {
+    return this._mesh !== undefined;
+  },
+});
 
 /** The ground with level roads, see relief.ts. */
 export class Land {
@@ -23,13 +42,16 @@ export class Land {
     };
     const official = (this.official = terrain.getTileDataAvailable.bind(terrain));
     const request = terrain.requestTileGeometry.bind(terrain);
-    /** Whether a tile is made here, because the official terrain is no finer than its ancestor. */
+    /** Whether tiles are made here, mostly because the official terrain is no finer than their ancestor. */
     const ours = (x: number, y: number, level: number) => {
-      if (level <= LEVEL || level > FINEST) return false;
+      if (level <= LEVEL) return false;
       const up = (to: number) => official(x >> (level - to), y >> (level - to), to);
-      return up(LEVEL) === true && up(LEVEL + 1) === false;
+      return up(LEVEL) === true && (up(LEVEL + 1) === false || isRedone(x >> (level - LEVEL - 1), y >> (level - LEVEL - 1)));
     };
-    terrain.getTileDataAvailable = (x, y, level) => ours(x, y, level) || official(x, y, level);
+    terrain.getTileDataAvailable = (x, y, level) => (ours(x, y, level) ? level <= FINEST : official(x, y, level));
+    // Below the finest pictures there is nothing more to see, so tiles need not be cut up any further.
+    const error = terrain.getLevelMaximumGeometricError.bind(terrain);
+    terrain.getLevelMaximumGeometricError = (level) => error(level) * (level < SHARPEST ? 1 : 0.001);
     terrain.requestTileGeometry = (x, y, level, throttle) => {
       if (!ours(x, y, level)) return request(x, y, level, throttle);
       if (this.waiting.size > 24) return undefined; // Cesium asks again later.
@@ -50,30 +72,49 @@ export class Land {
     return (reply.result ?? null) as T | null;
   }
 
-  /** Where the city data has bridges, the ground below them stays as it is. */
-  leaveBridges(areas: number[][]): void {
-    void this.ask({ what: "bridges", areas });
-  }
-
   /** Makes what stands along the streets of one square, see street-plan.ts. */
   furnish(x: number, y: number, style: StreetStyle): Promise<Furnished | null> {
     return this.ask<Furnished>({ what: "street", x, y, style });
   }
 
+  /** Makes the roads and pavements of one square, see road-plan.ts. */
+  pave(x: number, y: number): Promise<Paved | null> {
+    return this.ask<Paved>({ what: "road", x, y });
+  }
+
+  /** Makes what stands along the water and over it in one square, see shore-plan.ts. */
+  shore(x: number, y: number, old: boolean): Promise<Shore | null> {
+    return this.ask<Shore>({ what: "shore", x, y, old });
+  }
+
+  /** Makes the trees and bushes of one square, see woods-plan.ts. */
+  grow(square: Square, far: boolean): Promise<Wood | null> {
+    return this.ask<Wood>({ what: "wood", square, far });
+  }
+
+  /** Finds out how the streets around are joined, for cars and people. See net.ts. */
+  net(lon: number, lat: number, reach: number, origin: { lon: number; lat: number; height: number }): Promise<Net | null> {
+    return this.ask<Net>({ what: "net", lon, lat, reach, origin });
+  }
+
   /** Fills in the height of every point. */
   async sample(points: Cartographic[]): Promise<Cartographic[]> {
-    await sampleTerrainMostDetailed(this.terrain, points, true);
     const { x, y } = this.terrain.tilingScheme.positionToTileXY(points[0], LEVEL + 1);
-    if (this.official(x, y, LEVEL + 1) !== false) return points;
-    const heights = await this.heights(points.flatMap((p) => [CesiumMath.toDegrees(p.longitude), CesiumMath.toDegrees(p.latitude)]));
+    const redone = isRedone(x, y);
+    if (!redone) {
+      await sampleTerrainMostDetailed(this.terrain, points, true);
+      if (this.official(x, y, LEVEL + 1) !== false) return points;
+    }
+    const heights = await this.heights(points.flatMap((p) => [CesiumMath.toDegrees(p.longitude), CesiumMath.toDegrees(p.latitude)]), true);
+    if (redone && heights.some(Number.isNaN)) throw new Error("No terrain here");
     points.forEach((p, i) => {
       if (!Number.isNaN(heights[i])) p.height = heights[i];
     });
     return points;
   }
 
-  /** Heights of points given as longitude, latitude, longitude and so on. NaN where unknown. */
-  async heights(points: number[]): Promise<Float32Array> {
-    return (await this.ask({ what: "points", points: Float64Array.from(points) }))!;
+  /** Heights of points given as longitude, latitude, longitude and so on. NaN where unknown. With `street`, those of bridges count too. */
+  async heights(points: number[], street = false): Promise<Float32Array> {
+    return (await this.ask({ what: "points", points: Float64Array.from(points), street }))!;
   }
 }

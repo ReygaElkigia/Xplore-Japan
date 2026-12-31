@@ -1,4 +1,5 @@
 import type { Region } from "./mesh";
+import { release } from "./pen";
 import { GOTHIC, MINCHO, writeDown } from "./signs";
 
 /**
@@ -27,7 +28,7 @@ export const SPECIAL = {
   dotonbori: area(1024, 1280, 512, 256),
   sunset: area(1024, 1536, 512, 256),
   welcome: area(1024, 1792, 512, 128),
-  clock: area(1024, 1920, 128, 128),
+  sakura: area(1024, 1920, 512, 128),
 };
 
 const TAU = Math.PI * 2;
@@ -236,6 +237,144 @@ const POSTER_ART: Draw[] = [
   (c) => { fade(c, 256, 512, ["#071a3a", "#0f5a8c", "#35c0d8"]); for (let i = 0; i < 20; i++) { c.strokeStyle = "rgba(190,240,255,.35)"; c.lineWidth = 3; c.beginPath(); c.arc((i * 57) % 256, (i * 91) % 512, 5 + (i % 5) * 3, 0, TAU); c.stroke(); } c.fillStyle = "#0a2c50"; c.beginPath(); c.ellipse(132, 256, 98, 40, -0.12, 0, TAU); c.fill(); shape(c, "#0a2c50", [[46, 262], [4, 224], [14, 300]]); c.fillStyle = "#e9f6fb"; c.beginPath(); c.ellipse(140, 272, 70, 18, -0.12, 0, TAU); c.fill(); disc(c, 196, 242, 5, "#ffffff"); text(c, "水族館", 128, 74, 74, "#ffffff", { widest: 236 }); text(c, "夜もひらく。", 128, 452, 40, "#ffffff", { font: MINCHO, widest: 236 }); },
 ];
 
+/** What hangs in shelters and at the ways down to the subway. */
+const ADS: Draw[] = [
+  POSTER_ART[3],
+  // An old town in spring: a pagoda before the sun, and a branch in bloom.
+  (c) => {
+    fade(c, 256, 512, ["#f9d9c0", "#f3b7b0", "#c97f98"]);
+    disc(c, 150, 190, 72, "#fff1d6");
+    for (let i = 0; i < 5; i++) {
+      const [y, w] = [214 + i * 42, 34 + i * 6];
+      c.fillStyle = "#4a2138";
+      c.fillRect(128 - w * 0.62, y, w * 1.24, 34);
+      shape(c, "#34162a", [[128 - w * 1.9, y + 5], [128 - w * 0.9, y - 13], [128 + w * 0.9, y - 13], [128 + w * 1.9, y + 5], [128 + w * 1.3, y + 1], [128 - w * 1.3, y + 1]]);
+      for (let k = -2; k < 3; k++) { c.fillStyle = "#f0a95c"; c.fillRect(124 + k * w * 0.24, y + 12, 5, 12); }
+    }
+    c.fillStyle = "#34162a";
+    c.fillRect(126, 142, 4, 62);
+    for (let i = 0; i < 6; i++) c.fillRect(120, 154 + i * 7, 16, 2.5);
+    shape(c, "#2b1226", [[0, 424], [60, 404], [130, 418], [200, 400], [256, 414], [256, 512], [0, 512]]);
+    c.strokeStyle = "#3a1c22";
+    c.lineWidth = 7;
+    c.beginPath();
+    c.moveTo(256, 96);
+    c.quadraticCurveTo(170, 84, 92, 128);
+    c.stroke();
+    for (let i = 0; i < 17; i++) petal(c, 250 - i * 10.5 + ((i * 7) % 9), 92 + ((i * 29) % 34) + Math.max(0, i - 9) * 3, 5.4 + (i % 3) * 1.6);
+    text(c, "古都の春", 128, 46, 52, "#5c1a34", { font: MINCHO, widest: 232 });
+    text(c, "列車で、ゆっくり。", 128, 456, 25, "#fff1e2", { font: MINCHO, widest: 232 });
+    text(c, "SPRING IN THE OLD CAPITAL", 128, 488, 13, "#f3b7b0", { widest: 220, weight: 700 });
+  },
+  POSTER_ART[4],
+  // Lemonade in a tall glass.
+  (c) => {
+    fade(c, 256, 512, ["#fff27a", "#ffd21f"]);
+    for (let i = 0; i < 26; i++) disc(c, (i * 73) % 256, 110 + ((i * 131) % 390), 3 + (i % 4) * 2.4, "rgba(255,255,255,.55)");
+    shape(c, "rgba(255,255,255,.55)", [[66, 168], [190, 168], [176, 420], [80, 420]]);
+    shape(c, "#ffe96a", [[70, 206], [186, 206], [174, 412], [82, 412]]);
+    const slice = (x: number, y: number, r: number) => {
+      disc(c, x, y, r, "#f5b800");
+      disc(c, x, y, r * 0.88, "#fffbe0");
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * TAU;
+        shape(c, "#ffd83a", [[x + Math.cos(a + 0.39) * r * 0.12, y + Math.sin(a + 0.39) * r * 0.12], [x + Math.cos(a + 0.09) * r * 0.78, y + Math.sin(a + 0.09) * r * 0.78], [x + Math.cos(a + 0.69) * r * 0.78, y + Math.sin(a + 0.69) * r * 0.78]]);
+      }
+    };
+    slice(112, 268, 34);
+    slice(150, 342, 30);
+    slice(186, 164, 38);
+    for (const [x, y, a] of [[94, 226, 0.3], [146, 222, -0.4], [104, 326, 0.8], [140, 288, 0.2]]) {
+      c.save();
+      c.translate(x, y);
+      c.rotate(a);
+      c.fillStyle = "rgba(255,255,255,.62)";
+      c.fillRect(-15, -15, 30, 30);
+      c.strokeStyle = "rgba(255,255,255,.95)";
+      c.lineWidth = 2.5;
+      c.strokeRect(-15, -15, 30, 30);
+      c.restore();
+    }
+    c.strokeStyle = "#e4412f";
+    c.lineWidth = 9;
+    c.beginPath();
+    c.moveTo(118, 220);
+    c.lineTo(84, 118);
+    c.stroke();
+    c.fillStyle = "rgba(255,255,255,.75)";
+    c.fillRect(80, 186, 7, 196);
+    text(c, "はじける、", 128, 40, 46, "#0b6b4f", { widest: 232 });
+    text(c, "レモン。", 144, 92, 46, "#0b6b4f", { widest: 220 });
+    text(c, "塩レモンソーダ 新登場", 128, 462, 25, "#7a4a00", { widest: 232 });
+  },
+  // A film: the last train, under the moon.
+  (c) => {
+    fade(c, 256, 512, ["#050a1c", "#132a56", "#3f6f9c"]);
+    disc(c, 184, 128, 40, "#f4efd6");
+    disc(c, 172, 120, 9, "#ddd5b4");
+    disc(c, 196, 142, 6, "#ddd5b4");
+    shape(c, "#0b1730", [[0, 300], [50, 236], [104, 284], [160, 214], [214, 272], [256, 240], [256, 512], [0, 512]]);
+    shape(c, "#cfdcec", [[0, 512], [0, 372], [256, 344], [256, 512]]);
+    shape(c, "#5c6f8c", [[92, 512], [122, 330], [134, 330], [164, 512]]);
+    for (let i = 0; i < 9; i++) { const y = 340 + i * i * 2.4; c.fillStyle = "#2a3850"; c.fillRect(128 - 7 - i * 5.4, y, 14 + i * 10.8, 2 + i * 0.7); }
+    for (const s of [-1, 1]) { c.strokeStyle = "#f2f7ff"; c.lineWidth = 3; c.beginPath(); c.moveTo(128 + s * 3, 330); c.lineTo(128 + s * 26, 512); c.stroke(); }
+    c.fillStyle = "#8c1f26";
+    c.beginPath();
+    c.roundRect(98, 258, 60, 80, 8);
+    c.fill();
+    c.fillStyle = "#e9dcc0";
+    c.fillRect(98, 288, 60, 9);
+    c.fillStyle = "#ffe9a0";
+    for (const x of [104, 123, 142]) c.fillRect(x, 268, 11, 16);
+    for (const x of [110, 146]) { disc(c, x, 314, 16, "rgba(255,240,180,.35)"); disc(c, x, 314, 6, "#fffbe0"); }
+    for (let i = 0; i < 70; i++) disc(c, (i * 67) % 256, (i * 101) % 500, 1 + (i % 3) * 0.8, "rgba(255,255,255,.85)");
+    text(c, "最終列車", 128, 54, 58, "#ffffff", { font: MINCHO, widest: 232 });
+    text(c, "THE LAST TRAIN", 128, 92, 17, "#b9cfe8", { widest: 200, weight: 700 });
+    c.fillStyle = "#050a1c";
+    c.fillRect(0, 440, 256, 72);
+    text(c, "この冬、いちばん静かな旅。", 128, 462, 18, "#ffffff", { font: MINCHO, widest: 236 });
+    text(c, "1.15 全国公開", 128, 491, 25, "#f4c542", { widest: 220 });
+  },
+  POSTER_ART[7],
+  // A telephone plan: nothing but large numbers.
+  (c) => {
+    rays(c, 128, 230, "#e5007f", "#f0289a", 30);
+    text(c, "スマホ新プラン", 128, 48, 36, "#ffffff", { widest: 236 });
+    c.save();
+    c.translate(128, 222);
+    c.rotate(-0.09);
+    c.fillStyle = "#ffffff";
+    c.beginPath();
+    c.roundRect(-112, -112, 224, 214, 22);
+    c.fill();
+    text(c, "月額", -66, -72, 36, "#1d1b1a");
+    text(c, "990", 0, 6, 124, "#e5007f", { widest: 206 });
+    text(c, "円から", 48, 76, 36, "#1d1b1a");
+    c.restore();
+    c.fillStyle = "#1d1b1a";
+    c.beginPath();
+    c.roundRect(24, 352, 208, 50, 25);
+    c.fill();
+    text(c, "学割 6カ月 無料", 128, 379, 27, "#ffe100", { widest: 186 });
+    text(c, "電話も、動画も、", 128, 432, 25, "#ffffff", { widest: 230 });
+    text(c, "たっぷり 20GB", 128, 470, 36, "#ffffff", { widest: 236 });
+  },
+  POSTER_ART[5],
+];
+
+/** Draws one picture into its place on a sheet. */
+function put(c: C, x: number, y: number, w: number, h: number, draw: Draw): void {
+  c.save();
+  c.beginPath();
+  c.rect(x, y, w, h);
+  c.clip();
+  c.translate(x, y);
+  draw(c);
+  c.restore();
+}
+/** The advertisements beside each other on the sheet of the streets, see `SIGNS.ads`. */
+export const paintAds = (c: C, y: number): void => ADS.forEach((draw, i) => put(c, i * POSTER.w, y, POSTER.w, POSTER.h, draw));
+
 let painted: string | undefined;
 /** The sheet itself, as an address of a picture. */
 export const paintBillboards = (): string => (painted ??= paintSheet());
@@ -245,28 +384,27 @@ function paintSheet(): string {
   const c = canvas.getContext("2d")!;
   c.textAlign = "center";
   c.textBaseline = "middle";
-  const at = (x: number, y: number, w: number, h: number, draw: Draw) => {
-    c.save();
-    c.beginPath();
-    c.rect(x, y, w, h);
-    c.clip();
-    c.translate(x, y);
-    draw(c);
-    c.restore();
-  };
+  const at = (x: number, y: number, w: number, h: number, draw: Draw) => put(c, x, y, w, h, draw);
   PROGRAMS.forEach((name, p) => SCREENS[name].forEach((draw, i) => at(...spot(p * FRAMES + i), SCREEN.w, SCREEN.h, draw)));
   POSTER_ART.forEach((draw, i) => at(1536 + (i % 2) * POSTER.w, Math.floor(i / 2) * POSTER.h, POSTER.w, POSTER.h, draw));
   at(1024, 1024, 512, 128, () => { fade(c, 512, 128, ["#e4141c", "#b30a12"]); text(c, "歌舞伎町一番街", 256, 68, 70, "#ffffff", { edge: "#5a0006" }); });
   at(1024, 1152, 512, 128, () => { fade(c, 512, 128, ["#1430b8", "#0a1a70"]); text(c, "秋葉原 電気街", 256, 68, 72, "#ffffff", { edge: "#e6141c" }); });
   at(1024, 1280, 512, 256, () => { rays(c, 256, 256, "#0a2a7a", "#1a4ac0", 28); disc(c, 256, 256, 118, "#ff7a1e"); disc(c, 256, 256, 92, "#ffc02e"); text(c, "道頓堀", 256, 92, 124, "#ffffff", { edge: "#d4141c" }); text(c, "OSAKA", 256, 206, 72, "#ffffff", { edge: "#0a2a7a" }); });
   at(1024, 1536, 512, 256, () => { fade(c, 512, 256, ["#23064a", "#c22f6a", "#ff9a3c"]); disc(c, 256, 176, 88, "#ffe14a"); c.fillStyle = "#a82a5c"; for (let i = 0; i < 6; i++) c.fillRect(150, 178 + i * 15, 212, 3 + i * 1.6); shape(c, "#23064a", [[0, 256], [70, 196], [130, 232], [190, 256]]); shape(c, "#23064a", [[322, 256], [392, 214], [450, 188], [512, 228], [512, 256]]); text(c, "ようこそ大阪へ", 256, 62, 64, "#ffffff", { edge: "#23064a" }); });
-  at(1024, 1792, 512, 128, () => { fade(c, 512, 128, ["#ffffff", "#e9eef4"]); text(c, "ようこそ 渋谷へ", 256, 50, 56, "#1d4fa3"); text(c, "WELCOME TO SHIBUYA", 256, 100, 30, "#1d4fa3"); });
-  at(1024, 1920, 128, 128, () => {
-    disc(c, 64, 64, 62, "#2a2a2e");
-    disc(c, 64, 64, 56, "#fbf6e4");
-    c.fillStyle = "#1d1b1a";
-    for (let i = 0; i < 12; i++) { c.save(); c.translate(64, 64); c.rotate((i / 12) * TAU); c.fillRect(-2.5, -52, 5, i % 3 ? 9 : 15); c.restore(); }
-    for (const [turn, long, wide] of [[0.9, 30, 7], [5.3, 44, 5]]) { c.save(); c.translate(64, 64); c.rotate(turn); c.fillRect(-wide / 2, -long, wide, long + 6); c.restore(); }
+  at(1024, 1920, 512, 128, () => {
+    fade(c, 512, 128, ["#f7a8c4", "#e0567f"]);
+    const r = (i: number) => (Math.sin(i * 91.7) * 43758.5) % 1;
+    for (let i = 0; i < 26; i++) {
+      const [x, y, s] = [Math.abs(r(i)) * 512, Math.abs(r(i + 40)) * 128, 7 + Math.abs(r(i + 80)) * 9];
+      if (x > 74 && x < 438) continue;
+      for (let k = 0; k < 5; k++) disc(c, x + Math.cos(k * 1.2566) * s * 0.62, y + Math.sin(k * 1.2566) * s * 0.62, s * 0.5, i % 3 ? "#fff3f7" : "#ffd6e4");
+      disc(c, x, y, s * 0.24, "#f2b534");
+    }
+    text(c, "さくら通り", 256, 54, 68, "#ffffff", { edge: "#b3264f", widest: 350 });
+    text(c, "SAKURA STREET", 256, 107, 25, "#ffffff", { edge: "#b3264f", widest: 340 });
   });
-  return canvas.toDataURL("image/png");
+  at(1024, 1792, 512, 128, () => { fade(c, 512, 128, ["#ffffff", "#e9eef4"]); text(c, "ようこそ 渋谷へ", 256, 50, 56, "#1d4fa3"); text(c, "WELCOME TO SHIBUYA", 256, 100, 30, "#1d4fa3"); });
+  const picture = canvas.toDataURL("image/png");
+  release(canvas);
+  return picture;
 }

@@ -1,5 +1,6 @@
 import type { Building, Site } from "./landmarks";
-import { burner, hall, hozomon, kaminarimon, pagoda, shops } from "./temple";
+import { TEMPLE } from "./map-data";
+import { burner, hall, hozomon, kaminarimon, nitenmon, pagoda, shops } from "./temple";
 import { paintSheet } from "./temple-paint";
 
 const row = (id: string, east: number, north: number, width: number, length: number, side: "west" | "east"): Building => ({
@@ -16,6 +17,7 @@ const BUILDINGS: Building[] = [
   { id: "bldg_89e579d5-6c3b-41ec-b0f4-8050d8f6e4ed", east: 11.2, north: 146.8, make: hall },
   { id: "bldg_b9141e64-a2c8-4da1-97a6-e427459a44dc", east: -53.3, north: 77.8, make: pagoda },
   { id: "bldg_65082499-c308-4e7f-9f73-bb102121388d", east: 7, north: 104.7, make: burner },
+  { id: "bldg_afb46b6e-2989-494f-95e5-5cd5f20ce956", east: 85.6, north: 111.4, make: nitenmon, turn: 83.7 },
   row("bldg_363fd884-ced6-46ef-adbe-1501ea2c58ac", -25.8, -224, 7, 27.8, "west"),
   row("bldg_69849f9f-4bf3-45e6-8797-cd687a5bfaf1", -23, -190.7, 7, 32, "west"),
   row("bldg_bd4ce172-9161-443d-b6af-9fa11a37d8e1", -20.2, -156.1, 7, 30.2, "west"),
@@ -35,8 +37,9 @@ const BUILDINGS: Building[] = [
 export const SENSO_JI: Site = {
   lon: 139.79662,
   lat: 35.7134,
-  axis: 4.68,
+  axis: TEMPLE.turn,
   buildings: BUILDINGS,
-  precinct: { east: -12, north: 110, radius: 95 },
+  precinct: TEMPLE,
+  flood: [0.72, 0.5, 0.3],
   sheet: paintSheet,
 };

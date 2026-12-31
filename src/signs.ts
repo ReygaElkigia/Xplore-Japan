@@ -1,4 +1,6 @@
-import type { Region } from "./mesh";
+import type { Light, Region } from "./mesh";
+import { paintAds } from "./billboards";
+import { paintStreetSheet, SHEET } from "./street-sheet";
 
 /**
  * Every shop sign on one sheet. They use general words for what a shop sells, in
@@ -78,10 +80,20 @@ const TALL: Sign[] = [
   ["お食事", "", "#946336", "#fff3d8", "#3c2410", "wood"],
 ];
 
-const area = (x: number, y: number, w: number, h: number): Region => [(x + 2) / SIZE, 1 - (y + h - 2) / SIZE, (x + w - 2) / SIZE, 1 - (y + 2) / SIZE];
+const area = (x: number, y: number, w: number, h: number): Region => [(x + 2) / SIZE, 1 - (y + h - 2) / SHEET.height, (x + w - 2) / SIZE, 1 - (y + 2) / SHEET.height];
 /** Where each sign is on the sheet. The first 24 are modern, the last 8 of wood. */
 export const WIDE_SIGNS = WIDE.map((_, i) => area((i % 4) * 512, Math.floor(i / 4) * 128, 512, 128));
 export const TALL_SIGNS = TALL.map((_, i) => area((i % 16) * 128, 1024 + Math.floor(i / 16) * 512, 128, 512));
+
+/** The colour of the light that each sign throws on the street: that of its brightest part. */
+const glowOf = ([, , back, ink, accent]: Sign): Light => {
+  const parts = [back, accent, ink].map((color): Light => [1, 3, 5].map((i) => (parseInt(color.slice(i, i + 2), 16) / 255) ** 2.2) as unknown as Light);
+  const best = parts.reduce((a, b) => (Math.max(...b) > Math.max(...a) * 1.6 ? b : a));
+  const most = Math.max(...best);
+  return [best[0] / most, best[1] / most, best[2] / most];
+};
+export const WIDE_GLOW = WIDE.map(glowOf);
+export const TALL_GLOW = TALL.map(glowOf);
 
 export const GOTHIC = '"Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", "Noto Sans JP", Meiryo, sans-serif';
 export const MINCHO = '"Yu Mincho", "Hiragino Mincho ProN", "Noto Serif CJK JP", "Noto Serif JP", "MS PMincho", serif';
@@ -103,13 +115,10 @@ export function writeDown(c: CanvasRenderingContext2D, word: string, x: number, 
   });
 }
 
-let painted: string | undefined;
-/** The sheet itself, as an address of a picture. */
-export const paintSigns = (): string => (painted ??= paintSheet());
-
-function paintSheet(): string {
-  const canvas = Object.assign(document.createElement("canvas"), { width: SIZE, height: SIZE });
-  const c = canvas.getContext("2d")!;
+/** Paints the sheet itself. */
+export function paintSigns(): HTMLCanvasElement {
+  const canvas = Object.assign(document.createElement("canvas"), { width: SHEET.width, height: SHEET.height });
+  const c = canvas.getContext("2d", { willReadFrequently: true })!;
   c.textAlign = "center";
   c.textBaseline = "middle";
   const wood = (x: number, y: number, w: number, h: number, back: string, edge: string) => {
@@ -192,5 +201,8 @@ function paintSheet(): string {
     c.font = `900 90px ${layout === "wood" ? MINCHO : GOTHIC}`;
     writeDown(c, word, x + 64, middle, height, 98);
   });
-  return canvas.toDataURL("image/png");
+  c.translate(0, SHEET.top);
+  paintStreetSheet(c, GOTHIC);
+  paintAds(c, SHEET.height - SHEET.top - 512);
+  return canvas;
 }

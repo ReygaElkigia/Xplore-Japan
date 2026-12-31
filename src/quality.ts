@@ -2,18 +2,18 @@ import type { CesiumWidget } from "cesium";
 import type { Atmosphere } from "./atmosphere";
 import type { Options, SettingsMenu } from "./settings";
 
-type Level = Pick<Options, "scale" | "samples" | "shadows">;
+type Level = Pick<Options, "scale" | "samples" | "shadows" | "mirrors">;
 
 /** From best to fastest. Resolution goes down first, because that shows the least. */
 const LEVELS: Level[] = [
-  { scale: 1, samples: 4, shadows: "sharp" },
-  { scale: 1, samples: 2, shadows: "soft" },
-  { scale: 0.9, samples: 2, shadows: "soft" },
-  { scale: 0.8, samples: 2, shadows: "soft" },
-  { scale: 0.8, samples: 1, shadows: "soft" },
-  { scale: 0.7, samples: 1, shadows: "soft" },
-  { scale: 0.6, samples: 1, shadows: "off" },
-  { scale: 0.5, samples: 1, shadows: "off" },
+  { scale: 1, samples: 4, shadows: "sharp", mirrors: 20 },
+  { scale: 1, samples: 2, shadows: "soft", mirrors: 12 },
+  { scale: 0.9, samples: 2, shadows: "soft", mirrors: 12 },
+  { scale: 0.8, samples: 2, shadows: "soft", mirrors: 12 },
+  { scale: 0.8, samples: 1, shadows: "soft", mirrors: 10 },
+  { scale: 0.7, samples: 1, shadows: "soft", mirrors: 10 },
+  { scale: 0.6, samples: 1, shadows: "off", mirrors: 8 },
+  { scale: 0.5, samples: 1, shadows: "off", mirrors: 0 },
 ];
 const FIRST = { ultra: 0, high: 1, medium: 3, low: 6 };
 
@@ -24,8 +24,10 @@ export class Quality {
   private level: number;
   /** Phones have far more pixels than anyone can see while walking. */
   private readonly full = Math.min(1, 1.5 / devicePixelRatio);
-  /** The best level that turned out too slow here, so it is not tried over and over. */
+  /** The best level that turned out too slow here, and seconds until it may be tried again. That takes longer each time. */
   private tooSlow = -1;
+  private retry = 0;
+  private patience = 60;
   private walking = false;
   private frames = 0;
   private counted = performance.now();
@@ -50,10 +52,13 @@ export class Quality {
     if (dt >= 0.1) return;
     this.average += (dt - this.average) * 0.04;
     this.since += dt;
+    this.retry -= dt;
+    if (this.retry < 0) this.tooSlow = -1;
     if (this.menu.value.graphics !== "auto" || this.since < 1.5) return;
     const { low, high } = this.aim;
     if (this.average > 1 / low && this.level < LEVELS.length - 1) {
       this.tooSlow = this.level;
+      this.retry = this.patience *= 1.7;
       this.set(this.level + 1);
     } else if (this.average < 1 / high && this.level > this.tooSlow + 1) this.set(this.level - 1);
   }
@@ -79,6 +84,8 @@ export class Quality {
     this.walking = true;
     this.average = 1 / 40;
     this.set(this.level);
+    // The first moments are always slow, and say little about the rest.
+    this.since = -2;
   }
 
   /** After a change in the settings. */
@@ -92,10 +99,11 @@ export class Quality {
   private set(level: number): void {
     this.level = level;
     const auto = this.menu.value.graphics === "auto";
-    const { scale, samples, shadows } = auto ? LEVELS[level] : this.menu.options;
+    const { scale, samples, shadows, mirrors } = auto ? LEVELS[level] : this.menu.options;
     this.widget.resolutionScale = scale * this.full;
     if (this.widget.scene.msaaSamples !== samples) this.widget.scene.msaaSamples = samples;
     this.atmosphere.shadows = shadows;
+    this.atmosphere.mirrors = mirrors;
     this.since = 0;
     this.menu.report(auto ? `Now: ${Math.round(scale * 100)}% resolution, shadows ${shadows === "off" ? "off" : "on"}.` : "");
   }

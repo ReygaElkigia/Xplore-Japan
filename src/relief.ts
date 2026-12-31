@@ -1,10 +1,14 @@
-import { latOf, lonOf, MAP, mapTile, type Point, remember, stones, xOf, yOf } from "./map-data";
+import { castleAt, fromStation, latOf, lonOf, lots, MAP, mapTile, type Point, remember, stones, xOf, yOf } from "./map-data";
+import { inside, nearestOn } from "./shapes";
+import { isDeep, LEDGE, SLOPE, watersOf } from "./waters";
 
 /**
  * Levels the roads. In the cities the official terrain has a height only every
  * sixteen metres or so, joined by flat triangles, and single points lie up to two
  * metres off. Streets across it look broken. Here the height of a road becomes a
  * smooth average along it, and the land beside it runs up or down to meet it.
+ * For the same reason rivers and moats climb up their banks there. Here they are
+ * flat, and lie between steep walls.
  *
  * Works on whole terrain tiles of the finest level the cities have.
  */
@@ -19,10 +23,14 @@ const DEGREES = 180 / 2 ** LEVEL;
 const TERRAIN = "https://tile.plateauview.mlit.go.jp/terrain";
 /** How far along the road heights are averaged, in metres. */
 const SMOOTH = 10;
+/** How far water lies below the land around it, at least. */
+const DEPTH = 1.2;
+/** Walls at the water of a town are no higher than this. Above them, the ground goes on in a slope. */
+const TALLEST = 5.5;
 
 /** The heights of a tile at evenly spaced nodes, from the south-west corner. Null where there is no tile. */
-async function readTile(x: number, y: number): Promise<Float32Array | null> {
-  const res = await fetch(`${TERRAIN}/${LEVEL}/${x}/${2 ** LEVEL - 1 - y}.terrain`, {
+async function readTile(level: number, x: number, y: number): Promise<Float32Array | null> {
+  const res = await fetch(`${TERRAIN}/${level}/${x}/${2 ** level - 1 - y}.terrain`, {
     headers: { Accept: "application/vnd.quantized-mesh,application/octet-stream;q=0.9" },
   });
   if (!res.ok) return null;
@@ -69,7 +77,18 @@ async function readTile(x: number, y: number): Promise<Float32Array | null> {
   }
   return out;
 }
-const rawTile = remember(24, (_, x, y) => readTile(x, y));
+const rawTile = remember(24, async (_, x, y) => {
+  const whole = await readTile(LEVEL, x, y);
+  if (!whole || fromStation((x + 0.5) * DEGREES - 180, 90 - (y + 0.5) * DEGREES) > 1200) return whole;
+  // On Mount Fuji there are finer tiles, which know its terraces.
+  const parts = await Promise.all([0, 1, 2, 3].map((i) => readTile(LEVEL + 1, x * 2 + (i % 2), y * 2 + (i < 2 ? 1 : 0)).catch(() => null)));
+  const half = CELLS / 2;
+  return whole.map((height, at) => {
+    const [i, j] = [at % NODES, Math.floor(at / NODES)];
+    const [a, b] = [i > half ? 1 : 0, j > half ? 1 : 0];
+    return parts[b * 2 + a]?.[(j - b * half) * 2 * NODES + (i - a * half) * 2] || height;
+  });
+});
 
 /** Weighted average of what lies around each node, first along the rows and then along the columns. */
 function blur(values: Float32Array, weights: Float32Array, reachX: number, reachY: number): { mean: Float32Array; sum: Float32Array } {
@@ -102,10 +121,57 @@ const ramp = (low: number, high: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-/** Areas in which the city data has bridges of its own: west, south, east, north. */
-let bridged: number[][] = [];
-export function setBridges(areas: number[][]): void {
-  bridged = areas;
+const SIDES = [1, -1, WIDE, -WIDE];
+const AROUND = [...SIDES, WIDE + 1, WIDE - 1, 1 - WIDE, -WIDE - 1];
+/** The nodes that are marked, without the outermost ones. */
+function listOf(marked: ArrayLike<number>): number[] {
+  const list: number[] = [];
+  for (let j = 1; j < WIDE - 1; j++) for (let i = 1; i < WIDE - 1; i++) if (marked[j * WIDE + i]) list.push(j * WIDE + i);
+  return list;
+}
+/** Gives each node the lowest (`s` = 1) or highest (`s` = -1) value within so many steps over marked nodes. */
+function spread(values: Float32Array, marked: ArrayLike<number>, list: number[], steps: number, s: 1 | -1): Float32Array {
+  for (let step = 0; step < steps; step++) {
+    const next = values.slice();
+    for (const at of list) for (const side of step % 2 ? AROUND : SIDES) if (marked[at + side] && (values[at + side] - next[at]) * s < 0) next[at] = values[at + side];
+    values = next;
+  }
+  return values;
+}
+/** Evens out the values of marked nodes among each other. */
+function even(values: Float32Array, marked: ArrayLike<number>, list: number[], steps: number): Float32Array {
+  for (let step = 0; step < steps; step++) {
+    const next = values.slice();
+    for (const at of list) {
+      let [sum, count] = [values[at], 1];
+      for (const side of SIDES)
+        if (marked[at + side]) {
+          sum += values[at + side];
+          count++;
+        }
+      next[at] = sum / count;
+    }
+    values = next;
+  }
+  return values;
+}
+/** Hands the values of marked nodes on to those next to them. */
+function reachOut(values: Float32Array, marked: Uint8Array, steps: number): void {
+  const has = marked.slice();
+  for (let step = 0; step < steps; step++) {
+    const found: [at: number, value: number][] = [];
+    for (let j = 1; j < WIDE - 1; j++)
+      for (let i = 1; i < WIDE - 1; i++) {
+        const at = j * WIDE + i;
+        if (has[at]) continue;
+        const from = AROUND.filter((side) => has[at + side]);
+        if (from.length) found.push([at, from.reduce((sum, side) => sum + values[at + side], 0) / from.length]);
+      }
+    for (const [at, value] of found) {
+      values[at] = value;
+      has[at] = 1;
+    }
+  }
 }
 
 async function levelled(x: number, y: number): Promise<Float32Array | null> {
@@ -116,9 +182,11 @@ async function levelled(x: number, y: number): Promise<Float32Array | null> {
   const around = [-1, 0, 1].flatMap((dy) => [-1, 0, 1].map((dx) => [dx, dy]));
   const margin = EDGE / CELLS + 0.06;
   const maps: ReturnType<typeof mapTile>[] = [];
+  const names: [number, number][] = [];
   const [mx0, mx1] = [xOf(west - margin * DEGREES), xOf(west + (1 + margin) * DEGREES)].map(Math.floor);
   const [my0, my1] = [yOf(south + (1 + margin) * DEGREES), yOf(south - margin * DEGREES)].map(Math.floor);
-  for (let mx = mx0; mx <= mx1; mx++) for (let my = my0; my <= my1; my++) maps.push(mapTile(MAP, mx, my));
+  for (let mx = mx0; mx <= mx1; mx++) for (let my = my0; my <= my1; my++) names.push([mx, my]);
+  for (const [mx, my] of names) maps.push(mapTile(MAP, mx, my));
   const [raws, tiles] = await Promise.all([Promise.all(around.map(([dx, dy]) => rawTile(LEVEL, x + dx, y + dy).catch(() => null))), Promise.all(maps)]);
   if (!raws[4]) return null;
 
@@ -134,10 +202,10 @@ async function levelled(x: number, y: number): Promise<Float32Array | null> {
 
   // Metres from the edge of the nearest road; below 0 on it.
   const away = new Float32Array(WIDE * WIDE).fill(99);
-  const hanging = new Uint8Array(WIDE * WIDE);
   const place = ([px, py]: Point): Point => [(lonOf(px) - west) / (DEGREES / CELLS) + EDGE, (latOf(py) - south) / (DEGREES / CELLS) + EDGE];
-  const mark = (a: Point, b: Point, half: number, bridge: boolean) => {
-    const [reachX, reachY] = [(half + 5) / cellX, (half + 5) / cellY];
+  /** Goes through all nodes near a line, and tells how many metres they are from it. */
+  const beside = (a: Point, b: Point, reach: number, each: (at: number, far: number) => void) => {
+    const [reachX, reachY] = [reach / cellX, reach / cellY];
     const [x0, x1] = [Math.max(0, Math.ceil(Math.min(a[0], b[0]) - reachX)), Math.min(WIDE - 1, Math.floor(Math.max(a[0], b[0]) + reachX))];
     const [y0, y1] = [Math.max(0, Math.ceil(Math.min(a[1], b[1]) - reachY)), Math.min(WIDE - 1, Math.floor(Math.max(a[1], b[1]) + reachY))];
     const [dx, dy] = [(b[0] - a[0]) * cellX, (b[1] - a[1]) * cellY];
@@ -146,48 +214,162 @@ async function levelled(x: number, y: number): Promise<Float32Array | null> {
       for (let i = x0; i <= x1; i++) {
         const [ex, ey] = [(i - a[0]) * cellX, (j - a[1]) * cellY];
         const t = Math.min(1, Math.max(0, (ex * dx + ey * dy) / length));
-        const d = Math.hypot(ex - dx * t, ey - dy * t) - half;
-        const at = j * WIDE + i;
-        if (d < away[at]) away[at] = d;
-        // The land under a bridge says nothing about the height of the road.
-        if (bridge && d < 1 && t > 0 && t < 1) hanging[at] = 1;
+        each(j * WIDE + i, Math.hypot(ex - dx * t, ey - dy * t));
       }
   };
-  const [middleLon, middleLat] = [west + DEGREES / 2, south + DEGREES / 2];
-  const ownBridges = bridged.some(([w, s, e, n]) => middleLon > w && middleLon < e && middleLat > s && middleLat < n);
-  for (const { roads } of tiles)
-    for (const { points, width, kind } of roads) {
-      if (kind === "bridge" && ownBridges) continue;
-      if (kind === "stairs") continue;
-      const spots = points.map(place);
-      for (let i = 1; i < spots.length; i++) mark(spots[i - 1], spots[i], width / 2, kind === "bridge");
-    }
+  const mark = (a: Point, b: Point, half: number) => beside(a, b, half + 5, (at, far) => (away[at] = Math.min(away[at], far - half)));
+  /** Whatever lies on the ground itself. */
+  const flat = tiles.map(({ roads }) => roads.filter(({ kind, deck }) => kind !== "stairs" && kind !== "bridge" && !deck));
+  for (const { points, width } of flat.flat()) {
+    const spots = points.map(place);
+    for (let i = 1; i < spots.length; i++) mark(spots[i - 1], spots[i], width / 2);
+  }
   for (const { corners } of stones) {
     // The stone floors are long rectangles: their middle line will do.
     const [a, b, c, d] = corners.map(place);
     const half = (p: Point, q: Point) => Math.hypot((p[0] - q[0]) * cellX, (p[1] - q[1]) * cellY) / 2;
-    mark([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], [(c[0] + d[0]) / 2, (c[1] + d[1]) / 2], half(a, b), false);
+    mark([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], [(c[0] + d[0]) / 2, (c[1] + d[1]) / 2], half(a, b));
   }
+  /** Where a node is, in degrees. */
+  const spotOf = (at: number): [lon: number, lat: number] => [west + ((at % WIDE) - EDGE) * (DEGREES / CELLS), south + (Math.floor(at / WIDE) - EDGE) * (DEGREES / CELLS)];
+  /** Metres from the edge of the nearest square or car park, below 0 on it, and the height that has. */
+  const [off, level] = [new Float32Array(WIDE * WIDE).fill(99), new Float32Array(WIDE * WIDE)];
+  for (const lot of lots) {
+    const ring = lot.ring.map(place).map(([i, j]): Point => [i * cellX, j * cellY]);
+    const [xs, ys] = [ring.map(([x]) => x / cellX), ring.map(([, y]) => y / cellY)];
+    for (let j = Math.max(0, Math.floor(Math.min(...ys)) - 4); j <= Math.min(WIDE - 1, Math.max(...ys) + 4); j++)
+      for (let i = Math.max(0, Math.floor(Math.min(...xs)) - 4); i <= Math.min(WIDE - 1, Math.max(...xs) + 4); i++) {
+        const far = nearestOn([...ring, ring[0]], i * cellX, j * cellY).far * (inside(ring, i * cellX, j * cellY) ? -1 : 1);
+        const at = j * WIDE + i;
+        if (far >= off[at]) continue;
+        off[at] = far;
+        level[at] = lot.level(...spotOf(at));
+      }
+  }
+  // Roads that lead there end at the same height.
+  off.forEach((far, at) => {
+    if (far > 0) return;
+    land[at] = level[at];
+    away[at] = Math.min(away[at], far);
+  });
 
   const known = land.map((h) => (Number.isNaN(h) ? 0 : 1));
-  const roads = away.map((d, i) => (d < 0.6 && !hanging[i] ? known[i] : 0));
+  const roads = away.map((d, i) => (d < 0.6 ? known[i] : 0));
   const first = blur(land, roads, SMOOTH / cellX, SMOOTH / cellY);
-  // Then once more with less trust in points that stick out, such as the ends of old bridges.
+  // Then once more with less trust in points that stick out.
   const steady = roads.map((w, i) => (w ? Math.exp(-(((land[i] - first.mean[i]) / 0.6) ** 2)) + 0.02 : 0));
   const road = blur(land, steady, SMOOTH / cellX, SMOOTH / cellY);
   const soft = blur(land, known, 5 / cellX, 5 / cellY);
 
-  const out = new Float32Array(NODES * NODES);
-  for (let j = 0; j < NODES; j++)
-    for (let i = 0; i < NODES; i++) {
-      const at = (j + EDGE) * WIDE + i + EDGE;
-      // Small bumps in open ground go as well; walls, moats and banks stay.
-      const bump = Math.abs(land[at] - soft.mean[at]);
-      let h = soft.mean[at] + (land[at] - soft.mean[at]) * ramp(0.35, 1, bump);
-      if (road.sum[at] > 0.02 && away[at] < 5) h += (road.mean[at] - h) * (1 - ramp(0.6, 5, away[at]));
-      out[j * NODES + i] = h;
+  // Which nodes have water, and how many metres each is from the shore.
+  const wet = new Uint8Array(WIDE * WIDE);
+  const shore = new Float32Array(WIDE * WIDE).fill(99);
+  tiles.forEach((tile, n) => {
+    for (const water of watersOf(tile, ...names[n])) {
+      if (!isDeep(water)) continue;
+      flood(water.rings.map((ring) => ring.map(place)), wet);
+      for (const line of water.shore) line.map(place).forEach((b, i, all) => i && beside(all[i - 1], b, 17, (at, far) => (shore[at] = Math.min(shore[at], far))));
     }
+  });
+  /** Metres from the nearest road whose ground stays up at the water, and from one that crosses it. Paths along the shore are part of the quay. */
+  const [kept, dam] = [new Float32Array(WIDE * WIDE).fill(99), new Float32Array(WIDE * WIDE).fill(99)];
+  const waters = listOf(wet);
+  /** Where bridges of ours begin, some of them a little beyond the shore. */
+  const heads = tiles.flatMap(({ roads }) => roads.filter(({ deck }) => deck).flatMap(({ points }) => [points[0], points.at(-1)!].map(place)));
+  if (waters.length)
+    for (const { points, width, kind } of flat.flat()) {
+      const spots = points.map(place);
+      const crosses = spots.some((b, i) => {
+        const [a, parts] = [spots[i - 1] ?? b, 8];
+        for (let n = 1; n <= parts; n++) {
+          const [x, y] = [a[0] + ((b[0] - a[0]) * n) / parts, a[1] + ((b[1] - a[1]) * n) / parts].map(Math.round);
+          if (x >= 0 && y >= 0 && x < WIDE && y < WIDE && wet[y * WIDE + x] && !heads.some(([u, v]) => Math.hypot((u - x) * cellX, (v - y) * cellY) < 6)) return true;
+        }
+      });
+      if (!crosses && kind !== "road") continue;
+      for (let i = 1; i < spots.length; i++)
+        beside(spots[i - 1], spots[i], width / 2 + 2.5, (at, far) => {
+          kept[at] = Math.min(kept[at], far - width / 2);
+          if (crosses) dam[at] = Math.min(dam[at], far - width / 2);
+        });
+    }
+  const bank = waters.length ? banks(land, known, wet, waters, shore, cellX, cellY) : undefined;
+  /** Metres from the nearest house at the water. The land below houses stays. */
+  const house = new Float32Array(bank ? WIDE * WIDE : 0).fill(99);
+  if (bank)
+    for (const { buildings } of tiles)
+      for (const { ring } of buildings) {
+        const spots = ring.map(place);
+        if (!spots.some(([i, j]) => i > 0 && i < WIDE - 1 && j > 0 && j < WIDE - 1 && shore[Math.round(j) * WIDE + Math.round(i)] < 12)) continue;
+        spots.forEach((a, k) => beside(a, spots[(k + 1) % spots.length], 2, (at, far) => (house[at] = Math.min(house[at], far))));
+        const below = new Uint8Array(WIDE * WIDE);
+        flood([spots], below);
+        below.forEach((yes, at) => yes && (house[at] = 0));
+      }
+  const top = new Float32Array(WIDE * WIDE);
+  for (let at = 0; at < top.length; at++) {
+    // Small bumps in open ground go as well; walls and banks stay.
+    const bump = Math.abs(land[at] - soft.mean[at]);
+    let h = soft.mean[at] + (land[at] - soft.mean[at]) * ramp(0.35, 1, bump);
+    // Banks go up to the wall at the water, those of castles all the way.
+    if (bank && !wet[at] && shore[at] < 17)
+      h += castleAt(...spotOf(at)) ? Math.max(0, bank.high[at] - h) * (1 - ramp(9, 16, shore[at])) : Math.min(0.8, Math.max(0, bank.mean[at] - h)) * (1 - ramp(4, 9, shore[at]));
+    if (road.sum[at] > 0.02 && away[at] < 5) h += (road.mean[at] - h) * (1 - ramp(0.6, 5, away[at]));
+    if (off[at] < 3) h += (level[at] - h) * (1 - ramp(0.5, 3, off[at]));
+    top[at] = h;
+  }
+  if (bank) {
+    reachOut(bank.water, wet, 8);
+    for (let at = 0; at < top.length; at++) {
+      const under = bank.water[at];
+      if ((!wet[at] && shore[at] >= 17) || !Number.isFinite(under) || Number.isNaN(top[at])) continue;
+      const onRoad = road.sum[at] > 0.02;
+      if (wet[at]) {
+        // Water is flat, but some roads cross it on a dam.
+        top[at] = under + (onRoad ? (road.mean[at] - under) * (1 - ramp(0, 1.2, dam[at])) : 0);
+        continue;
+      }
+      const held = Math.max(onRoad ? 1 - ramp(0.6, 2.4, kept[at]) : 0, 1 - ramp(0.3, 1.5, house[at]));
+      const most = under + TALLEST + Math.max(0, shore[at] - LEDGE - SLOPE.least - 3.5);
+      if (top[at] > most && !castleAt(...spotOf(at))) top[at] = most + (top[at] - most) * held;
+      if (shore[at] > LEDGE + SLOPE.most) continue;
+      // A wall is steep, but not narrower than the cells of the grid, or its edge would be jagged.
+      const wide = Math.min(SLOPE.most, Math.max(SLOPE.least, (top[at] - under) * 0.32));
+      top[at] = under + (top[at] - under) * Math.max(held, Math.min(1, Math.max(0, (shore[at] - LEDGE) / wide)));
+    }
+  }
+
+  const out = new Float32Array(NODES * NODES);
+  for (let j = 0; j < NODES; j++) for (let i = 0; i < NODES; i++) out[j * NODES + i] = top[(j + EDGE) * WIDE + i + EDGE];
   return out;
+}
+
+/** Marks all nodes inside of some rings. */
+function flood(rings: Point[][], wet: Uint8Array): void {
+  const rows = rings.flatMap((ring) => ring.map(([, j]) => j));
+  for (let j = Math.max(0, Math.ceil(Math.min(...rows))); j <= Math.min(WIDE - 1, Math.max(...rows)); j++) {
+    const cuts: number[] = [];
+    for (const ring of rings)
+      ring.forEach(([ax, ay], k) => {
+        const [bx, by] = ring[(k + 1) % ring.length];
+        if (ay > j !== by > j) cuts.push(ax + ((bx - ax) * (j - ay)) / (by - ay));
+      });
+    cuts.sort((a, b) => a - b);
+    for (let k = 1; k < cuts.length; k += 2) for (let i = Math.max(0, Math.ceil(cuts[k - 1])); i <= Math.min(WIDE - 1, cuts[k]); i++) wet[j * WIDE + i] = 1;
+  }
+}
+
+/** How high water stands, and the land around it: on average, and at its highest spot nearby. */
+function banks(land: Float32Array, known: Float32Array, wet: Uint8Array, waters: number[], shore: Float32Array, cellX: number, cellY: number) {
+  const dry = known.map((k, at) => (k && !wet[at] ? ramp(1, 6, shore[at]) + 0.01 : 0));
+  const { mean, sum } = blur(land, dry, 8 / cellX, 8 / cellY);
+  // The official heights of a river come from its banks and bridges as well, so the lowest one nearby is the right one.
+  const start = land.map((h, at) => (wet[at] && known[at] ? Math.min(h, sum[at] > 0.02 ? mean[at] - DEPTH : Infinity) : Infinity));
+  const open = wet.map((w, at) => (w && known[at] ? 1 : 0));
+  const water = even(spread(start, open, waters.filter((at) => open[at]), 10, 1), open, waters.filter((at) => open[at]), 30);
+  const beside = listOf(dry.map((d, at) => (d && shore[at] < 17 ? 1 : 0)));
+  const high = even(spread(land.slice(), dry, beside, 7, -1), dry, beside, 4);
+  return { mean, water, high };
 }
 const levelTile = remember(16, (_, x, y) => levelled(x, y));
 
@@ -200,7 +382,8 @@ export async function tileHeights(x: number, y: number, level: number, size: num
   const [left, top] = [((x % parts) * CELLS) / parts, CELLS - ((y % parts) * CELLS) / parts];
   const out = new Float32Array(size * size);
   for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) out[j * size + i] = heights[(top - j * step) * NODES + left + i * step];
-  return out;
+  // Without all of its heights, a tile can not be drawn at all.
+  return out.some(Number.isNaN) ? null : out;
 }
 
 /** Height of the ground at any point, or NaN. Loads the tiles it needs. */
