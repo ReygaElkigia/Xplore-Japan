@@ -1,4 +1,5 @@
 import { randomAt } from "./avenue";
+import { Use } from "./handles";
 import type { Site } from "./landmarks";
 import { STATION } from "./map-data";
 import { Mesh, type P2, type Paint, type Region, Stuff } from "./mesh";
@@ -114,7 +115,7 @@ function shops(m: Mesh, w: number, high: number, look: Look, names: Region[], r:
   for (const x of xs) m.box(ROCK, x - 0.3, -0.12, 0, x + 0.3, 0.45, high - 0.62);
   for (let i = 1; i <= bays; i++) {
     const [x, wide] = [(xs[i - 1] + xs[i]) / 2, xs[i] - xs[i - 1]];
-    m.at(x, -0.12, 0, 0, () => awning(m, wide - 0.7, high - 1.42, r));
+    m.at(x, -0.12, 0, 0, () => awning(m, wide - 0.7, high - 1.42, 1.15, [178, 36, 30], i % 2 ? [236, 230, 216] : undefined));
     if (names.length) m.wall(SHEET, [x - 1.24, -0.1], [x + 1.24, -0.1], high - 0.79, high - 0.17, names[(i - 1) % names.length]);
     for (const at of [-0.24, 0.2]) m.at(x + at * wide, 0.9, plinth, 0, () => goods(m, r));
     m.lamp(x, -1.4, LIGHT.warm, 7.5, 0.7);
@@ -234,6 +235,7 @@ function visitorCentre(): Mesh {
 }
 
 function bench(m: Mesh, x: number, y: number): void {
+  m.handle(Use.bench, x, y);
   for (const at of [-0.75, 0.75]) m.box(LOG, x + at - 0.1, y - 0.2, 0, x + at + 0.1, y + 0.2, 0.4);
   for (const at of [-0.13, 0.13]) m.box(PLANKS, x - 1, y + at - 0.11, 0.4, x + 1, y + at + 0.11, 0.47, true);
 }

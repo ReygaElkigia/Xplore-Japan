@@ -1,3 +1,4 @@
+import type { Front } from "./bays";
 import { streetAt } from "./decks";
 import type { Walls } from "./footprints";
 import { type Net, netAround } from "./net";
@@ -11,7 +12,7 @@ import { grow, type Square, type Wood } from "./woods-plan";
 export type LandRequest =
   | { id: number; what: "tile"; x: number; y: number; level: number; size: number }
   | { id: number; what: "points"; points: Float64Array; street: boolean }
-  | { id: number; what: "street"; x: number; y: number; style: StreetStyle; walls?: Walls }
+  | { id: number; what: "street"; x: number; y: number; style: StreetStyle; walls?: Walls; fronts?: Front[] }
   | { id: number; what: "road"; x: number; y: number }
   | { id: number; what: "shore"; x: number; y: number; old: boolean }
   | { id: number; what: "wood"; square: Square; far: boolean; walls?: Walls }
@@ -30,7 +31,7 @@ async function answer(request: LandRequest): Promise<Answer> {
     case "points":
       return (request.street ? streetAt : groundAt)(request.points);
     case "street":
-      return furnish(request.x, request.y, request.style, request.walls);
+      return furnish(request.x, request.y, request.style, request.walls, request.fronts);
     case "road":
       return pave(request.x, request.y);
     case "shore":

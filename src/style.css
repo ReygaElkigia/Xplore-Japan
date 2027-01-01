@@ -155,7 +155,7 @@ kbd {
 /* On foot */
 #hud { position: absolute; inset: 0; display: none; pointer-events: none; }
 [data-mode="walk"] #hud { display: block; }
-#hud #stick, #corner button { pointer-events: auto; }
+#hud #stick, #corner button, #prompt, #hand button { pointer-events: auto; }
 #place-sign { position: absolute; left: 16px; top: 16px; max-width: 340px; visibility: hidden; }
 #place-sign h2 { font-size: 24px; line-height: 1.15; font-weight: 700; }
 #place-ja { font: 16px/1.4 var(--ja); }
@@ -193,9 +193,56 @@ kbd {
   transform: translateX(-50%);
 }
 #fps, #clock { padding: 2px 10px; border-radius: 6px; background: #14202ed9; color: #fff; font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
-#notice, #hint { position: absolute; left: 50%; max-width: min(360px, calc(100% - 32px)); padding: 10px 16px; border-radius: 8px; background: #fff; transform: translateX(-50%); }
-#notice { top: 16px; }
-#hint { bottom: 22%; background: #14202ed9; color: #fff; font-weight: 600; white-space: nowrap; }
+#notice { position: absolute; right: 16px; top: 104px; max-width: 340px; padding: 10px 16px; border-radius: 8px; background: #fff; }
+/* What people say, what happened, and what one can do here. The last one has a place of its own, so that the others do not jump. */
+#messages { position: absolute; inset: auto 16px 14%; display: flex; flex-direction: column; align-items: center; gap: 10px; padding-bottom: 58px; text-align: center; }
+#hint { max-width: 340px; padding: 10px 16px; border-radius: 8px; background: #14202ed9; color: #fff; font-weight: 600; text-wrap: balance; }
+#speech { display: grid; gap: 2px; justify-items: center; padding: 10px 20px 11px; border-radius: 10px; background: #fff; color: var(--ink); }
+#speech span { font-size: 21px; font-weight: 700; line-height: 1.35; }
+#speech span[lang="ja"] { font-family: var(--ja); }
+#speech small { font-size: 15px; color: var(--muted); }
+#speech small:empty { display: none; }
+#prompt, #hand { position: absolute; background: #14202ed9; color: #fff; font-weight: 650; }
+#prompt {
+  left: 50%;
+  bottom: 0;
+  display: flex;
+  width: max-content;
+  max-width: 100%;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 6px 18px 6px 12px;
+  border: 0;
+  border-radius: 10px;
+  font-size: 17px;
+  cursor: pointer;
+  transform: translateX(-50%);
+}
+#prompt kbd { background: var(--paving); border-color: var(--paving); color: var(--ink); font-size: 15px; font-weight: 750; }
+#hand { right: 16px; bottom: 48px; display: grid; justify-items: end; gap: 2px; padding: 10px 14px; border-radius: 10px; }
+#hand strong { font-size: 17px; font-weight: 700; }
+#hand button { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0; border: 0; background: none; color: #fff; font-size: 15px; font-weight: 500; cursor: pointer; }
+#hand kbd { min-width: 28px; margin: 0; border-color: rgb(255 255 255 / 0.55); text-align: center; }
+#hand svg { display: none; }
+/* Through the camera: what will be in the photo is inside of the thin lines. */
+#finder-frame {
+  position: absolute;
+  inset: 0;
+  width: min(86vw, 129vh);
+  aspect-ratio: 3 / 2;
+  margin: auto;
+  box-shadow: 0 0 0 100vmax rgb(6 10 16 / 0.62);
+  --mark: linear-gradient(#fff, #fff);
+  background:
+    linear-gradient(90deg, transparent calc(33.33% - 0.5px), rgb(255 255 255 / 0.28) 0 calc(33.33% + 0.5px), transparent 0 calc(66.67% - 0.5px), rgb(255 255 255 / 0.28) 0 calc(66.67% + 0.5px), transparent 0),
+    linear-gradient(transparent calc(33.33% - 0.5px), rgb(255 255 255 / 0.28) 0 calc(33.33% + 0.5px), transparent 0 calc(66.67% - 0.5px), rgb(255 255 255 / 0.28) 0 calc(66.67% + 0.5px), transparent 0);
+  outline: 2px solid rgb(255 255 255 / 0.9);
+}
+#finder-zoom { position: absolute; left: 14px; bottom: 10px; color: #fff; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; text-shadow: 0 0 4px #000; }
+#finder-blink { position: absolute; inset: 0; background: #000; opacity: 0; }
+#finder-blink.on { animation: blink 0.32s; }
+@keyframes blink { 0% { opacity: 0; } 18%, 55% { opacity: 1; } 100% { opacity: 0; } }
 #stick {
   display: none;
   position: absolute;
@@ -369,6 +416,79 @@ kbd {
 .window th { width: 34%; padding-right: 12px; font-weight: 650; }
 #sources p { margin-top: 12px; }
 #sources a { color: var(--sign); }
+.window.wide { width: min(660px, calc(100vw - 24px)); }
+.window header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.window h2 [lang="ja"] { margin-left: 6px; font: 15px var(--ja); color: var(--muted); }
+.window h3 { margin: 20px 0 10px; font-size: 16px; font-weight: 650; }
+.purse b { font-size: 20px; font-weight: 750; font-variant-numeric: tabular-nums; }
+#bag .choices, #goods { margin: 16px 0; }
+.cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.card {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  min-height: 44px;
+  padding: 10px 6px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: #eef2f6;
+  line-height: 1.25;
+  text-align: center;
+  cursor: pointer;
+}
+.card canvas { width: 96px; height: 96px; margin-bottom: 8px; }
+.card strong { font-weight: 650; }
+.card small { font-size: 14px; color: var(--muted); }
+.card kbd { position: absolute; left: 8px; top: 8px; margin: 0; background: #fff; }
+.card > b { position: absolute; right: 8px; top: 8px; padding: 1px 8px; border-radius: 9px; background: var(--ink); color: #fff; font-size: 14px; }
+.card:hover { background: #dfe9f5; }
+.card[aria-pressed="true"] { background: var(--sign); color: #fff; }
+.card[aria-pressed="true"] small { color: #fff; }
+.card[aria-disabled="true"] { cursor: not-allowed; }
+.card[aria-disabled="true"] canvas { opacity: 0.4; }
+#food-empty, #empties, #stamps-note, #photos-note, #photo-about, #shop-note { color: var(--muted); }
+#empties { margin-top: 12px; }
+#stamp-slots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px 8px; margin-top: 14px; }
+.slot { display: grid; justify-items: center; align-content: start; gap: 6px; padding: 6px 0; border: 0; border-radius: 10px; background: none; color: var(--muted); font-size: 14px; line-height: 1.2; cursor: pointer; }
+.slot.full { color: var(--ink); font-weight: 600; }
+.slot:hover, .slot[aria-pressed="true"] { background: #eef2f6; }
+.round { display: block; width: 92px; height: 92px; border: 2px dashed #aab7c4; border-radius: 50%; }
+.full .round { border-color: transparent; }
+.round canvas { display: block; width: 104px; height: 104px; margin: -8px; }
+/* Always in view, wherever the picked place is in the book. */
+#stamp-info { position: sticky; bottom: -24px; display: flex; align-items: center; gap: 16px; margin-top: 16px; padding: 12px 0; border-top: 1px solid var(--line); background: #fff; }
+#stamp-text { flex: 1; }
+#stamp-large canvas { display: block; width: 132px; height: 132px; }
+#stamp-info .button, #photo .button.white, #shop .button.white, #fortune .button.white { box-shadow: inset 0 0 0 1px #8493a3; }
+.pressed canvas { animation: press 0.55s cubic-bezier(0.3, 0, 0.4, 1) 0.3s backwards; }
+@keyframes press {
+  0% { opacity: 0; transform: scale(1.9) rotate(-9deg); }
+  50% { opacity: 1; transform: scale(0.93); }
+  72% { transform: scale(1.03); }
+  100% { transform: none; }
+}
+
+/* A narrow slip of paper with a red frame. */
+#fortune { width: min(440px, calc(100vw - 24px)); }
+#slip { padding: 20px 20px 10px; border: 2px solid #b3261c; outline: 1px solid #b3261c; outline-offset: -7px; background: #fbf7ec; text-align: center; }
+#slip.fresh { animation: unfold 0.45s cubic-bezier(0.2, 0.7, 0.3, 1); }
+@keyframes unfold { from { opacity: 0; transform: scaleY(0.2); } }
+#fortune-number { font: 600 16px/1.4 var(--ja); color: #8f1d15; }
+#fortune-ja { margin-top: 6px; font: 900 62px/1.15 "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", serif; color: #b3261c; }
+#fortune-verse { margin: 8px 12px 16px; font-size: 17px; line-height: 1.4; }
+#fortune-lines { margin: 0; text-align: left; }
+#fortune-lines div { display: grid; grid-template-columns: 38% 1fr; gap: 12px; padding: 8px 0; border-top: 1px solid #dccfb4; line-height: 1.3; }
+#fortune-lines dt { font-weight: 650; }
+#fortune-lines dt span { margin-right: 6px; font: 600 14px/1.3 var(--ja); color: #8f1d15; }
+#fortune-lines dd { margin: 0; align-self: center; }
+#photo-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+#photo-list button { padding: 0; border: 0; border-radius: 6px; background: var(--line); overflow: hidden; cursor: pointer; }
+#photo-list img, #photo-large { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; }
+#photo-list button:hover img { opacity: 0.85; }
+#photo-large { border-radius: 8px; background: var(--line); }
+#photo-about { margin-top: 10px; }
+a.button { display: grid; place-items: center; text-decoration: none; }
 #settings fieldset { margin: 20px 0 0; padding: 0; border: 0; min-width: 0; }
 #settings legend { padding: 0 0 8px; font-weight: 650; }
 #settings p { margin-top: 8px; font-size: 14px; color: var(--muted); }
@@ -402,7 +522,15 @@ kbd {
 .touch-only { display: none; }
 @media (pointer: coarse) {
   #stick { display: grid; }
-  #keys, .mouse-only, .icon kbd { display: none; }
+  #keys, .mouse-only, .icon kbd, .card kbd, #prompt kbd, #hand kbd { display: none; }
+  #messages { bottom: 200px; }
+  #prompt { padding-inline: 20px; }
+  /* In one row, so that it covers little of what one holds. */
+  #hand { bottom: 60px; grid-auto-flow: column; gap: 8px; padding: 0; background: none; }
+  #hand strong, #hand-away span { display: none; }
+  #hand button { min-width: 48px; min-height: 48px; justify-content: center; padding: 0 16px; border-radius: 10px; background: #14202ed9; font-size: 16px; font-weight: 650; }
+  #hand #hand-away { padding: 0; }
+  #hand svg { display: block; width: 24px; height: 24px; }
   .touch-only { display: revert; }
 }
 @media (max-width: 720px) {
@@ -413,9 +541,12 @@ kbd {
   #place-sign { right: 16px; top: 76px; max-width: none; padding: 12px 16px; }
   #place-sign h2 { font-size: 20px; }
   #place-about { display: none; }
-  #notice { top: 76px; width: calc(100% - 32px); }
+  #notice { left: 16px; top: 156px; max-width: none; }
   .rows label { grid-template-columns: 108px 1fr 74px; gap: 10px; }
   .window { padding: 18px 16px; }
+  .cards { grid-template-columns: repeat(2, 1fr); }
+  #stamp-slots { grid-template-columns: repeat(3, 1fr); }
+  #photo-list { grid-template-columns: repeat(2, 1fr); }
   #map[open] { grid-template-columns: 1fr; grid-template-rows: 1fr 52%; }
   #panel { order: 2; padding: 0 8px; }
   #panel header { display: none; }
@@ -437,7 +568,12 @@ kbd {
   .menu .first { min-height: 52px; }
   #pause-where { margin-bottom: 14px; }
 }
+/* A phone held sideways: between the stick and the buttons. */
+@media (pointer: coarse) and (max-height: 500px) {
+  #messages { inset-inline: 172px; bottom: 60px; }
+}
 @media (prefers-reduced-motion: reduce) {
   #backdrop { transition: none; }
+  .pressed canvas, #slip.fresh { animation: none; }
   @keyframes linger { 0%, 92% { visibility: visible; opacity: 1; } 100% { visibility: hidden; opacity: 0; } }
 }

@@ -10,7 +10,6 @@ import {
   Matrix4,
   Sampler,
   type Scene,
-  ShadowMapShader,
   Texture,
   TextureMagnificationFilter,
   TextureMinificationFilter,
@@ -21,8 +20,8 @@ import {
 import { FACADE } from "./facade";
 import type { Light } from "./mesh";
 import { shared } from "./shared";
-import { IN_LEAF } from "./street-sheet";
 import type { TilesetKind } from "./streaming";
+import { fitter } from "./wall-fitter";
 
 /**
  * For every model and all city tiles. Cesium would work out what light the sky throws on each of them,
@@ -50,6 +49,15 @@ vec3 lampsAt(vec2 at, float above) {
   car *= car * exp(-max(above - 0.8, 0.0) * 1.3);
   return (light + vec3(1.0, 0.96, 0.86) * 1.7 * car.r + vec3(1.0, 0.05, 0.03) * 0.9 * car.g) * czm_xNight;
 }
+// The torch in the player's hand shines on a spot and its normal, both as the camera sees them.
+vec3 torchAt(vec3 at, vec3 n) {
+  if (czm_xTorch.w < 0.01) return vec3(0.0);
+  vec3 way = at - vec3(0.20, -0.12, -0.42);
+  float far = length(way), c = dot(way, czm_xTorch.xyz) / far;
+  // A bright middle, a dimmer rim around it, and a line where the mirror ends
+  float cone = smoothstep(0.945, 0.992, c) + 0.30 * smoothstep(0.835, 0.865, c) + 0.10 * smoothstep(0.012, 0.0, abs(c - 0.872));
+  return vec3(1.0, 0.93, 0.80) * czm_xTorch.w * cone * (0.30 + 0.70 * max(-dot(n, way) / far, 0.0)) * 16.0 / (5.0 + far * far) * smoothstep(60.0, 25.0, far);
+}
 // Eyes get used to a bright spot at night: snow under a lamp is white, but one still sees its shape.
 vec3 usedTo(vec3 light) {
   return light / (1.0 + 0.9 * czm_xNight * max(max(light.r, max(light.g, light.b)) - 0.55, 0.0));
@@ -66,7 +74,7 @@ float sheen(vec3 n, vec3 toEye, float gloss) {
 }
 `;
 
-const CLOUDY = /* glsl */ `
+export const CLOUDY = /* glsl */ `
 float hash(float x) { return fract(sin(x * 12.9898) * 43758.5453); }
 float hash3(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 // Two clouds of noise. They come from a picture, which is far quicker than to work them out.
@@ -228,6 +236,7 @@ void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
     soft += lampsAt(spot, overStreet) * mix(0.42, 0.8, clamp(facing, 0.0, 1.0));
     ${smooth ? "// Floodlights stand on the ground and shine up.\n    soft += u_flood * czm_xNight * (1.0 - 0.45 * facing);" : ""}
   }
+  soft += torchAt(fsInput.attributes.positionEC, nEC);
   vec3 shade = usedTo(color * soft) + glowing * (1.0 + 0.6 * czm_xNight);
   vec3 light = shade + color * czm_xSun * sun;
   // Leaves between the eye and the sun shine in a fresh green, and blossom in white.
@@ -306,12 +315,15 @@ export function paintedShader(helpers: string, color: string, { sheet: own, floo
         ${NEARER}
         void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
           v_own = vsInput.attributes.positionMC;
+          // Shops take their goods and flags in when they close.
+          float open = vsInput.attributes.color_0.a;
+          if (open < 0.99 && open > czm_xShops) v_own = vec3(0.0);
           // Leaves and flags move in the wind.
           vec2 stuff = vsInput.attributes.texCoord_1;
-          if (stuff.x == 25.0 || stuff.x == 31.0) {
+          if (stuff.x == 25.0 || stuff.x == 31.0 || (stuff.x == 36.0 && stuff.y < 0.0)) {
             float gust = czm_xTime * (1.1 + 1.6 * czm_xWind) + dot(v_own.xy, vec2(0.31, 0.23));
             vec3 sway = vec3(sin(gust), cos(gust * 0.83 + 1.0), 0.5 * sin(gust * 2.1)) * 0.6 + vec3(sin(gust * 4.3 + v_own.z * 3.0), sin(gust * 3.7 + v_own.x * 5.0), 0.0) * 0.4;
-            v_own += sway * (stuff.x == 25.0 ? 0.03 + 0.16 * czm_xWind : stuff.y * (0.3 + czm_xWind));
+            v_own += sway * (stuff.x == 25.0 ? 0.03 + 0.16 * czm_xWind : abs(stuff.y) * (0.3 + czm_xWind));
           }
           v_spot = (czm_modelView * vec4(v_own, 1.0)).xyz;
           vsOutput.positionMC = nearer(v_own, 0.04);
@@ -325,11 +337,6 @@ export function paintedShader(helpers: string, color: string, { sheet: own, floo
   });
 }
 
-/**
- * A surface for things that move, see movers.ts. `move` is GLSL that puts a corner in its place: it
- * gets `p` and `n`, the corner and its normal as they were drawn, and has to change them. `moves` are
- * functions for that, and `says` are more values that it hands to the surface. `own` are colours that can change.
- */
 /** For things that move and are seen from close by. */
 export const RAISED = /* glsl */ `
 // Leans the surface as if it rose by so many metres, but never steeper than a roof.
@@ -348,12 +355,26 @@ vec3 throughSkin(vec3 color, vec3 n) {
 }
 `;
 
-export function movingShader({ move, moves = "", says = {}, own = {}, ...surface }: Omit<Surface, "smooth" | "bend"> & { move: string; moves?: string; says?: Record<string, VaryingType>; own?: Record<string, Light> }): CustomShader {
+interface Moving extends Omit<Surface, "smooth" | "bend"> {
+  /** GLSL that puts a corner in its place: it gets `p` and `n`, the corner and its normal as they were drawn, and has to change them. */
+  move: string;
+  /** Functions for that. */
+  moves?: string;
+  /** More values that it hands to the surface. */
+  says?: Record<string, VaryingType>;
+  /** Colours and other numbers that can change. */
+  own?: Record<string, Light>;
+  /** Pictures of its own. */
+  more?: Record<string, ReturnType<typeof sheet>>;
+}
+
+/** A surface for things that move, see movers.ts. */
+export function movingShader({ move, moves = "", says = {}, own = {}, more = {}, ...surface }: Moving): CustomShader {
   return new CustomShader({
     lightingModel: LightingModel.UNLIT,
     translucencyMode: surface.clear ? CustomShaderTranslucencyMode.TRANSLUCENT : CustomShaderTranslucencyMode.INHERIT,
     varyings: { v_spot: VaryingType.VEC3, v_own: VaryingType.VEC3, v_normal: VaryingType.VEC3, v_local: VaryingType.VEC3, ...says },
-    uniforms: Object.fromEntries(Object.entries({ u_flood: [0, 0, 0] as Light, ...own }).map(([name, light]) => [name, { type: UniformType.VEC3, value: new Cartesian3(...light) }])),
+    uniforms: { ...more, ...Object.fromEntries(Object.entries({ u_flood: [0, 0, 0] as Light, ...own }).map(([name, light]) => [name, { type: UniformType.VEC3, value: new Cartesian3(...light) }])) },
     vertexShaderText: /* glsl */ `
       ${NEARER}
       vec3 rolled(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(v.x * c + v.z * s, v.y, v.z * c - v.x * s); }
@@ -405,6 +426,7 @@ export function shaderFor(kind: TilesetKind): CustomShader {
   return shader;
 }
 
+export const cityStyle = (): CityStyle => style;
 export function setCityStyle(next: CityStyle): void {
   style = next;
   for (const shader of cache.values()) if (!shader.isDestroyed()) shader.setUniform("u_shops", next.shops);
@@ -441,79 +463,11 @@ export function lookFrom(view: Matrix4): void {
 export function shareShaders(): void {
   const process = GeometryPipelineStage.process;
   GeometryPipelineStage.process = (resources, primitive, frameState) => {
+    const building = buildings().some((shader) => shader === resources.model.customShader);
+    if (building) fitter.attach(primitive, frameState.context);
     primitive.attributes.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     const own = primitive.material?.metallicRoughness;
-    if (own && buildings().some((shader) => shader === resources.model.customShader)) own.baseColorFactor = own.metallicFactor = own.roughnessFactor = undefined;
+    if (own && building) own.baseColorFactor = own.metallicFactor = own.roughnessFactor = undefined;
     process.call(GeometryPipelineStage, resources, primitive, frameState);
-  };
-}
-
-/** All that a map of shadows needs to know about things on the street: where the cards with leaves and twigs have holes. */
-const HOLES = /* glsl */ `
-in vec2 v_texCoord_0;
-in vec2 v_texCoord_1;
-in vec3 v_own;
-${CLOUDY}
-${IN_LEAF}
-void main() {
-  float stuff = floor(v_texCoord_1.x + 0.5), extra = v_texCoord_1.y;
-  if (stuff == 24.0 || stuff == 25.0) {
-    // Leaves come and go as they do in model-paint.ts.
-    float leaves = leavesOn(floor(extra));
-    if (stuff == 25.0 ? leaves < 0.99 && fract(extra) * 0.7 + 0.3 * noise(v_own * 3.1) >= leaves : twigHidden(extra, v_texCoord_0)) discard;
-    // Where the map is too coarse for a leaf, a share of the light gets through.
-    float share = 0.26 + 0.40 * hash3(floor(v_own * 60.0));
-    if (texture(czm_xSigns, v_texCoord_0).a < mix(0.45, share, smoothstep(0.0012, 0.0050, max(fwidth(v_texCoord_0.x), fwidth(v_texCoord_0.y))))) discard;
-  }
-  out_FragColor = vec4(1.0);
-}
-`;
-
-/** Four times as many looks at the map of shadows for skin, so that they also cover four times the area. */
-const SOFTLY = /* glsl */ `
-float visibility = 0.0;
-if (spread > 0.0) {
-  vec2 middle = shadowParameters.texCoords;
-  shadowParameters.texelStepSize *= spread;
-  for (int i = 0; i < 4; i++) {
-    shadowParameters.texCoords = middle + shadowParameters.texelStepSize * (vec2(i & 1, i >> 1) * 3.0 - 1.5);
-    visibility += 0.25 * czm_shadowVisibility(shadowMap_texture, shadowParameters);
-  }
-} else visibility = czm_shadowVisibility(shadowMap_texture, shadowParameters);
-`;
-
-/**
- * Cesium darkens everything in shadow by one fixed amount, including walls that
- * face away from the sun and were never lit by it. This takes away only the
- * sunlight, and leaves the bluish light from the sky.
- */
-export function castSunShadows(): void {
-  const cast = ShadowMapShader.createShadowCastFragmentShader;
-  ShadowMapShader.createShadowCastFragmentShader = (fs, ...rest) => {
-    const result = cast(fs, ...rest);
-    // Without this, a tree would throw the shadow of whole cards.
-    if (fs.sources.some((s) => s.includes("vec3 model(FragmentInput")) && fs.sources.some((s) => s.includes("v_own"))) result.sources = [HOLES];
-    return result;
-  };
-  const create = ShadowMapShader.createShadowReceiveFragmentShader;
-  ShadowMapShader.createShadowReceiveFragmentShader = (fs, map, cast, isTerrain, hasNormal) => {
-    const result = create(fs, map, cast, isTerrain, hasNormal);
-    const known = result.sources.some((s) => s.includes("float skyShare"));
-    const shaded = known ? "skyShare * vec3(0.97, 1.0, 1.05)" : "vec3(0.6)";
-    const last = result.sources.length - 1;
-    const swap = (from: string, to: string) => {
-      if (!result.sources[last].includes(from)) throw new Error(`Cesium's shadows changed: ${from}`);
-      result.sources[last] = result.sources[last].replace(from, to);
-    };
-    swap("out_FragColor.rgb *= visibility;", `out_FragColor.rgb *= mix(${shaded}, vec3(1.0), visibility);`);
-    // Things that are drawn nearer than they are, see NEARER.
-    if (result.sources.some((s) => s.includes("v_spot"))) swap("vec4(v_positionEC, 1.0)", "vec4(v_spot, 1.0)");
-    if (result.sources.some((s) => s.includes("float spread") && s.includes("v_local"))) {
-      // Cesium only knows where the sides of moving things looked before these turned.
-      swap("normalize(v_normalEC)", "normalize(v_normal) * (dot(v_normal, v_spot) > 0.0 ? -1.0 : 1.0)");
-      swap("applyNormalOffset(positionEC, normalEC, nDotL);", "positionEC.xyz += (0.008 + 0.0015 * depth) * (1.3 - nDotL) * normalEC;");
-      swap("float visibility = czm_shadowVisibility(shadowMap_texture, shadowParameters);", SOFTLY);
-    }
-    return result;
   };
 }

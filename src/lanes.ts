@@ -1,5 +1,5 @@
-import { type Crossing, PER_WALL, withinHouses } from "./footprints";
-import { lineAt } from "./shapes";
+import { PER_WALL } from "./footprints";
+import { type Crossing, lineAt, withinHouses } from "./shapes";
 import type { Signal } from "./signals";
 
 /** How a street is joined to others at one of its ends. */

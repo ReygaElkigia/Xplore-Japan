@@ -1,3 +1,5 @@
+import { CHILLY } from "./items";
+import { CELL, LINE_UP } from "./counter";
 import { SIGNAL } from "./signals";
 import { IN_LEAF, NEEDLES } from "./street-sheet";
 
@@ -10,6 +12,9 @@ ${SIGNAL}${IN_LEAF}float line(float x, float low, float high) {
 }
 // 1 up close, 0 where a pattern of this size would only flicker.
 float near(float x) { return 1.0 - smoothstep(0.25, 0.7, fwidth(x)); }
+
+// Writing and pictures from the sheet, as light.
+vec3 printed(vec2 s) { return pow(texture(u_sheet, s, log2(czm_xFine)).rgb, vec3(2.2)); }
 
 // Small lamps, one in every square of so many metres, at places that the numbers of the square decide.
 // Gives how much of one is at q, and in at_ where it is. Farther away there are fewer and larger ones, so
@@ -56,7 +61,7 @@ vec3 model(FragmentInput fsInput, inout float gloss) {
       float bar = line(fract(q), 0.25, 0.75);
       return mix(c * 0.62, mix(vec3(0.02, 0.022, 0.02), c, bar), near(q));
     }
-    case 4: return pow(texture(u_sheet, s).rgb, vec3(2.2));
+    case 4: return printed(s);
     case 5: {
       vec2 q = s / vec2(1.2, 0.6);
       q.x += 0.5 * mod(floor(q.y), 2.0);
@@ -88,11 +93,12 @@ vec3 model(FragmentInput fsInput, inout float gloss) {
       return mix(vec3(0.38, 0.27, 0.17), mix(vec3(0.10, 0.06, 0.04), box, gap), shown) * 1.15;
     }
     case 9: {
-      glowing = pow(texture(u_sheet, s).rgb, vec3(2.2)) * vec3(1.05, 0.72, 0.42) * 1.3 * czm_xNight;
+      vec3 paper = printed(s);
+      glowing = paper * vec3(1.05, 0.72, 0.42) * 1.3 * czm_xNight;
       // Paper lanterns, with a little light coming through.
       float rib = p.z * extra;
       float fold = 0.80 + 0.26 * sin(fract(rib) * 3.1416);
-      return pow(texture(u_sheet, s).rgb, vec3(2.2)) * mix(0.97, fold, near(rib)) * 1.22;
+      return paper * mix(0.97, fold, near(rib)) * 1.22;
     }
     case 10: {
       vec2 q = s / vec2(1.05, 1.15);
@@ -260,28 +266,40 @@ vec3 model(FragmentInput fsInput, inout float gloss) {
       return mix(seen, czm_xHorizon * 1.1, smoothstep(0.30, 0.42, down + 0.12 * abs(q.x)));
     }
     case 30: {
-      // Bottles and cans in rows behind glass, with their prices below.
-      vec2 at = floor(s), f = fract(s);
-      float pick = hash(at.x * 5.3 + at.y * 91.7 + extra), x = abs(f.x - 0.5);
-      bool can = pick > 0.62;
-      float high = can ? 0.66 : 0.90;
-      float wide = can ? 0.33 : mix(0.33, 0.13, smoothstep(0.60, 0.78, f.y));
-      float on = step(x, wide) * step(0.20, f.y) * step(f.y, high);
-      vec3 juice = pick < 0.16 ? vec3(0.62, 0.32, 0.04) : pick < 0.30 ? vec3(0.10, 0.30, 0.07) : pick < 0.44 ? vec3(0.55, 0.66, 0.72) : pick < 0.62 ? vec3(0.07, 0.035, 0.02)
-                 : pick < 0.74 ? vec3(0.60, 0.03, 0.03) : pick < 0.86 ? vec3(0.05, 0.12, 0.42) : vec3(0.62, 0.60, 0.55);
-      float label = step(0.34, f.y) * step(f.y, 0.56);
-      vec3 thing = mix(juice, mix(vec3(0.75), vec3(fract(pick * 7.0), fract(pick * 13.0), fract(pick * 29.0)) * 0.7, 0.6), label * (can ? 0.0 : 1.0));
-      thing = mix(thing, vec3(0.65), step(0.86, f.y) * (can ? 0.0 : 1.0));
-      thing *= 0.55 + 0.75 * (1.0 - x / 0.33) + 0.5 * exp(-pow((f.x - 0.38) / 0.05, 2.0));
-      vec3 behind = mix(vec3(0.42, 0.46, 0.50), vec3(0.62, 0.67, 0.71), f.y);
-      vec3 price = mix(vec3(0.70), vec3(0.03, 0.12, 0.55), step(0.32, f.x) * step(f.x, 0.68) * step(0.06, f.y) * step(f.y, 0.13));
-      vec3 seen = mix(mix(behind, thing, on), price, step(f.y, 0.17));
-      seen = mix(vec3(0.34, 0.31, 0.30), seen, near(s.x));
-      glowing = seen * 0.85 * czm_xNight;
-      gloss = 0.5;
-      return seen * mix(1.0, 0.35, czm_xNight);
+      // Bottles and cans in rows behind glass, a hand's width deep. Below each is its price, and a button.
+      vec2 metres = vec2(${CELL.wide.toFixed(4)}, ${CELL.tall.toFixed(4)}), sx = dFdx(s), sy = dFdy(s);
+      vec3 px = dFdx(p), py = dFdy(p), look = p - czm_inverseModelView[3].xyz;
+      vec2 along = vec2(dot(look, px * sy.y - py * sx.y), dot(look, py * sx.x - px * sy.x)) / ((sx.x * sy.y - sx.y * sy.x) * metres);
+      // How far one looks to the side and up for each metre behind the glass, in drinks and rows.
+      vec2 slant = along / metres / sqrt(max(dot(look, look) - dot(along, along), 0.01 * dot(look, look)));
+      vec2 q = s + 0.045 * slant, r = s + 0.13 * slant;
+      const float LOW = ${LINE_UP.below.toFixed(4)};
+      vec2 to = vec2(1.0 / ${LINE_UP.all}.0, ${LINE_UP.tall.toFixed(4)}), dx = sx * to, dy = sy * to;
+      float row = floor(s.y);
+      // Two of each next to each other. In the cold months, the lowest row is warm.
+      bool front = fract(s.y) < LOW, warm = mod(row, 3.0) < 0.5 && czm_xCold > ${CHILLY};
+      float pair = floor((front ? s.x : q.x) * 0.5), own = floor(hash(row * 7.1 + 3.0) * 16.0);
+      float which = warm ? ${LINE_UP.cold}.0 + mod(pair + own, ${LINE_UP.warm}.0) : mod(pair * 3.0 + own, ${LINE_UP.cold}.0);
+      vec2 f = front ? fract(s) : vec2(fract(q.x), q.y - row);
+      vec4 thing = textureGrad(czm_xCounter, vec2((which + clamp(f.x, 0.02, 0.98)) * to.x, 1.0 - to.y + clamp(f.y, 0.0, 0.99) * to.y), dx, dy);
+      thing.rgb = pow(thing.rgb / max(thing.a, 0.01), vec3(2.2));
+      vec3 seen = thing.rgb;
+      if (!front) {
+        // A white wall behind, with a lamp under each shelf.
+        float up = r.y - row;
+        vec3 wall = vec3(0.70, 0.76, 0.80) * (0.55 + 0.5 * smoothstep(0.2, 1.0, up));
+        if (up > 1.0) wall = vec3(1.15);
+        else if (up < LOW) wall = vec3(0.42, 0.45, 0.48) * smoothstep(-0.35, LOW, up);
+        // Where the drink stands, and the soft shade that it throws.
+        float shade = exp(-pow((f.x - 0.5) / 0.36, 2.0)) * smoothstep(0.9, 0.3, up);
+        seen = mix(wall * (1.0 - 0.38 * shade), thing.rgb * (0.86 + 0.3 * smoothstep(LOW, 1.0, f.y)), f.y > LOW && f.y < 1.0 ? thing.a : 0.0);
+      }
+      seen = mix(vec3(0.40, 0.42, 0.44), seen, near(s.x * 0.6));
+      glowing = seen * mix(0.10, 0.95, czm_xNight);
+      gloss = front ? 0.25 : 0.55;
+      return seen * mix(0.95, 0.25, czm_xNight);
     }
-    case 31: return pow(texture(u_sheet, s).rgb, vec3(2.2)) * (0.86 + 0.2 * noise(vec3(p.xy * 6.0, p.z * 2.0)));
+    case 31: return printed(s) * (0.86 + 0.2 * noise(vec3(p.xy * 6.0, p.z * 2.0)));
     case 32: {
       // Lamps of a traffic light: rows of small diodes behind clear plastic, or a man in front of black.
       float which = mod(floor(extra), 8.0), on = lampOn(extra), man = 1.0;
@@ -388,14 +406,23 @@ vec3 model(FragmentInput fsInput, inout float gloss) {
       vec2 at = vec2(s.x, s.y - which * 0.125);
       vec2 dots = s * vec2(2048.0, 2048.0) / 3.0;
       float led = 1.0 - 0.18 * near(dots.x) * step(0.7, max(fract(dots.x), fract(dots.y)));
-      vec3 shown_ = pow(textureGrad(u_sheet, at, dFdx(s), dFdy(s)).rgb, vec3(2.0)) * led;
+      vec3 shown_ = pow(textureGrad(u_sheet, at, dFdx(s) * czm_xFine, dFdy(s) * czm_xFine).rgb, vec3(2.0)) * led;
       glowing = shown_ * 1.15 * czm_xNight;
       return shown_ * mix(1.55, 0.2, czm_xNight);
     }
+    case 36: {
+      vec3 shown = pow(texture(czm_xCounter, s, log2(czm_xFine)).rgb, vec3(2.2));
+      // Cloth neither shines nor glows, but some light comes through.
+      if (extra < 0.0) { glowing = shown * czm_xSky * 0.12; return shown; }
+      glowing = shown * extra * czm_xNight;
+      gloss = 0.35;
+      return shown * mix(1.0, 1.0 - 0.7 * min(extra, 1.0), czm_xNight);
+    }
     case 21: { gloss = 1.0; return c * 0.35; }
     case 22: {
-      vec3 shown = pow(texture(u_sheet, s).rgb, vec3(2.2));
-      glowing = shown * 0.95 * czm_xNight;
+      // Signs of shops are lit as long as these are open.
+      vec3 shown = printed(s);
+      glowing = shown * 0.95 * czm_xNight * step(extra, czm_xShops);
       return shown * mix(1.35, 0.25, czm_xNight);
     }
   }

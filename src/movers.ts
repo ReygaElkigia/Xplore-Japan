@@ -3,6 +3,7 @@ import type { Span } from "./mesh";
 import { drawOnly, joined, type View } from "./parts";
 import { OWN_LIGHT } from "./shaders";
 import { shared } from "./shared";
+import { moves } from "./shadow-maps";
 import type { Shell } from "./shell";
 
 /** Metres to the edge of what can move around, and how far the player walks before that follows. */
@@ -28,8 +29,10 @@ export class Movers {
     private readonly key: "cars" | "people",
     readonly count: number,
     private readonly texels: number,
-    /** From how many metres on the coarse shapes will do. */
-    private readonly far: number,
+    /** Up to how many metres they are drawn in each shape, from the finest on. */
+    private readonly fine: [first: number, second: number, third: number],
+    /** The shape that is enough for each map of shadows. */
+    private readonly cast: number[],
   ) {
     this.values = new Float32Array(count * texels * 4);
     const exact = { minificationFilter: TextureMinificationFilter.NEAREST, magnificationFilter: TextureMagnificationFilter.NEAREST };
@@ -56,6 +59,7 @@ export class Movers {
       const model = await Model.fromGltfAsync({ url, customShader, shadows, upAxis: Axis.Z, forwardAxis: Axis.X, allowPicking: false, show: false, ...OWN_LIGHT });
       this.models.push(this.scene.primitives.add(model) as Model);
       drawOnly(model, (view) => this.seen(view, model, spans, has));
+      moves(model);
       await new Promise<void>((done, fail) => {
         model.readyEvent.addEventListener(() => done());
         model.errorEvent.addEventListener((err: unknown) => fail(err));
@@ -101,9 +105,9 @@ export class Movers {
     this.there[slot] = false;
   }
 
-  /** Those that are there and can be seen. From afar and for shadows in the distance the coarse shapes do. */
+  /** Those that are there and can be seen. From afar and for shadows, the coarser shapes do. */
   private seen({ map, shows }: View, { modelMatrix }: Model, spans: Shell["spans"], has: (slot: number) => boolean): Span[] {
-    const { ball, values } = this;
+    const { ball, values, fine, cast } = this;
     const eye = this.scene.camera.positionWC;
     const found: Span[] = [];
     for (let slot = 0; slot < this.count; slot++) {
@@ -113,8 +117,9 @@ export class Movers {
       Matrix4.multiplyByPoint(modelMatrix, Cartesian3.fromElements(values[at], values[at + 1], values[at + 2] + up, ball.center), ball.center);
       ball.radius = radius;
       if (!shows(ball)) continue;
-      const rough = map === undefined ? Cartesian3.distance(ball.center, eye) > this.far : map > 1;
-      found.push(spans[slot][rough ? 1 : 0]);
+      const far = Cartesian3.distance(ball.center, eye);
+      const shape = map === undefined ? +(far > fine[0]) + +(far > fine[1]) + +(far > fine[2]) : cast[map];
+      found.push(spans[slot][shape]);
     }
     return joined(found);
   }

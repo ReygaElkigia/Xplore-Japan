@@ -1,7 +1,9 @@
 import { Sampler, type Scene, Texture, TextureMagnificationFilter, TextureMinificationFilter, WebGLConstants } from "cesium";
 import { paintFronts } from "./fronts";
 import { paintRooms } from "./interiors";
+import { paintCounter } from "./counter";
 import { release } from "./pen";
+import { putAway } from "./portraits";
 import { shared } from "./shared";
 import { fitting, memory } from "./sheet";
 import { paintSigns } from "./signs";
@@ -18,30 +20,33 @@ async function share(scene: Scene): Promise<void> {
   const rest = () => new Promise((r) => setTimeout(r));
   shared.grain = grain(scene);
   shared.signs = fromCanvas(scene, paintSigns());
+  shared.counter = fromCanvas(scene, paintCounter(), true);
+  putAway();
   await rest();
   shared.inside = fromCanvas(scene, await paintRooms(rest));
   const { width, height, pixels } = fitting(await paintFronts(rest));
   shared.fronts = withMipmaps(scene, { width, height, arrayBufferView: pixels }, false);
 }
 
-function withMipmaps(scene: Scene, source: HTMLCanvasElement | { width: number; height: number; arrayBufferView: Uint8Array }, flipY: boolean): Texture {
+function withMipmaps(scene: Scene, source: HTMLCanvasElement | { width: number; height: number; arrayBufferView: Uint8Array }, flipY: boolean, preMultiplyAlpha = false): Texture {
   const sampler = new Sampler({
     minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR,
     magnificationFilter: TextureMagnificationFilter.LINEAR,
     maximumAnisotropy: 8,
   });
-  const texture = new Texture({ context: scene.context, source, flipY, sampler });
+  const texture = new Texture({ context: scene.context, source, flipY, preMultiplyAlpha, sampler });
   texture.generateMipmap();
   return texture;
 }
 
-function fromCanvas(scene: Scene, canvas: HTMLCanvasElement): Texture {
+/** With `cut`, parts of it are clear, and its colours are multiplied by how much of them is there. */
+function fromCanvas(scene: Scene, canvas: HTMLCanvasElement, cut = false): Texture {
   let source = canvas;
   if (memory.little) {
     source = Object.assign(document.createElement("canvas"), { width: canvas.width / 2, height: canvas.height / 2 });
     source.getContext("2d")!.drawImage(canvas, 0, 0, source.width, source.height);
   }
-  const texture = withMipmaps(scene, source, true);
+  const texture = withMipmaps(scene, source, true, cut);
   release(canvas, source);
   return texture;
 }

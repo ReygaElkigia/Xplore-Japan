@@ -4,27 +4,37 @@ import { Body } from "./body";
 import { Crowd } from "./crowd";
 import { Climate } from "./climate";
 import { DrawOrder } from "./draw-order";
+import { Holding } from "./holding";
 import { WalkInput } from "./input";
+import { itemOf } from "./items";
 import { Lamps } from "./lamps";
 import { Landmarks } from "./landmarks";
+import { Lens } from "./lens";
 import { Life } from "./life";
 import { metresPerDegree } from "./map-data";
 import { chooseParts } from "./parts";
 import { sharePictures } from "./pictures";
+import { Nearby } from "./nearby";
 import { type Place, PLACES } from "./places";
 import { Quality } from "./quality";
+import { Screen } from "./screen";
 import { Riverside } from "./riverside";
 import type { SettingsMenu } from "./settings";
 import { ShaderQueue } from "./shader-queue";
-import { castSunShadows, GROUND, setArrival, setCityStyle, setGround, shareShaders } from "./shaders";
+import { GROUND, setArrival, setCityStyle, setGround, shareShaders } from "./shaders";
+import { ShadowMaps } from "./shadow-maps";
+import { castSunShadows } from "./shadow-shader";
 import { shared, shareValues } from "./shared";
 import { memory } from "./sheet";
 import { Solid } from "./solid";
+import { Sound } from "./sound";
+import { StampStand } from "./stamp-stand";
 import { CityStreamer } from "./streaming";
 import { Street } from "./street";
 import { prepareTextures } from "./textures";
 import { prepareUnpacking } from "./unpacking";
 import { Walker } from "./walker";
+import { fitter } from "./wall-fitter";
 import { Woods } from "./woods";
 import { createWorld } from "./world";
 
@@ -82,9 +92,11 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
   scene.canvas.addEventListener("webglcontextlost", () => broken("The graphics chip was reset", "Your device's graphics chip was reset. Try again to go on from the same spot."));
 
   const city = await CityStreamer.create(scene);
-  const atmosphere = new Atmosphere(scene, widget.clock);
-  const quality = new Quality(widget, atmosphere, settings);
-  new DrawOrder(scene);
+  const maps = new ShadowMaps(scene, city);
+  const atmosphere = new Atmosphere(scene, widget.clock, maps);
+  const page = new Screen(widget);
+  const quality = new Quality(widget, page, atmosphere, settings);
+  new DrawOrder(scene, city);
   const shaders = new ShaderQueue(scene);
   chooseParts(scene);
   const lamps = new Lamps(scene, (lon, lat) => atmosphere.place(lon, lat));
@@ -95,10 +107,21 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
   const solid = new Solid((at, metres) => [...city.around(at, metres), ...landmarks.around(at, metres), ...street.around(at, metres), ...riverside.around(at, metres)], () => city.changes);
   const walker = new Walker(scene, input, solid);
   const body = new Body(scene);
+  const holding = new Holding(scene);
   const onEarth = (at: [number, number, number]) => solid.world(at);
   const room = () => walker.room;
   const life = new Life(scene, land, () => atmosphere.daylight.climate.cold(atmosphere.daylight.day), solid, city);
-  street.stands = woods.stands = (name, what) => life.stands(name, what);
+  const nearby = new Nearby();
+  const lens = new Lens();
+  const sound = new Sound();
+  holding.onSound = (name, after) => sound.play(name, { after });
+  const stamps = new StampStand(scene, solid, life, lamps, nearby);
+  woods.stands = (name, what) => life.stands(name, what);
+  street.stands = (name, what) => {
+    life.stands(name, what);
+    nearby.set(name, what);
+  };
+  riverside.uses = landmarks.uses = (...what) => nearby.set(...what);
   walker.blocks = () => life.blocks(walker.lon, walker.lat);
 
   // ---- The settings
@@ -126,8 +149,9 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
   /** Shows as much of the surroundings as the settings and the place ask for. */
   const see = () => {
     const range = Math.max(own, settings.options.view);
-    city.range = Math.min(range, 1_000);
+    city.view = range;
     walker.see(range);
+    walker.near = holding.near;
     atmosphere.view = range;
     return range;
   };
@@ -141,6 +165,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
   const apply = () => {
     input.speed = settings.value.look;
     input.captures = settings.value.mouse === "move";
+    sound.volume = settings.value.volume;
     quality.apply();
     see();
     furnish();
@@ -204,7 +229,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
       await nextFrame();
       if (turning !== undefined && !stop()) walker.face(turning + 90 * Math.floor((performance.now() - start) / 500));
       lookAfter();
-      const left = city.pending + (scene.globe.tilesLoaded ? 0 : 3) + [landmarks, street, woods, riverside, life].filter(({ ready }) => !ready).length + shaders.left;
+      const left = city.pending + (scene.globe.tilesLoaded ? 0 : 3) + [landmarks, street, woods, riverside, life, stamps].filter(({ ready }) => !ready).length + shaders.left;
       most = Math.max(most, left);
       done = Math.max(done, 1 - left / most);
       if (!stop()) progress(from + (to - from) * done);
@@ -216,8 +241,9 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
   async function travel(to: Destination, report: (share: number, note: string) => void): Promise<boolean> {
     const mine = ++trip;
     arrived = hurry = false;
-    doing = "travel";
+    doing = sound.doing = "travel";
     body.show = false;
+    holding.lower();
     loading = true;
     run();
     try {
@@ -235,10 +261,11 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
     city.leaveOut(...Landmarks.replaced(lon, lat));
     const shops = place?.shops ?? 1;
     setCityStyle({ shops, timberTo: place?.timber ?? 0 });
-    shaders.unseen = true;
+    shaders.unseen = maps.restless = true;
     report(0, "Finding the ground");
 
     camera.setView({ destination: Cartesian3.fromDegrees(lon, lat, 2_000), orientation: { heading: 0, pitch: -Math.PI / 2, roll: 0 } });
+    fitter.enter(lon, lat);
     city.update(lon, lat);
     atmosphere.leave();
     atmosphere.prepare();
@@ -246,6 +273,9 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
     woods.clear();
     riverside.clear();
     lamps.clear();
+    nearby.clear();
+    stamps.clear();
+    lens.clear();
     landmarks.exit();
     life.leave();
     solid.leave();
@@ -260,7 +290,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
     // Should it fail, that comes up where it is waited for.
     meanwhile.catch(() => {});
     // One can walk without a body, too.
-    const dressed = body.build().catch((err: unknown) => console.error(err));
+    const dressed = Promise.all([body.build(), holding.build()]).catch((err: unknown) => console.error(err));
     const stop = () => cancelled() || hurry;
 
     // First load the city around the exact point, in all directions at once. The ground only
@@ -269,7 +299,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
     setArrival(spots[0].height);
     solid.enter(Cartesian3.fromDegrees(lon, lat, spots[0].height));
     // Nobody sees these frames, so they can be small. Which tiles get loaded does not depend on the resolution.
-    widget.resolutionScale = 0.15;
+    page.set(0.15);
     await settled((share) => report(share, "Loading the city"), 0, 0.6, 22_000, stop, heading);
     if (cancelled()) return false;
     const [choices] = await meanwhile;
@@ -285,6 +315,8 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
     lamps.enter();
     start = { lon: walker.lon, lat: walker.lat, height: walker.height };
     life.enter(start);
+    sound.enter(place);
+    if (place) void stamps.enter(walker, place);
     await learnGround(walker.lon, walker.lat);
     if (cancelled()) return false;
     const detail = (share: number) => report(share, "Adding street detail");
@@ -301,7 +333,8 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
     body.enter(walker.going, walker.groundBelow);
     await settled(detail, 1, 1, 4_000, stop);
     if (cancelled()) return false;
-    shaders.unseen = false;
+    shaders.unseen = maps.restless = false;
+    holding.warm(false);
     arrived = true;
     return true;
   }
@@ -313,16 +346,24 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
   let onTick = () => {};
   const everyFrame = () => {
     const now = performance.now();
-    const dt = doing === "pause" ? 0 : Math.min(0.1, (now - last) / 1000);
+    const passed = (now - last) / 1000;
+    const dt = doing === "pause" ? 0 : Math.min(0.1, passed);
     last = now;
     city.lookAround();
     // After a slow frame one goes on from where one was, instead of leaping ahead.
     if (doing === "walk") {
       const some = Math.min(dt, 0.05);
       walker.update(some);
-      body.update(some, walker.going, walker.groundBelow, onEarth, room);
+      const { going } = walker;
+      const grip = holding.update(some, going.view, going.pitch, body.gait, room);
+      body.update(some, going, walker.groundBelow, onEarth, room, grip);
+      if (grip) holding.follow(body.held);
+      sound.step(body.gait);
+      lens.update(some, holding.covered, going.pitch, body.gait.runs);
+      walker.near = holding.near;
       Object.assign(walker.nod, body.nod);
     } else if (doing === "show") walker.sway(dt);
+    else if (doing === "travel" && !arrived) holding.warm(true);
     // The light follows the camera, so the camera moves first.
     atmosphere.update(dt);
     lamps.update();
@@ -333,12 +374,14 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
       console.error(err);
       life.leave();
     }
-    if (doing === "walk") quality.update(dt);
+    if (doing === "walk") quality.update(passed);
     if (doing === "travel" || now - slowTick < 100) return;
     slowTick = now;
     city.update(walker.lon, walker.lat);
     if (Math.hypot((walker.lon - known.lon) * 0.82, walker.lat - known.lat) * 111_000 > 90) void learnGround(walker.lon, walker.lat);
     lookAfter();
+    const { climate, day } = atmosphere.daylight;
+    sound.listen(life.noise, { heading: walker.heading, covered: holding.covered, day, climate });
     onTick();
   };
   // The picture can still be drawn when this goes wrong.
@@ -377,11 +420,20 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
 
   if (import.meta.env.DEV)
     Object.assign(window, {
-      xplore: { scene, city, street, woods, riverside, lamps, landmarks, life, menu: settings, shared, quality, walker, atmosphere, widget, shaders, solid, input, body, travel, PLACES },
+      xplore: { scene, city, street, woods, riverside, lamps, landmarks, life, menu: settings, shared, quality, walker, atmosphere, widget, shaders, solid, input, body, holding, nearby, sound, stamps, travel, fitter, maps, PLACES, itemOf },
     });
 
+  /** One looks through the camera, and not at one's own hands. */
+  let bodyless = false;
+  const showBody = () => (body.show = doing !== "show" && doing !== "travel" && !bodyless);
+
   return {
+    scene,
     walker,
+    holding,
+    nearby,
+    life,
+    sound,
     input,
     canvas: scene.canvas,
     city,
@@ -394,9 +446,25 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
     /** Says what to do in a city that is there. */
     set doing(next: Exclude<Doing, "travel">) {
       if (!arrived) return;
-      doing = next;
-      body.show = next !== "show";
+      doing = sound.doing = next;
+      showBody();
+      if (next === "show") holding.lower();
       run();
+    },
+    set bodyless(on: boolean) {
+      bodyless = on;
+      showBody();
+    },
+    /** How much closer everything looks, through a camera. */
+    set zoom(times: number) {
+      walker.zoom = times;
+      input.slow = 1 / times;
+      see();
+    },
+    /** Draws one frame with so many times the pixels of the page, for somebody who wants to keep it. */
+    picture(sharp: number, keep: (canvas: HTMLCanvasElement) => void): void {
+      page.once(sharp, keep);
+      last = performance.now();
     },
     /** Something lies over the whole picture. */
     set covered(on: boolean) {

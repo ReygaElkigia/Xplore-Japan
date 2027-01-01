@@ -10,6 +10,8 @@ export interface Going {
   view: number;
   /** Nothing below their feet. */
   flies: boolean;
+  /** Where a seat looks while they are on it, in radians. */
+  seat?: number;
 }
 
 const TAU = Math.PI * 2;
@@ -129,8 +131,17 @@ export class Gait {
     return [x + c * far - s * out, y + s * far + c * out];
   }
 
+  /** On a seat: the feet stand side by side ahead of it. */
+  private rest(dt: number, { x, y }: Going, seat: number, ground: (x: number, y: number) => number): void {
+    this.speed = this.runs = 0;
+    this.went = this.turns = false;
+    this.facing += wrap(seat - this.facing) * (1 - Math.exp(-dt * 9));
+    this.feet.forEach((foot, i) => this.settle(dt, foot, this.feet[1 - i], x, y, ground, 0.4));
+  }
+
   update(dt: number, going: Going, ground: (x: number, y: number) => number): void {
-    const { x, y, z, vx, vy, view, flies } = going;
+    const { x, y, z, vx, vy, view, flies, seat } = going;
+    if (seat !== undefined) return this.rest(dt, going, seat, ground);
     const speed = Math.hypot(vx, vy);
     this.speed += (speed - this.speed) * Math.min(1, dt * 12);
     this.runs = soft(3.1, 5.6, this.speed);
@@ -209,8 +220,8 @@ export class Gait {
   }
 
   /** Brings a foot to where it belongs when one stands, one after the other. */
-  private settle(dt: number, foot: Foot, other: Foot, x: number, y: number, ground: (x: number, y: number) => number): void {
-    const [a, b] = this.stand(foot, x, y);
+  private settle(dt: number, foot: Foot, other: Foot, x: number, y: number, ground: (x: number, y: number) => number, ahead?: number): void {
+    const [a, b] = this.stand(foot, x, y, ahead);
     const yaw = this.facing + foot.side * 0.12;
     if (foot.step === undefined) {
       foot.pitch *= Math.exp(-dt * 12);

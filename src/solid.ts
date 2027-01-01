@@ -1,6 +1,7 @@
 import { Cartesian3, Matrix4, type Model, ModelReader, Transforms } from "cesium";
 import { lineAt } from "./shapes";
 import { ownersOf, trianglesOf } from "./triangles";
+import { fitter } from "./wall-fitter";
 
 /** Metres around the player for which it is known what stands there, and how far one walks before that is renewed. */
 const REACH = 52;
@@ -28,12 +29,25 @@ export interface Block {
 interface Shape {
   points: Float32Array;
   corners: ArrayLike<number>;
-  /** The building that each point belongs to. */
-  owners?: ArrayLike<number>;
+  /** The building that a triangle belongs to, by the place of its first corner in `corners`. */
+  ownerOf?(corner: number): number;
 }
 
 function read(model: Model, toLocal: Matrix4): Shape[] {
   const shapes: Shape[] = [];
+  const houses = fitter.within(model);
+  if (houses.length && houses.every((part) => part.houses))
+    // What is near the ground is known already, along the same axes, and so are the roofs.
+    return houses.map(({ low, whose, origin }) => {
+      const { x, y, z } = Matrix4.multiplyByPoint(toLocal, origin, new Cartesian3());
+      const points = new Float32Array(low.length);
+      for (let i = 0; i < low.length; i += 3) {
+        points[i] = low[i] + x;
+        points[i + 1] = low[i + 1] + y;
+        points[i + 2] = low[i + 2] + z;
+      }
+      return { points, corners: Uint32Array.from({ length: low.length / 3 }, (_, i) => i), ownerOf: (corner) => whose[corner / 3] };
+    });
   ModelReader.forEachPrimitive(model, {}, (_, primitive, instances) => {
     const triangles = trianglesOf(primitive);
     if (!triangles) return;
@@ -46,7 +60,8 @@ function read(model: Model, toLocal: Matrix4): Shape[] {
         const [x, y, z] = [raw[i], raw[i + 1], raw[i + 2]];
         for (let k = 0; k < 3; k++) points[i + k] = m[k] * x + m[4 + k] * y + m[8 + k] * z + m[12 + k];
       }
-      shapes.push({ points, corners, owners });
+      // Some files have one point more than they have owners.
+      shapes.push({ points, corners, ownerOf: owners?.length ? (corner) => owners[Math.min(corners[corner], owners.length - 1)] : undefined });
     }
   });
   return shapes;
@@ -169,7 +184,7 @@ export class Solid {
     const [left, right, low, top] = [x - REACH, x + REACH, y - REACH, y + REACH];
     // A hundred thousand triangles go through here, most of which are too far away.
     for (const { model, hidden } of this.things)
-      for (const { points: p, corners, owners } of this.shapes.get(model) ?? [])
+      for (const { points: p, corners, ownerOf } of this.shapes.get(model) ?? [])
         for (let i = 0; i < corners.length; i += 3) {
           const a = corners[i] * 3;
           const b = corners[i + 1] * 3;
@@ -181,8 +196,7 @@ export class Solid {
           const s = Math.min(p[a + 1], p[b + 1], p[c + 1]);
           if (s > top) continue;
           const n = Math.max(p[a + 1], p[b + 1], p[c + 1]);
-          // Some files have one point more than they have owners.
-          if (n < low || (hidden && owners?.length && hidden(owners[Math.min(corners[i], owners.length - 1)]))) continue;
+          if (n < low || (ownerOf && hidden?.(ownerOf(i)))) continue;
           const at = all.length;
           all.push(p[a], p[a + 1], p[a + 2], p[b], p[b + 1], p[b + 2], p[c], p[c + 1], p[c + 2]);
           for (let u = Math.max(0, Math.floor((w - left) / CELL)); u <= Math.min(SIDE - 1, Math.floor((e - left) / CELL)); u++)

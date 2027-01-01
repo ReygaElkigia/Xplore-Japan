@@ -23,6 +23,9 @@ export async function createWorld(container: HTMLElement, credits: HTMLElement):
     terrainProvider,
     creditContainer: credits,
     msaaSamples: 2,
+    // All is drawn into pictures of their own, and only the finished one onto the page. If that had smooth edges and
+    // depths as well, they would take a tenth of the time of the chip and a lot of its memory, and nobody would see it.
+    contextOptions: { webgl: { alpha: false, antialias: false, depth: false, stencil: false } },
     scene3DOnly: true,
     // Blending see-through things in any order takes one more picture, and wipes out what
     // the ground says about how much it mirrors. Nothing here needs it.
@@ -36,7 +39,7 @@ export async function createWorld(container: HTMLElement, credits: HTMLElement):
   // Every pixel of the screen, also when Windows scales the desktop to 125%.
   widget.useBrowserRecommendedResolution = false;
   clock.shouldAnimate = false;
-  const { globe, shadowMap, screenSpaceCameraController: controls } = scene;
+  const { globe, screenSpaceCameraController: controls } = scene;
   globe.baseColor = Color.fromCssColorString("#bebebe");
   globe.depthTestAgainstTerrain = true;
   // The painted tiles are twice as fine as photos, so coarser ground will do.
@@ -49,11 +52,5 @@ export async function createWorld(container: HTMLElement, credits: HTMLElement):
   controls.enableInputs = controls.enableCollisionDetection = false;
   // The air has its own look, see atmosphere.ts.
   scene.fog.renderable = false;
-  shadowMap.enabled = false;
-  shadowMap.softShadows = true;
-  shadowMap.size = 2048;
-  shadowMap.maximumDistance = 140;
-  shadowMap.darkness = 0;
-  shadowMap.fadingEnabled = false;
   return { widget, painted, land };
 }

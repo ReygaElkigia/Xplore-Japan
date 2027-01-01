@@ -5,10 +5,13 @@ import { Fleet } from "./fleet";
 import type { Land } from "./land";
 import { metresPerDegree } from "./map-data";
 import type { Net } from "./net";
+import type { Folk } from "./people";
 import type { Place } from "./places";
 import type { Houses } from "./squares";
 import { shared } from "./shared";
+import { walkTime } from "./signals";
 import type { Block, Solid } from "./solid";
+import type { Noise } from "./sound";
 import type { Standing } from "./street-plan";
 import { type Aside, type Gap, Strollers } from "./strollers";
 import { type Body, hidden, Traffic, type Watcher } from "./traffic";
@@ -59,6 +62,8 @@ export class Life {
   /** What the crowd was made for. */
   private made = "";
   private net?: Net;
+  /** The streets right around the point that the player wanted to go to. */
+  private first?: { net: Net; lon: number; lat: number };
   private from?: Spot;
   private known = [Infinity, 0];
   private asking = false;
@@ -145,6 +150,7 @@ export class Life {
   /** Where somebody could arrive near a point: at `spots` that are not in the water, or on a pavement. */
   async choices(lon: number, lat: number, all: Cartographic[]): Promise<Choice[]> {
     const net = await this.land.net(lon, lat, 60, { lon, lat, height: 0 }).catch(() => null);
+    this.first = net ? { net, lon, lat } : undefined;
     const [perLon, perLat] = metresPerDegree(lat);
     const degree = Math.PI / 180;
     const wet = await Promise.all(all.map((spot) => isWet(spot.longitude / degree, spot.latitude / degree).catch(() => false)));
@@ -153,12 +159,19 @@ export class Life {
     const free = all.filter((_, i) => !wet[i] || (!beside.length && !wet.includes(false)));
     return [...free.map((spot): Choice => ({ spot, busy: !!net && inTraffic(net, (spot.longitude / degree - lon) * perLon, (spot.latitude / degree - lat) * perLat) })), ...beside];
   }
+  /** Whether cars drive over a spot close to where the player arrived. */
+  busy(lon: number, lat: number): boolean {
+    const { first } = this;
+    if (!first) return false;
+    const [perLon, perLat] = metresPerDegree(first.lat);
+    return inTraffic(first.net, (lon - first.lon) * perLon, (lat - first.lat) * perLat);
+  }
   /** What stands on the streets around a point, as metres east and north of it and how thick it is. */
   standing(lon: number, lat: number): [x: number, y: number, r: number][] {
     const [perLon, perLat] = metresPerDegree(lat);
     return [...this.solids.values()].flatMap(({ lon: east, lat: north, solids }) => {
       const [x, y] = [(east - lon) * perLon, (north - lat) * perLat];
-      return Array.from({ length: solids.length / 3 }, (_, i): [number, number, number] => [solids[i * 3] + x, solids[i * 3 + 1] + y, solids[i * 3 + 2]]);
+      return Array.from({ length: solids.length / 4 }, (_, i): [number, number, number] => [solids[i * 4] + x, solids[i * 4 + 1] + y, solids[i * 4 + 2]]);
     });
   }
 
@@ -203,7 +216,9 @@ export class Life {
   }
   private avoid(name: string, { lon, lat, solids }: Standing): void {
     const [x, y] = this.metres(lon, lat);
-    this.strollers?.avoid(name, solids.map((v, i) => (i % 3 === 0 ? v + x : i % 3 === 1 ? v + y : v)));
+    const all: number[] = [];
+    for (let i = 0; i < solids.length; i += 4) all.push(solids[i] + x, solids[i + 1] + y, solids[i + 2]);
+    this.strollers?.avoid(name, all);
   }
 
   /** Where the spot of arrival is for `solid`. */
@@ -319,6 +334,41 @@ export class Life {
     beams.send();
   }
 
+  /** Who the player looks at from close by and could greet: a number for `greet`, or -1. */
+  facing({ heading }: { heading: number }): number {
+    return this.strollers?.facing(this.player, (heading * Math.PI) / 180) ?? -1;
+  }
+  /** Somebody stops and answers. Says who that is, and whether they were greeted before. */
+  greet(who: number): { folk: Folk; again: boolean } {
+    return { folk: this.crowd!.people[who].folk, again: this.strollers!.greet(who) };
+  }
+
+  /** What there is to hear on the streets. */
+  get noise(): Noise {
+    const { net, player: { x, y }, traffic, strollers } = this;
+    const away = (one: { x: number; y: number }) => Math.hypot(one.x - x, one.y - y);
+    const cars = (traffic?.cars ?? []).filter((car) => !car.out && away(car) < 70);
+    const noise: Noise = {
+      cars: cars.map((car) => ({ x: car.x - x, y: car.y - y, speed: car.speed, big: car.size.length > 6 })),
+      people: (strollers?.people ?? []).filter((one) => !one.out).map(away).filter((far) => far < 30),
+      busy: net ? atHour(CARS) * (traffic && net.lanes.length ? 0.25 + 0.75 * net.urban : 0.1) : 0,
+    };
+    // At night the lights are quiet, so that people can sleep.
+    if (!net || shared.hour < 7 || shared.hour > 21) return noise;
+    let near = 45;
+    for (const { at, arms } of net.nodes) {
+      if (Math.hypot(at[0] - x, at[1] - y) > 70) continue;
+      for (const { lane, end, angle } of arms) {
+        const { signal, trim, zebra } = net.lanes[lane].ends[end];
+        if (!signal || zebra < 0 || !walkTime(signal, shared.time)) continue;
+        const spot = { x: at[0] + Math.cos(angle) * (trim + zebra), y: at[1] + Math.sin(angle) * (trim + zebra) };
+        const far = away(spot);
+        if (far < near) [near, noise.sings] = [far, { x: spot.x - x, y: spot.y - y, group: signal.group }];
+      }
+    }
+    return noise;
+  }
+
   /** Everything here that the player cannot walk through, in metres from them. */
   blocks(lon: number, lat: number): Block[] {
     if (!this.from) return [];
@@ -338,7 +388,8 @@ export class Life {
         const [a, b, c, d] = [bars[i] + p - x, bars[i + 1] + q - y, bars[i + 2] + p - x, bars[i + 3] + q - y];
         if (Math.min(a, c) < 2 && Math.max(a, c) > -2 && Math.min(b, d) < 2 && Math.max(b, d) > -2) found.push({ corners: [a, b, c, d], reach: bars[i + 4] + 0.28 });
       }
-      for (let i = 0; i < solids.length; i += 3) {
+      for (let i = 0; i < solids.length; i += 4) {
+        if (solids[i + 3] > shared.shops) continue;
         const [u, v] = [solids[i] + p - x, solids[i + 1] + q - y];
         if (Math.abs(u) < 4 && Math.abs(v) < 4) found.push({ corners: [u, v], reach: solids[i + 2] + 0.28 });
       }

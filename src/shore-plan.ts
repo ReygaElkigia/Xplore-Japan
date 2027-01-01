@@ -1,17 +1,17 @@
 import { randomAt } from "./avenue";
 import { knownBridge } from "./bridges";
 import { type Deck, decksIn } from "./decks";
-import { castleAt, isUnpaved, latOf, lonOf, MAP, mapTile, metresPerDegree, middleOf, type Point } from "./map-data";
+import { castleAt, isUnpaved, latOf, lonOf, MAP, mapTile, metresPerDegree, middleOf, PARTS, type Point } from "./map-data";
 import { Mesh, type P2, type Parted } from "./mesh";
 import { buildQuay, measures, quaysOf } from "./quays";
 import { groundAt } from "./relief";
 import { nearestOn } from "./shapes";
 import { buildSpan, type Look } from "./spans";
-import { type Furnished, PARTS } from "./street-plan";
+import type { Furnished } from "./street-plan";
 import { watersOf } from "./waters";
 
 /** What stands along the water and over it in one square: walls, walks, railings and bridges. */
-export type Shore = Pick<Furnished, "lon" | "lat" | "height" | "lamps"> & { model: Parted };
+export type Shore = Pick<Furnished, "lon" | "lat" | "height" | "lamps" | "handles"> & { model: Parted };
 
 /** Metres between two spots under a bridge where the ground is measured. */
 const STEP = 3;
@@ -83,5 +83,5 @@ export async function shoreOf(px: number, py: number, old: boolean): Promise<Sho
     });
   });
   if (!m.triangles) return null;
-  return { model: m.toParts(), lon, lat, height, lamps: m.lamps };
+  return { model: m.toParts(), lon, lat, height, lamps: m.lamps, handles: m.handles };
 }

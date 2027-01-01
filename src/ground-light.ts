@@ -92,7 +92,7 @@ vec4 walkedLight(vec3 color, vec2 p, vec3 eye, vec3 nEC, vec3 grain, float aspha
   // Little light gets below cars, or between the feet of people.
   float below = textureLod(czm_xBeams, (p - czm_xBeamsAt.xy) * czm_xBeamsAt.z, 0.0).b;
   sun *= 1.0 - below * below;
-  vec3 soft = (dome * 0.86 + lampsAt(p, 0.0)) * (1.0 - 0.88 * below);
+  vec3 soft = (dome * 0.86 + lampsAt(p, 0.0)) * (1.0 - 0.88 * below) + torchAt(eye, n);
   vec3 shade = usedTo(color * soft);
   vec3 light = shade + color * czm_xSun * sun;
   // Streets shine against a low sun, and wet ones most of all. Grass and earth hardly do.

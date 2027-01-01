@@ -1,20 +1,32 @@
 import { type CustomShader, VaryingType } from "cesium";
-import { Fabric } from "./body-shape";
+import { Bone, Fabric, SIDE } from "./body-shape";
 import { movingShader, RAISED } from "./shaders";
 
 /** Every corner follows two bones. */
 const MOVE = /* glsl */ `
-vec3 hold = vsInput.attributes.hold;
+vec4 hold = vsInput.attributes.hold;
 int one = int(hold.x + 0.5) * 3, two = int(hold.y + 0.5) * 3;
 vec4 a = mix(czm_xBones[one], czm_xBones[two], hold.z);
 vec4 b = mix(czm_xBones[one + 1], czm_xBones[two + 1], hold.z);
 vec4 c = mix(czm_xBones[one + 2], czm_xBones[two + 2], hold.z);
+vec3 pull = vec3(0.0), shift = vec3(0.0);
+if (hold.w > 0.0) {
+  int palm = one < ${(3 + SIDE) * 3} ? ${Bone.hand * 3} : ${(Bone.hand + SIDE) * 3};
+  shift = vec3(dot(czm_xBones[palm] - a, vec4(p, 1.0)), dot(czm_xBones[palm + 1] - b, vec4(p, 1.0)), dot(czm_xBones[palm + 2] - c, vec4(p, 1.0)));
+  pull = vsInput.attributes.pull;
+  a = mix(a, czm_xBones[palm], hold.w);
+  b = mix(b, czm_xBones[palm + 1], hold.w);
+  c = mix(c, czm_xBones[palm + 2], hold.w);
+}
 vec4 at = vec4(p, 1.0);
 v_local = p;
 v_seen = vsInput.attributes.look;
 v_nail = vsInput.attributes.mark;
 p = vec3(dot(a, at), dot(b, at), dot(c, at));
 n = normalize(vec3(dot(a.xyz, n), dot(b.xyz, n), dot(c.xyz, n)));
+// Skin that is pulled from one bone to another turns with that.
+pull = vec3(dot(a.xyz, pull), dot(b.xyz, pull), dot(c.xyz, pull));
+n = normalize(n * (1.0 + dot(pull, shift)) - pull * dot(shift, n));
 `;
 
 const HELPERS = /* glsl */ `
@@ -54,7 +66,7 @@ vec3 skin(inout vec3 n, inout float gloss, float open) {
   float life = length(q - vec2(0.043, 0.028)) - 0.035;
   float head = q.y - 0.071 + 0.32 * (0.028 - q.x) - 2.2 * pow(max(0.028 - q.x, 0.0), 2.0) * 3.0;
   float heart = q.y - 0.0865 + 6.5 * pow(q.x - 0.012, 2.0) + 0.05 * (0.012 - q.x);
-  lines += (thin(life, 0.0009) * step(q.x, 0.045) + 0.8 * thin(head, 0.0008) * step(-0.026, q.x) * step(q.x, 0.030) + 0.8 * thin(heart, 0.0008) * step(-0.036, q.x) * step(q.x, 0.012)) * (1.0 - back) * step(j, 0.1);
+  lines += (thin(life, 0.0009) * step(q.x, 0.045) * step(0.006, q.y) + 0.8 * thin(head, 0.0008) * step(-0.026, q.x) * step(q.x, 0.030) + 0.8 * thin(heart, 0.0008) * step(-0.036, q.x) * step(q.x, 0.012)) * (1.0 - back) * step(j, 0.1);
   color *= 1.0 - 0.34 * min(folds, 1.0) - 0.36 * min(lines, 1.0);
   bend -= 0.0003 * (folds + lines);
   gloss = 0.09 + 0.05 * back;

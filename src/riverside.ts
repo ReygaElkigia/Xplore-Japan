@@ -1,5 +1,6 @@
 import { Cartesian3, type Model, type Scene } from "cesium";
 import type { Lamps } from "./lamps";
+import type { Nearby } from "./nearby";
 import type { Land } from "./land";
 import { drawParts } from "./parts";
 import type { Thing } from "./solid";
@@ -18,6 +19,8 @@ export class Riverside {
   private making = 0;
   private wanted = 0;
   private visit = 0;
+  /** Told what one can use there. */
+  uses: Nearby["set"] = () => {};
 
   constructor(
     private readonly scene: Scene,
@@ -72,6 +75,7 @@ export class Riverside {
       drawParts(model, made.model.parts);
       square.model = model;
       if (made.lamps.length) this.lamps.set(`water ${key}`, made.lon, made.lat, made.lamps);
+      if (made.handles.length) this.uses(`water ${key}`, made);
     } catch (err) {
       console.warn("Could not build along the water", err);
     } finally {

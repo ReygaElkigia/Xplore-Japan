@@ -5,20 +5,23 @@ import {
   type Cesium3DTile,
   Cesium3DTileColorBlendMode,
   type Cesium3DTileFeature,
+  Cesium3DTilePass,
+  Cesium3DTilePassState,
   Cesium3DTileset,
   Math as CesiumMath,
   CullingVolume,
-  type Model,
+  type DrawCommand,
   type Scene,
 } from "cesium";
+import type { Kind } from "./bays";
 import { PER_WALL, type Walls } from "./footprints";
 import { metresPerDegree, ownData } from "./map-data";
-import { OWN_LIGHT, shaderFor } from "./shaders";
+import { cityStyle, OWN_LIGHT, shaderFor } from "./shaders";
 import type { Thing } from "./solid";
 import { kioskNames } from "./survey";
-import { measureParts, ownersOf } from "./triangles";
+import { measureParts } from "./triangles";
 import { describeBuilding } from "./uses";
-import { type ModelWalls, wallsOf } from "./walls";
+import { fitter } from "./wall-fitter";
 
 /** `base` is the simple version of every building; `bldg` the detailed version of some, `brid` bridges and `frn` the walls of castles. */
 export type TilesetKind = "base" | "bldg" | "brid" | "frn";
@@ -125,14 +128,20 @@ class DuplicateFilter {
     this.changes++;
     const { content } = tile;
     const found: Found = [];
+    const names: string[] = [];
+    const kinds: Kind[] = [];
     for (let i = 0; i < content.featuresLength; i++) {
       const feature = content.getFeature(i);
       const id = feature.getProperty("gml_id") as string | undefined;
-      describeBuilding(feature, kind === "bldg");
-      if (id && (this.replaced.has(id) || (kind === "bldg" && this.simplified.has(id)))) feature.show = false;
-      else if (id) found.push([id, feature]);
+      kinds[i] = describeBuilding(feature, kind === "bldg", cityStyle());
+      if (!id) continue;
+      const unseen = this.replaced.has(id) || (kind === "bldg" && this.simplified.has(id));
+      names[i] = unseen ? "" : id;
+      if (unseen) feature.show = false;
+      else found.push([id, feature]);
     }
     this.tiles.get(tileset)?.set(tile, found);
+    if (content._model) fitter.place(content._model, names, kinds, tile._depth + (kind === "bldg" ? 100 : 0));
     if (kind !== "base") return;
     for (const [id, feature] of found) {
       if (!this.simple.has(id)) this.simple.set(id, new Set());
@@ -193,12 +202,8 @@ export class CityStreamer {
   private readonly failed = new Set<string>();
   private readonly duplicates = new DuplicateFilter();
   private readonly surroundings = new BoundingSphere();
-  /** Until when no more tiles are measured. */
-  private rest = 0;
-  /** What stands upright near the ground, for each part of a model. */
-  private readonly walls = new WeakMap<Model, Map<object, ModelWalls>>();
-  /** How far the player can see, in metres. Nothing beyond is loaded. */
-  range = 240;
+  /** How far the player can see, in metres. */
+  view = 240;
 
   private constructor(
     private readonly scene: Scene,
@@ -230,6 +235,11 @@ export class CityStreamer {
       return tile.children.length ? away < radius + metres && tile.children.some(holds) : away < metres + radius * 0.4;
     };
     return [...this.active.values()].some(({ info, tileset }) => info.kind === kind && tileset && holds(tileset.root));
+  }
+
+  /** Nothing further away than so many metres is loaded. */
+  get range(): number {
+    return Math.min(this.view, 1_000);
   }
 
   /** Goes up whenever buildings are hidden or shown. */
@@ -314,18 +324,40 @@ export class CityStreamer {
   lookAround(): void {
     const { scene } = this;
     const { camera } = scene;
+    // Once everything is there, a look now and then is enough. But what is on its way is dropped as soon as nobody looks for it.
+    this.looks = this.pending > 0 || scene.frameState.frameNumber % 12 === 0;
     // Cesium has a pass that loads tiles for where a camera flight will end. It
     // takes any volume, so it gets everything around the player.
-    camera.canPreloadFlight = () => true;
+    camera.canPreloadFlight = () => this.looks;
     scene.preloadFlightCamera = camera;
     this.surroundings.center = camera.positionWC;
     this.surroundings.radius = this.range;
-    scene.preloadFlightCullingVolume = CullingVolume.fromBoundingSphere(this.surroundings, scene.preloadFlightCullingVolume);
+    this.near = CullingVolume.fromBoundingSphere(this.surroundings, this.near);
+    scene.preloadFlightCullingVolume = this.near;
+  }
+  private looks = true;
+  private near = new CullingVolume();
+
+  /** Draws all houses in a volume that throw a shadow, also those behind the player. */
+  casters(volume: CullingVolume, commandList: DrawCommand[]): void {
+    const { camera, frameState } = this.scene;
+    // Towards a low sun, the volume goes on far beyond the city that is there.
+    const cullingVolume = new CullingVolume([...volume.planes, ...this.near.planes]);
+    const pass = new Cesium3DTilePassState({ pass: Cesium3DTilePass.SHADOW, camera, cullingVolume, commandList });
+    for (const { tileset, info } of this.active.values()) {
+      tileset?.updateForPass(frameState, pass);
+      for (const tile of tileset?._selectedTiles ?? []) this.measure(tile, info.kind);
+    }
+  }
+
+  /** Lets only those houses of a tile be drawn that can be seen. */
+  private measure({ content }: Cesium3DTile, kind: TilesetKind): void {
+    if (content._model) measureParts(content._model, this, kind === "brid", content.featuresLength ? (owner) => !content.getFeature(owner).show : undefined);
   }
 
   /** How many files are still to be fetched or unpacked. */
   get pending(): number {
-    let n = 0;
+    let n = fitter.busy ? 1 : 0;
     for (const { tileset } of this.active.values()) {
       const s = (tileset as unknown as TilesetInternals | null)?._statistics;
       n += s ? s.numberOfPendingRequests + s.numberOfTilesProcessing + s.numberOfAttemptedRequests : 5;
@@ -368,7 +400,10 @@ export class CityStreamer {
       }
       if (info.kind === "base" || info.kind === "bldg") this.duplicates.watch(tileset, info.kind);
       else tileset.tileLoad.addEventListener((tile: Cesium3DTile) => this.duplicates.clean(tile));
-      tileset.tileVisible.addEventListener((tile: Cesium3DTile) => this.measure(tile));
+      tileset.tileVisible.addEventListener((tile: Cesium3DTile) => this.measure(tile, info.kind));
+      // It forgets what nobody looked at since its last reset, which must not be what is behind the player.
+      const { reset } = tileset._cache;
+      tileset._cache.reset = () => void (this.looks && reset.call(tileset._cache));
       this.scene.primitives.add(tileset);
       entry.tileset = tileset;
     } catch (err) {
@@ -376,19 +411,6 @@ export class CityStreamer {
       if (this.active.get(info.id) === entry) this.active.delete(info.id);
       this.failed.add(info.id);
     }
-  }
-
-  /** Called every frame for each tile on screen. Has to wait for the graphics chip, so it takes turns with the rest. */
-  private measure({ content: { _model } }: Cesium3DTile): void {
-    const now = performance.now();
-    if (_model && now > this.rest && this.look(_model)) this.rest = performance.now() + 3 * (performance.now() - now);
-  }
-  private look(model: Model): boolean {
-    return measureParts(model, (primitive, { points, corners, count }, matrix) => {
-      const walls = wallsOf(points, corners, matrix, ownersOf(primitive, model, count));
-      if (!this.walls.has(model)) this.walls.set(model, new Map());
-      if (walls) this.walls.get(model)!.set(primitive, walls);
-    });
   }
 
   /**
@@ -410,24 +432,32 @@ export class CityStreamer {
       for (const [id, feature] of inside) if (known.has(id)) twice.add(feature);
       for (const [id] of inside) known.add(id);
     }
+    const { turn, placeOf } = fitter.from(lon, lat);
+    const spot = new Float32Array(9);
     for (const { model, hidden, tile } of pieces) {
-      if (!this.walls.has(model)) this.look(model);
-      for (const { lon: east, lat: north, corners, owners, reach } of this.walls.get(model)?.values() ?? []) {
+      for (const { origin, low, uprights, whose, box } of fitter.within(model)) {
         part++;
-        const [x, y] = [(east - from.lon) * perLon - u, (north - from.lat) * perLat - v];
+        const [x, y, z] = placeOf(origin);
+        const reach = Math.hypot(...[0, 1, 2].map((k) => Math.max(-box[k], box[k + 3])));
         if (Math.abs(x) > metres + reach || Math.abs(y) > metres + reach) continue;
-        for (let i = 0; i < corners.length; i += 9) {
-          const [a, b, c, d, e, f] = [corners[i] + x, corners[i + 1] + y, corners[i + 3] + x, corners[i + 4] + y, corners[i + 6] + x, corners[i + 7] + y];
+        for (let i = 0; i < uprights * 9; i += 9) {
+          for (let k = 0; k < 9; k += 3) {
+            const [e, n, h] = [low[i + k], low[i + k + 1], low[i + k + 2]];
+            spot[k] = e * turn[0] + n * turn[1] + h * turn[2] + x;
+            spot[k + 1] = e * turn[3] + n * turn[4] + h * turn[5] + y;
+            spot[k + 2] = e * turn[6] + n * turn[7] + h * turn[8] + z;
+          }
+          const [a, b, , c, d, , e, f] = spot;
           if (Math.min(a, c, e) > metres || Math.max(a, c, e) < -metres || Math.min(b, d, f) > metres || Math.max(b, d, f) < -metres) continue;
-          const owner = owners?.[i / 9] ?? 0;
-          if (owners && hidden && (hidden(owner) || twice.has(tile.content.getFeature(owner)))) continue;
+          const owner = whose[i / 9];
+          if (hidden && (hidden(owner) || twice.has(tile.content.getFeature(owner)))) continue;
           if (size + PER_WALL > found.length) {
             const more = new Float32Array(found.length * 2);
             more.set(found);
             found = more;
           }
           // No two buildings have the same number, as long as a tile has no more than four thousand.
-          found.set([a + u, b + v, corners[i + 2], c + u, d + v, corners[i + 5], e + u, f + v, corners[i + 8], (part % 4096) * 4096 + owner], size);
+          found.set([a + u, b + v, spot[2], c + u, d + v, spot[5], e + u, f + v, spot[8], (part % 4096) * 4096 + owner], size);
           size += PER_WALL;
         }
       }

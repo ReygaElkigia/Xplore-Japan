@@ -22,7 +22,7 @@ export class Fleet {
   private readonly before: { speed: number; dip: number; lean: number }[] = [];
 
   private constructor(scene: Scene, readonly count: number) {
-    this.movers = new Movers(scene, "cars", count, PER_CAR, Infinity);
+    this.movers = new Movers(scene, "cars", count, PER_CAR, [25, Infinity, Infinity], [1, 2, 2, 2]);
   }
 
   private static painted?: Promise<void>;

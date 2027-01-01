@@ -158,7 +158,7 @@ vec3 person(FragmentInput fsInput, vec3 toEye, inout vec3 nEC, inout float gloss
   int stuff = int(fsInput.attributes.texCoord_1.x + 0.5), limb = int(v_state.w + 0.5);
   vec2 uv = fsInput.attributes.texCoord_0;
   vec2 dots = uv * vec2(textureSize(czm_xPeopleSkin, 0));
-  vec4 t = texture(czm_xPeopleSkin, uv);
+  vec4 t = texture(czm_xPeopleSkin, uv, log2(czm_xFine));
   if (stuff == ${Stuff.Cloth} && max(length(dFdx(dots)), length(dFdy(dots))) < 0.8) t = smoothly(uv);
   if (v_state.x < 0.99 && hash(dot(gl_FragCoord.xy, vec2(0.7, 91.3))) > v_state.x) discard;
   vec3 paint = pow(fsInput.attributes.color_0.rgb, vec3(2.2));

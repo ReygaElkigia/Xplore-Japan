@@ -3,7 +3,7 @@ import { kiosksIn } from "./kiosks";
 import { columnsOf, type End, type Lane, PER_SPOT, WallGrid } from "./lanes";
 import { chain, crowdOn, cut, halfOf, isStone, joinUp, keyOf, kinksOn, latOf, lonOf, MAP, mapTile, metresPerDegree, type Point, raisedAt, type Road, ROUNDS, sew, signalOf, stopsOf, xOf, yOf } from "./map-data";
 import type { P2, P3 } from "./mesh";
-import { spotsAlong } from "./road-plan";
+import { spotsAlong } from "./carpet";
 import { nearestOn } from "./shapes";
 import { paintedNear } from "./survey";
 import { type Block, type Path, PER_STEP, type Walkways, walkways } from "./walkways";

@@ -9,14 +9,17 @@ import { drawParts } from "./parts";
 import { roadShader } from "./road-paint";
 import { paintedShader, shaderFor } from "./shaders";
 import type { Thing } from "./solid";
-import { type Between, distanceTo, type Houses, type Near, nothingYet, shown, squaresNear, stand, wallsFor } from "./squares";
-import type { Standing, StreetStyle } from "./street-plan";
+import { type Between, distanceTo, extentOf, type Houses, type Near, nothingYet, shown, squaresNear, stand, wallsFor } from "./squares";
+import type { Furnished, StreetStyle } from "./street-plan";
+import { fitter } from "./wall-fitter";
 
 /** Squares that are being made at the same time. */
 const AT_ONCE = 2;
 
 /** Metres to a square from which its small things show. */
 const FINE = 38;
+/** How a model is shown that lies on the ground. */
+const FLAT = { shadows: ShadowMode.RECEIVE_ONLY, allowPicking: false };
 
 interface Square extends Between {
   /** The road, and that it was looked for. */
@@ -49,7 +52,7 @@ export class Street {
   private wanted = 0;
   private visit = 0;
   /** Told what stands on the pavements of a new square. */
-  stands: (name: string, what: Standing) => void = () => {};
+  stands: (name: string, what: Furnished) => void = () => {};
 
   constructor(
     private readonly scene: Scene,
@@ -115,7 +118,7 @@ export class Street {
     try {
       const road = await this.land.pave(x, y);
       if (!road || gone()) return;
-      const model = await stand(this.scene, road, { customShader: roadShader(), shadows: ShadowMode.RECEIVE_ONLY, allowPicking: false }, gone);
+      const model = await stand(this.scene, road, { customShader: roadShader(), ...FLAT }, gone);
       if (!model) return;
       onGround.add(model);
       square.road = model;
@@ -129,18 +132,20 @@ export class Street {
   }
 
   /** What stands along the road. When it is made once more, the first version stays until the second one is ready. */
-  private async furnish({ key, x, y }: Near, square: Square, walls: Walls): Promise<void> {
+  private async furnish(near: Near, square: Square, walls: Walls): Promise<void> {
+    const { key, x, y } = near;
     const { visit } = this;
     this.making++;
     square.busy = true;
     const gone = () => visit !== this.visit || this.squares.get(key) !== square;
     const fresh: Model[] = [];
     try {
-      const made = await this.land.furnish(x, y, this.style, walls);
+      const [lon, lat, metres] = extentOf(near);
+      const made = await this.land.furnish(x, y, this.style, walls, await fitter.fronts(lon, lat, metres * 1.42));
       if (gone()) return;
       const old = square.things;
-      const put = async (file: Blob, customShader: CustomShader, parts?: Parted["parts"]) => {
-        const model = gone() ? undefined : await stand(this.scene, { ...made!, file }, { customShader }, gone);
+      const put = async (file: Blob, customShader: CustomShader, parts?: Parted["parts"], flat?: object) => {
+        const model = gone() ? undefined : await stand(this.scene, { ...made!, file }, { customShader, ...flat }, gone);
         if (!model) return;
         fresh.push(model);
         if (parts) drawParts(model, parts);
@@ -149,6 +154,8 @@ export class Street {
       if (made?.whole) await put(made.whole.file, thingShader(), made.whole.parts);
       const fine = made?.fine && (await put(made.fine.file, thingShader(), made.fine.parts));
       const houses = made?.houses && (await put(made.houses, shaderFor("bldg")));
+      const steps = made?.steps && (await put(made.steps, roadShader(), undefined, FLAT));
+      if (steps) onGround.add(steps);
       if (old.length) await shown(fresh, gone);
       if (gone()) return;
       Object.assign(square, { things: fresh, fine, solid: [...(square.road && square.solid.includes(square.road) ? [square.road] : []), ...(houses ? [houses] : [])] });

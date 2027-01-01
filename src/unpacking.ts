@@ -1,4 +1,5 @@
 import { DracoLoader, GltfDracoLoader, RuntimeError, TaskProcessor } from "cesium";
+import { fitter, type Unpacked } from "./wall-fitter";
 
 /** So many workers unpack city models at the same time, which leaves some of the processor to the rest of the page. */
 const WORKERS = Math.min(3, Math.max(1, Math.floor((navigator.hardwareConcurrency || 4) / 3)));
@@ -12,6 +13,8 @@ const AHEAD = 10;
  *
  * It would also leave the corners as small whole numbers, for the shader to work out. Some cities have
  * plain ones, and every shader would be needed twice.
+ *
+ * On its way, each model also passes by the worker that measures walls.
  */
 export function prepareUnpacking(): void {
   let workers: InstanceType<typeof TaskProcessor>[] | undefined;
@@ -33,7 +36,7 @@ function start() {
   const workers = Array.from({ length: WORKERS }, () => new TaskProcessor("decodeDraco", AHEAD));
   for (const worker of workers) {
     const { scheduleTask } = worker;
-    worker.scheduleTask = (task, moved) => scheduleTask.call(worker, { ...task, dequantizeInShader: false }, moved);
+    worker.scheduleTask = (task, moved) => scheduleTask.call(worker, { ...task, dequantizeInShader: false }, moved)?.then((unpacked) => fitter.measure(unpacked as Unpacked));
   }
   Promise.all(workers.map((worker) => worker.initWebAssemblyModule({ wasmBinaryFile: "ThirdParty/draco_decoder.wasm" }))).then(
     (ready) => {

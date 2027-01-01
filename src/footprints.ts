@@ -1,6 +1,6 @@
 import type { P2 } from "./mesh";
 import { groundAt } from "./relief";
-import { lineAt } from "./shapes";
+import { type Crossing, lineAt, withinHouses } from "./shapes";
 
 /** Numbers for each triangle of a wall: its corners as metres east, north and up, and which building it belongs to. */
 export const PER_WALL = 10;
@@ -16,45 +16,9 @@ export const MARGIN = 9;
 const CELL = 4;
 const FINE = 0.5;
 
-/** Where a line goes through a wall, whether it goes into the house there, and which house that is. */
-export type Crossing = [at: number, enters: boolean, house: number];
-
-/**
- * The parts of a line that lie in houses, from where it goes through their walls. With `open`, a house may go
- * on beyond what is known of it. Otherwise nothing is said about one that lacks a wall.
- */
-export function withinHouses(crossings: Crossing[], open: boolean): [from: number, to: number][] {
-  const houses = new Map<number, Crossing[]>();
-  for (const one of crossings) {
-    const list = houses.get(one[2]);
-    if (list) list.push(one);
-    else houses.set(one[2], [one]);
-  }
-  const parts: [number, number][] = [];
-  for (const list of houses.values()) {
-    list.sort((a, b) => a[0] - b[0]);
-    let [deep, least, most] = [0, 0, 0];
-    for (const [, enters] of list) {
-      deep += enters ? 1 : -1;
-      [least, most] = [Math.min(least, deep), Math.max(most, deep)];
-    }
-    // In some files, all walls of a house face inwards.
-    const sign = !open && !deep && least < 0 && !most ? -1 : 1;
-    const whole = !deep && (sign > 0 ? !least : true);
-    let now = open ? -least : 0;
-    if (now > 0) parts.push([-Infinity, list[0][0]]);
-    list.forEach(([at, enters], i) => {
-      now += enters ? sign : -sign;
-      const next = list[i + 1];
-      if (open || whole ? now > 0 : enters && next && !next[1]) parts.push([at, next?.[0] ?? Infinity]);
-    });
-  }
-  return parts;
-}
-
 /** Where the houses of the 3D city really stand in a square, which is up to a metre or two off the map. */
 export class Footprints {
-  /** Seven numbers for each wall: those of `lineAt`, and how high it is. */
+  /** Six numbers for each wall, those of `lineAt`. */
   private readonly walls: number[] = [];
   private readonly cells = new Map<number, number[]>();
   private readonly side: number;
@@ -64,7 +28,8 @@ export class Footprints {
     triangles: Float32Array,
     /** Metres from the middle that are known. */
     private readonly half: number,
-    ground: (x: number, y: number) => number,
+    /** The height of the ground, above the ellipsoid. */
+    readonly ground: (x: number, y: number) => number,
   ) {
     this.side = Math.ceil((2 * half) / FINE);
     this.inner = new Uint8Array(this.side * this.side);
@@ -72,13 +37,12 @@ export class Footprints {
     const rows: Crossing[][] = Array.from({ length: this.side }, () => []);
     for (let i = 0; i < triangles.length; i += PER_WALL) {
       const [x, y] = [(triangles[i] + triangles[i + 3] + triangles[i + 6]) / 3, (triangles[i + 1] + triangles[i + 4] + triangles[i + 7]) / 3];
-      const low = ground(x, y);
-      const z = low + LEVEL;
+      const z = ground(x, y) + LEVEL;
       const line = Number.isNaN(z) ? undefined : lineAt(triangles, i, z);
       if (!line) continue;
       const [ax, ay, bx, by, nx] = line;
       const at = this.walls.length;
-      this.walls.push(...line, Math.max(triangles[i + 2], triangles[i + 5], triangles[i + 8]) - low);
+      this.walls.push(...line);
       const parts = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (CELL / 2)));
       let last = -1;
       for (let k = 0; k <= parts; k++) {
@@ -169,25 +133,5 @@ export class Footprints {
       if (Math.hypot(x - x0, y - y0) > most) return;
     }
     return this.blocks(x, y, radius) ? undefined : [x, y];
-  }
-
-  /**
-   * How many metres further out than on the map a wall really is, for one that faces (nx, ny) and should be
-   * at a spot, and how high it is. Nothing when there is no such wall.
-   */
-  wall(x: number, y: number, nx: number, ny: number, most = 2.6): { out: number; top: number } | undefined {
-    const { walls } = this;
-    let best: { out: number; top: number } | undefined;
-    for (const at of this.near(x, y, most)) {
-      if (walls[at + 4] * nx + walls[at + 5] * ny < 0.75) continue;
-      const [ax, ay, dx, dy] = [walls[at] - x, walls[at + 1] - y, walls[at + 2] - walls[at], walls[at + 3] - walls[at + 1]];
-      const across = nx * dy - ny * dx;
-      if (Math.abs(across) < 1e-9) continue;
-      const [far, t] = [(ax * dy - ay * dx) / across, (ax * ny - ay * nx) / across];
-      if (t < -0.01 || t > 1.01 || Math.abs(far) > most) continue;
-      if (!best || Math.abs(far) < Math.abs(best.out) - 0.05) best = { out: far, top: walls[at + 6] };
-      else if (Math.abs(far - best.out) < 0.05) best.top = Math.max(best.top, walls[at + 6]);
-    }
-    return best;
   }
 }

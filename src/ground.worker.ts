@@ -47,6 +47,24 @@ function swatch(seed: number, base: string, paint: Paint): OffscreenCanvas {
   return canvas;
 }
 
+/** Safari has no filters for a canvas. */
+const FILTERS = "filter" in OffscreenCanvasRenderingContext2D.prototype;
+/** Draws a square part of a picture all over a canvas, blurred by so many pixels. */
+function drawSoft(on: OffscreenCanvasRenderingContext2D, image: ImageBitmap | OffscreenCanvas, by: number, [x, y, part] = [0, 0, image.width], saturate = 1): void {
+  const { width } = on.canvas;
+  if (FILTERS) on.filter = `blur(${by}px) saturate(${saturate})`;
+  else {
+    // Made small first, it is even when drawn large again.
+    const size = Math.max(1, Math.round(width / (by * 1.6)));
+    const small = new OffscreenCanvas(size, size).getContext("2d", QUICK)!;
+    small.imageSmoothingQuality = on.imageSmoothingQuality = "high";
+    small.drawImage(image, x, y, part, part, 0, 0, size, size);
+    [image, x, y, part] = [small.canvas, 0, 0, size];
+  }
+  on.drawImage(image, x, y, part, part, 0, 0, width, width);
+  if (FILTERS) on.filter = "none";
+}
+
 /** Draws something at (x, y), and again on the other side where it crosses an edge. */
 function wrapped(c: OffscreenCanvasRenderingContext2D, x: number, y: number, reach: number, draw: () => void): void {
   for (const dx of [-SIZE, 0, SIZE])
@@ -176,9 +194,7 @@ function woodsOn(image: ImageBitmap, n: number): OffscreenCanvas | null {
   if (!some) return null;
   c.putImageData(out, 0, 0);
   const soft = new OffscreenCanvas(n, n);
-  const on = soft.getContext("2d", QUICK)!;
-  on.filter = "blur(2.5px)";
-  on.drawImage(canvas, 0, 0);
+  drawSoft(soft.getContext("2d", QUICK)!, canvas, 2.5);
   return soft;
 }
 
@@ -189,8 +205,7 @@ async function readPhoto(z: number, x: number, y: number): Promise<Photo | null>
   const n = 256;
   const small = new OffscreenCanvas(n, n).getContext("2d", QUICK)!;
   // Blurred, so that single trees and cars don't become specks of their own.
-  small.filter = "blur(2.5px)";
-  small.drawImage(image, 0, 0, n, n);
+  drawSoft(small, image, 2.5);
   const { data } = small.getImageData(0, 0, n, n);
   const haze = hazeOf(data);
   const mask = (score: (r: number, g: number, b: number) => number) => {
@@ -283,8 +298,8 @@ async function paint({ x, y, level }: GroundRequest): Promise<ImageBitmap> {
   const shrink = 2 ** (level - zoom);
   const photo = await photoTile(zoom, Math.floor(x / shrink), Math.floor(y / shrink));
   const part = 256 / shrink;
-  const drawPhoto = (on: OffscreenCanvasRenderingContext2D, image: CanvasImageSource) =>
-    on.drawImage(image, (x % shrink) * part, (y % shrink) * part, part, part, 0, 0, SIZE, SIZE);
+  const from: [x: number, y: number, part: number] = [(x % shrink) * part, (y % shrink) * part, part];
+  const drawPhoto = (on: OffscreenCanvasRenderingContext2D, image: CanvasImageSource) => on.drawImage(image, ...from, part, 0, 0, SIZE, SIZE);
 
   const units = 2 ** (MAP - level);
   const left = x * units;
@@ -338,9 +353,7 @@ async function paint({ x, y, level }: GroundRequest): Promise<ImageBitmap> {
     // The colours of the real place, over the brightness of the painted material.
     c.globalCompositeOperation = "color";
     c.globalAlpha = 0.3;
-    c.filter = `blur(${px(2.5)}px) saturate(1.4)`;
-    drawPhoto(c, photo.image);
-    c.filter = "none";
+    drawSoft(c, photo.image, px(2.5), from, 1.4);
     c.globalAlpha = 1;
     c.globalCompositeOperation = "source-over";
   }

@@ -4,7 +4,9 @@ Walk through a 3D copy of Japan in the browser, seen through your own eyes. Pres
 
 The buildings come from [Project PLATEAU](https://www.mlit.go.jp/plateau/), the Japanese government's open 3D city data. The streets come from the national map, and the trees in parks and gardens from aerial photos. Everything is streamed live around the player, so nothing has to be downloaded first and no API key is needed.
 
-The clock follows Japan: it gets light and dark when it does there, lamps and shop signs go on in the evening, and the weather changes while you walk. Cars drive on the left and stop at red lights, and people walk along the pavements, wait at crossings and step aside for each other. Cherries bloom in spring, ginkgos turn yellow in autumn, and snow stays on the ground where winters are cold enough.
+The clock follows Japan: it gets light and dark when it does there, lamps and shop signs go on in the evening, most shops take in their goods and pull down their shutters at night, and the weather changes while you walk. Cars drive on the left and stop at red lights, and people walk along the pavements, wait at crossings and step aside for each other. Cherries bloom in spring, ginkgos turn yellow in autumn, and snow stays on the ground where winters are cold enough.
+
+You carry a backpack with a clear umbrella, a camera, a torch, and a phone that shows the streets around you. Buy drinks from the machines and snacks from the shops, collect the stamp of each famous place, draw a fortune slip at a temple, sit down on a bench, or greet people and see what they answer.
 
 **Try it: https://reygaelkigia.github.io/Xplore-Japan/**
 
@@ -25,6 +27,10 @@ npm run dev
 | Run | Hold Shift | Push the stick to the edge |
 | Jump | Space | |
 | Look | Move the mouse, or Q and E to turn | Drag |
+| Backpack | B, or 1 to 4 for the umbrella, camera, torch and phone | Backpack button |
+| Use what you hold, or put it away | Click, or X | Buttons at the lower right |
+| Zoom with the camera | Mouse wheel | Two fingers |
+| Use what is near: machines, shops, bins, benches, stamps and people | F | Button above the stick |
 | Map, for fast travel | M | Map button |
 | Menu, which also stops the walk | Esc | Menu button |
 
@@ -32,11 +38,11 @@ The map can be used with the keyboard, too: the arrow keys move it, plus and min
 
 ## Settings
 
-"Auto" picks the graphics from the graphics chip, memory and kind of device, and lowers the detail when frames come too slowly. You can also choose Low to Ultra, or set the resolution, view distance, street objects, number of cars and people, shadows, shading in corners, reflections and smooth edges yourself. Frames per second can be left on Auto, limited to 30 or 60, or not limited.
+"Auto" picks the graphics from the graphics chip, memory and kind of device, and lowers the detail when frames come too slowly: first the resolution, then the shadows, and on a slow device also how far you can see and how many people there are. You can also choose Low to Ultra, or set the resolution, view distance, street objects, number of cars and people, shadows, shading in corners, reflections and smooth edges yourself. Frames per second can be left on Auto, limited to 30 or 60, or not limited.
 
 To look around, the mouse is captured while you walk. If you would rather hold a button and drag, choose that under "Looking around", where you also set how fast the view turns.
 
-The time of day can follow the clock in Japan, run fast, or stand still at an hour you pick. Weather and season change by themselves unless you choose them. Choices are remembered in the browser.
+The time of day can follow the clock in Japan, run fast, or stand still at an hour you pick. Weather and season change by themselves unless you choose them. The volume of all sounds can be set, too. Choices are remembered in the browser, and so are your photos, your stamps and what is in your backpack.
 
 ## Good to know
 
@@ -45,7 +51,10 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 - The time and the season are those in Japan. The weather is not: it follows how often it rains or snows there in each month.
 - Wall colours come from real photos where the data has them. Everything else you see is drawn by the app.
 - Famous sights are models made for this app: Senso-ji, the castles of Osaka, Himeji and Matsue, Tokyo Tower, Skytree, the TV towers of Nagoya and Sapporo, Tokyo Station, the dome in Hiroshima, and the screens, gates and giant signs of Shibuya, Dotonbori, Kabukicho, Akihabara, Ginza, Gion and Kamakura. Position and size are close to the real ones, the details are simplified.
-- Signs and adverts use made-up names and drawings. The real ones are brands, logos and characters that belong to others.
+- Signs, adverts, drinks and snacks use made-up names and drawings. The real ones are brands, logos and characters that belong to others.
+- The map and the 3D city were measured in different years, so some houses of the city stand in a street of the map. There the street gets narrower, or ends at a few posts.
+- None of the sounds is a recording. The app works them out: steps on different grounds, rain, cars, birds and cicadas of the season, crossing signals, temple bells.
+- The stamps are drawn by the app, not copies of the real ones. Neither are the fortune slips, which only follow the usual form.
 - Many subway entrances, lifts and bus shelters stand at their real places: those that the city data has as small buildings, and those that were surveyed around Shibuya Crossing, Kabukicho, Senso-ji and Minato Mirai. Which way the stairs lead is mostly a guess. Where no real ones are known, entrances are placed by rule beside the crossings near a platform. You can look down the stairs, but not go down.
 - Poles, wires, lamps, drains, vending machines and street trees are placed by rules along the real streets, not where the real ones stand. So are cars, people and traffic lights. Trees away from the streets stand where the aerial photos show them.
 - Water lies where the map has it. Its walls, walks and railings, and the bridges over it, are made by rules from the map and the shape of the ground. Well-known ones, such as Azuma Bridge or the wooden bridges of the castles, are of their real kind, but not copies.
@@ -54,6 +63,7 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 - Some houses are on the map but missing in the city data. Those are built from their outlines, with a guess at their height.
 - You can see about 240 metres on "Medium", so that it runs on laptops without a graphics card. Some landmarks have a longer view. Set this per place with `view` in `src/places.ts`.
 - PLATEAU's streaming service is run as a trial, without a guarantee that it stays available.
+- To stay fast, the app only draws the houses that you can see, gives the ground no more points than its shape needs, and keeps the shadows of all that stands still for a while. Only what moves gets a new shadow in every frame. Below full resolution, the picture is stretched along its edges, so that signs and roofs stay sharp.
 - Most laptops with two graphics chips run browsers on the slower one. On Windows, set your browser to "High performance" under Settings > System > Display > Graphics for a sharper picture.
 
 ## Code
@@ -67,10 +77,18 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 | `src/input.ts` | Keyboard, mouse and touch |
 | `src/walker.ts`, `src/solid.ts` | Walking and gravity, and what stands in the way |
 | `src/body.ts`, `src/body-shape.ts`, `src/body-shader.ts`, `src/body.worker.ts`, `src/gait.ts` | The player's own body, and how it walks |
+| `src/hands.ts`, `src/holding.ts`, `src/grip.ts`, `src/pose.ts` | What the player does with their hands, and how these hold something |
+| `src/items.ts`, `src/held-shapes.ts`, `src/held-shader.ts`, `src/labels.ts` | What there is to carry, eat and drink, and how it looks |
+| `src/bag.ts`, `src/bag-menu.ts`, `src/shop-menu.ts`, `src/cards.ts`, `src/portraits.ts` | The backpack, the shops, and the pictures of things in both |
+| `src/phone.ts`, `src/viewfinder.ts`, `src/album.ts` | The map on the phone, the camera, and the photos |
+| `src/nearby.ts`, `src/handles.ts`, `src/counter.ts` | What one can use on the street, and the fronts of the machines |
+| `src/stamps.ts`, `src/stamp-stand.ts`, `src/fortunes.ts`, `src/greetings.ts` | The stamps and the stand they lie on, the fortune slips, and what people say |
+| `src/sound.ts`, `src/sound-makers.ts`, `src/sound.worker.ts` | All sounds, and when one hears them |
 | `src/streaming.ts` | Loads and unloads city data around the player |
 | `src/map-data.ts`, `src/survey.ts` | Read the vector map and the surveyed road markings |
 | `src/land.ts`, `src/land.worker.ts`, `src/relief.ts` | The shape of the ground, with the roads made level |
-| `src/road-plan.ts`, `src/road-paint.ts` | Tar, kerbs, gutters, drains, paving and markings of the streets |
+| `src/road-plan.ts`, `src/carpet.ts`, `src/road-paint.ts` | Tar, kerbs, gutters, drains, paving and markings of the streets |
+| `src/doorsteps.ts` | Strips of pavement where the houses of the city stand right at a road, or in it |
 | `src/woods.ts`, `src/woods-plan.ts`, `src/plants.ts`, `src/avenue.ts` | Trees, bushes and hedges, how they grow, and the rows along the avenues |
 | `src/crowns.ts` | Finds trees on aerial photos |
 | `src/squares.ts` | The squares around the player in which streets and trees are made and shown |
@@ -78,16 +96,21 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 | `src/street.ts`, `src/street-plan.ts`, `src/street-things.ts`, `src/street-details.ts`, `src/street-sheet.ts` | Poles, wires, lamps, signs, machines, bicycles and shelters along the streets |
 | `src/kiosks.ts` | Subway entrances and lifts, and where they and the bus shelters stand |
 | `src/shaders.ts`, `src/facade.ts`, `src/fronts.ts`, `src/interiors.ts`, `src/signs.ts`, `src/pictures.ts` | Walls, windows, shops with rooms behind the glass, roofs and shop signs |
+| `src/bays.ts`, `src/frontage.ts` | Which shop or door is where on a wall, and what hangs there or stands in front |
+| `src/wall-fit.ts`, `src/wall-fit.worker.ts`, `src/wall-fitter.ts` | Measure the walls of the city, so that shops, signs and windows fit between corners, roofs and the houses next door |
+| `src/house-order.ts`, `src/houses-in-view.ts` | Draw only the houses that one can see |
 | `src/uses.ts` | What the city data says a building is used for, and which ones belong to a castle |
 | `src/houses.ts` | Houses that are on the map but missing in the city data |
 | `src/waters.ts`, `src/quays.ts` | Rivers, moats and ponds, and the walls, walks and railings along them |
 | `src/decks.ts`, `src/spans.ts`, `src/bridges.ts` | Where bridges start and end, how they are built, and which bridges of the city data they replace |
 | `src/shore-plan.ts`, `src/riverside.ts` | Put all that together around the player |
 | `src/daylight.ts`, `src/climate.ts`, `src/weather.ts`, `src/atmosphere.ts` | The clock and the light in Japan, the seasons of a place, the weather, sky, clouds, rain, snow and mist |
-| `src/look.ts` | What a camera does with all that light: glare, dark corners, reflections, film |
+| `src/look.ts`, `src/lens.ts` | What a camera does with all that light: glare, dark corners, reflections, film. Drops on the lens |
+| `src/screen.ts` | Brings the picture onto the page, and makes it sharp again when it has fewer pixels |
+| `src/shadow-maps.ts`, `src/shadow-shader.ts` | The shadows of the sun and the moon |
 | `src/lamps.ts`, `src/ground-light.ts`, `src/beams.ts` | Light of lamps on the streets, and of cars |
 | `src/life.ts`, `src/net.ts`, `src/lanes.ts`, `src/walkways.ts`, `src/signals.ts` | Cars and people around the player, the lanes and walks they use, and the traffic lights |
-| `src/walls.ts`, `src/footprints.ts` | Where the walls of the city stand, so that streets, cars and people keep clear of them |
+| `src/footprints.ts` | Where the walls of the city stand, so that streets, cars and people keep clear of them |
 | `src/traffic.ts`, `src/fleet.ts`, `src/cars.ts`, `src/car-paint.ts`, `src/car-shader.ts` | How cars drive, and how they look |
 | `src/strollers.ts`, `src/crowd.ts`, `src/people.ts`, `src/people-sheet.ts`, `src/people-shader.ts` | How people walk, how they move, and how they look |
 | `src/face.ts`, `src/face-paint.ts`, `src/face.worker.ts` | Their faces |

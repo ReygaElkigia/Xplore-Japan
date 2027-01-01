@@ -1,5 +1,6 @@
 import type { CesiumWidget } from "cesium";
 import type { Atmosphere } from "./atmosphere";
+import type { Screen } from "./screen";
 import type { Options, SettingsMenu } from "./settings";
 
 type Level = Pick<Options, "scale" | "samples" | "shadows" | "corners" | "mirrors">;
@@ -8,14 +9,15 @@ type Level = Pick<Options, "scale" | "samples" | "shadows" | "corners" | "mirror
 const LEVELS: Level[] = [
   { scale: 1, samples: 4, shadows: "sharp", corners: 16, mirrors: 20 },
   { scale: 1, samples: 2, shadows: "soft", corners: 10, mirrors: 12 },
-  { scale: 0.9, samples: 2, shadows: "soft", corners: 10, mirrors: 12 },
-  { scale: 0.8, samples: 2, shadows: "soft", corners: 10, mirrors: 12 },
-  { scale: 0.8, samples: 1, shadows: "soft", corners: 10, mirrors: 10 },
-  { scale: 0.7, samples: 1, shadows: "soft", corners: 8, mirrors: 10 },
-  { scale: 0.6, samples: 1, shadows: "off", corners: 8, mirrors: 8 },
+  { scale: 0.85, samples: 2, shadows: "soft", corners: 10, mirrors: 12 },
+  { scale: 0.75, samples: 2, shadows: "soft", corners: 10, mirrors: 12 },
+  { scale: 0.75, samples: 1, shadows: "soft", corners: 10, mirrors: 10 },
+  { scale: 0.65, samples: 1, shadows: "soft", corners: 8, mirrors: 10 },
+  { scale: 0.6, samples: 1, shadows: "simple", corners: 8, mirrors: 8 },
+  { scale: 0.6, samples: 1, shadows: "simple", corners: 0, mirrors: 0 },
   { scale: 0.5, samples: 1, shadows: "off", corners: 0, mirrors: 0 },
 ];
-const FIRST = { ultra: 0, high: 1, medium: 3, low: 6 };
+const FIRST = { ultra: 0, high: 1, medium: 3, low: 7 };
 
 /** Applies the graphics settings. On "Auto" it also adjusts them to how fast frames come. */
 export class Quality {
@@ -28,6 +30,8 @@ export class Quality {
   private tooSlow = -1;
   private retry = 0;
   private patience = 60;
+  /** How many frames in a row took very long. */
+  private stalls = 0;
   private arrived = false;
   private resting = false;
   private frames = 0;
@@ -36,6 +40,7 @@ export class Quality {
 
   constructor(
     private readonly widget: CesiumWidget,
+    private readonly screen: Screen,
     private readonly atmosphere: Atmosphere,
     private readonly menu: SettingsMenu,
   ) {
@@ -49,8 +54,9 @@ export class Quality {
   }
 
   update(dt: number): void {
-    // A hidden or stalled tab says nothing about the graphics chip.
-    if (dt >= 0.1) return;
+    // A hidden or stalled tab says nothing about the graphics chip, unless every frame is that slow.
+    this.stalls = dt < 0.1 ? 0 : this.stalls + 1;
+    if (dt > 0.6 || (this.stalls && this.stalls < 8)) return;
     this.average += (dt - this.average) * 0.04;
     this.since += dt;
     this.retry -= dt;
@@ -61,6 +67,8 @@ export class Quality {
       this.tooSlow = this.level;
       this.retry = this.patience *= 1.7;
       this.set(this.level + 1);
+      // Fewer pixels do not help a slow processor. So one also sees less far then, and meets fewer people.
+      if (this.level === FIRST.low) this.menu.spare();
     } else if (this.average < 1 / high && this.level > this.tooSlow + 1) this.set(this.level - 1);
   }
 
@@ -103,7 +111,7 @@ export class Quality {
     this.level = level;
     const auto = this.menu.value.graphics === "auto";
     const { scale, samples, shadows, corners, mirrors } = auto ? LEVELS[level] : this.menu.options;
-    this.widget.resolutionScale = scale * this.full;
+    this.screen.set(this.full, scale);
     if (this.widget.scene.msaaSamples !== samples) this.widget.scene.msaaSamples = samples;
     this.atmosphere.shadows = shadows;
     this.atmosphere.corners = corners;

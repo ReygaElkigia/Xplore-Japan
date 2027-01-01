@@ -14,6 +14,11 @@ const unit = ([x, y, z]: P3): P3 => {
 export const cross = (a: P3, b: P3): P3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 export const minus = (a: P3, b: P3): P3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 
+/** How large the steps of each shape are, compared with the third one. The first is as fine as it was made. */
+const STEPS = [0, 0.4, 1, 2.4];
+/** In which of them the things are that are only there close by. */
+const NEAR = 2;
+
 const flip = (rows: number[][]): number[][] => rows[0].map((_, k) => rows.map((row) => row[k]));
 /** Two triangles between every four neighbours. */
 function cover(corners: number[], at: number[][]): void {
@@ -32,14 +37,13 @@ export class Shell {
   private readonly colors: number[] = [];
   private readonly parts: number[] = [];
   private readonly joints: number[] = [];
-  private readonly corners: number[] = [];
-  private readonly rough: number[] = [];
+  private readonly shapes = STEPS.map((): number[] => []);
   /** Which of them the next shapes belong to. */
   slot = 0;
   /** What moves the next shapes, and the point they turn about. The numbers are up to the shader. */
   part = 0;
   joint: P3 = [0, 0, 0];
-  /** What is drawn next is only there close by, and not in the coarse shape. */
+  /** What is drawn next is not in the coarse shapes. */
   near = false;
   /** Gives each corner its own part and joint instead. */
   rig?: (at: P3) => { part: number; joint: P3 };
@@ -47,20 +51,22 @@ export class Shell {
   place?: (at: P3) => P3;
   lean?: (normal: P3) => P3;
 
-  /** There is also a coarse shape of everything, for shadows and from afar. It has no parts that are smaller than `least` metres. */
+  /** There are also coarse shapes of everything, for shadows and from afar. The third one has no parts that are smaller than `least` metres. */
   constructor(private readonly least = 0.05) {}
 
-  /** For each thing the corners of its fine shape and those of its coarse one. */
-  get spans(): [fine: Span, rough: Span][] {
-    const all = Array.from({ length: this.slot + 1 }, (): [Span, Span] => [[0, 0], [0, 0]]);
-    this.all.forEach((corner, i) => {
-      const span = all[this.parts[corner * 2]][i < this.corners.length ? 0 : 1];
-      if (!span[1]++) span[0] = i;
+  /** For each thing the corners of its shapes, from the finest on. */
+  get spans(): Span[][] {
+    const all = Array.from({ length: this.slot + 1 }, (): Span[] => []);
+    let start = 0;
+    this.shapes.forEach((shape, k) => {
+      for (const own of all) own.push([0, 0]);
+      shape.forEach((corner, i) => {
+        const span = all[this.parts[corner * 2]][k];
+        if (!span[1]++) span[0] = start + i;
+      });
+      start += shape.length;
     });
     return all;
-  }
-  private get all(): number[] {
-    return this.corners.concat(this.rough);
   }
 
   corner(at: P3, normal: P3, spot: P2, { stuff, color = [255, 255, 255], extra = 0 }: Look): number {
@@ -91,13 +97,17 @@ export class Shell {
         return this.corner(p, cross(minus(rows[i1][k], rows[i0][k]), across), spot(i, k), typeof look === "function" ? look(i) : look);
       }),
     );
-    cover(this.corners, at);
-    if (this.near) return;
+    cover(this.shapes[0], at);
     // The same with fewer rows and columns. Thin things would be flat, and are left out.
-    const long = Math.max(this.apart(at, 0, last), this.apart(at, 0, last >> 1), this.apart(flip(at), 0, end >> 1));
-    const least = Math.max(this.least, long * 0.13);
-    const some = this.fewer(flip(this.fewer(at, least)), least);
-    if (some.length > (around ? 3 : 1)) cover(this.rough, flip(some));
+    const wide = this.apart(flip(at), 0, end >> 1);
+    const least = Math.max(this.least, Math.max(this.apart(at, 0, last), this.apart(at, 0, last >> 1), wide) * 0.13);
+    // What is as thick as an arm keeps at least three sides.
+    const most = around && wide > this.least ? wide * 0.7 : Infinity;
+    for (let k = 1; k < (this.near ? NEAR : STEPS.length); k++) {
+      const step = least * STEPS[k];
+      const some = this.fewer(flip(this.fewer(at, step)), Math.min(step, most));
+      if (some.length > (around ? 3 : 1)) cover(this.shapes[k], flip(some));
+    }
   }
   /** Metres between two rows of corners. */
   private apart(rows: number[][], a: number, b: number): number {
@@ -122,8 +132,8 @@ export class Shell {
     const spots = (typeof a === "number" ? [[a, b], [c, b], [c, d], [a, d]] : [a, b, c, d]) as P2[];
     const at = p.map((q, i) => this.corner(q, n, spots[i], look));
     const both = [at[0], at[1], at[2], at[0], at[2], at[3]];
-    this.corners.push(...both);
-    if (Math.hypot(...n) > this.least ** 2) this.rough.push(...both);
+    const wide = Math.sqrt(Math.hypot(...n));
+    for (let k = 0; k < (this.near ? NEAR : STEPS.length); k++) if (wide > this.least * STEPS[k]) this.shapes[k].push(...both);
   }
 
   box([x0, y0, z0]: P3, [x1, y1, z1]: P3, look: Look, spots?: { [side in "front" | "back" | "left" | "right" | "top" | "bottom"]?: Region }): void {
@@ -164,7 +174,7 @@ export class Shell {
         _PART: [2, new Float32Array(parts)],
         _JOINT: [3, new Float32Array(joints)],
       },
-      this.all,
+      this.shapes.flat(),
       { min: [-reach, -reach, -up], max: [reach, reach, up] },
     );
   }

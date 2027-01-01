@@ -8,6 +8,7 @@ import {
   Transforms,
 } from "cesium";
 import type { Looking } from "./body";
+import { soft } from "./gait";
 import type { WalkInput } from "./input";
 import type { Block, Solid } from "./solid";
 
@@ -26,6 +27,23 @@ const EAGER = 11;
 const GIVE = 1.2;
 const JUMP_SPEED = 4.6;
 const GRAVITY = 12;
+
+/** Metres that one is lower on a bench than when standing. */
+export const LOW = 0.365;
+/** Metres in front of a bench from where one sits down, and seconds that this takes. */
+const BEFORE = 0.62;
+const SITS = 1.5;
+
+/** Where the player sits, or is about to. */
+interface Seat {
+  /** From where, and where the seat is, in metres of the street net; and the way that one looks from there. */
+  from: [x: number, y: number, yaw: number];
+  at: [x: number, y: number, yaw: number];
+  /** How far they are, from 0 to 1. */
+  share: number;
+  /** They are getting up again. */
+  up: boolean;
+}
 
 /** A spot where the player could arrive, and whether cars drive there. */
 export interface Choice {
@@ -53,6 +71,10 @@ export class Walker {
   /** The same as it turned out: a wall stops the legs, too. */
   private went: [east: number, north: number] = [0, 0];
 
+  private seat?: Seat;
+  /** Metres that the eyes are lower than when standing. */
+  private low = 0;
+
   /** Cars, people and things on the street that are in the way, in metres from the player. */
   blocks: () => Block[] = () => [];
 
@@ -72,7 +94,25 @@ export class Walker {
   get going(): Looking {
     const [x, y, z] = this.solid.local(this.feet);
     const [vx, vy] = this.went;
-    return { x, y, z, vx, vy, view: Math.PI / 2 - this.yaw, pitch: this.pitch, flies: this.fallSpeed !== 0 };
+    const { seat, low } = this;
+    return { x, y, z, vx, vy, view: Math.PI / 2 - this.yaw, pitch: this.pitch, flies: this.fallSpeed !== 0, low, seat: seat && seat.share > 0.5 ? Math.PI / 2 - seat.at[2] : undefined };
+  }
+  get sits(): boolean { return !!this.seat; }
+
+  /** Sits down on a bench whose front looks to `faces`, in radians to the right of north. */
+  sit({ lon, lat, faces }: { lon: number; lat: number; faces: number }): void {
+    const { solid } = this;
+    const [x, y] = solid.local(this.feet);
+    const [u, v] = solid.local(Cartesian3.fromDegrees(lon, lat, this.height));
+    this.seat = { from: [x, y, faces + CesiumMath.negativePiToPi(this.yaw - faces)], at: [u, v, faces], share: 0, up: false };
+    this.yaw = this.seat.from[2];
+  }
+  standUp(): void {
+    const { seat } = this;
+    if (!seat || seat.up) return;
+    const [x, y, yaw] = seat.at;
+    seat.up = true;
+    seat.from = [x + Math.sin(yaw) * BEFORE, y + Math.cos(yaw) * BEFORE, yaw];
   }
   /** Metres to the next wall ahead, up to one and a half. */
   get room(): number {
@@ -81,11 +121,16 @@ export class Walker {
   /** Height of the ground below a foot that comes down there. */
   readonly groundBelow = (x: number, y: number): number => {
     const z = this.solid.local(this.feet)[2];
-    const at = Cartographic.fromCartesian(this.solid.world([x, y, z], this.probe), undefined, this.spot);
-    const ground = this.groundAt(at, [x, y, z]);
+    const ground = this.level(x, y);
     // Beside a wall or over an edge the foot stays with the other one.
-    return ground === null || Math.abs(ground - this.carto.height) > STEP_UP ? z : z + ground - this.carto.height;
+    return ground === null || Math.abs(ground - z) > STEP_UP ? z : ground;
   };
+  /** Height of the ground at a spot close by, in metres of the street net, or null when nothing has loaded there. */
+  level(x: number, y: number): number | null {
+    const z = this.solid.local(this.feet)[2];
+    const ground = this.groundAt(Cartographic.fromCartesian(this.solid.world([x, y, z], this.probe), undefined, this.spot), [x, y, z]);
+    return ground === null ? null : z + ground - this.carto.height;
+  }
 
   /** Stands the player at a point, with `height` as the height of the feet. */
   place(lon: number, lat: number, height: number, heading: number): void {
@@ -97,6 +142,8 @@ export class Walker {
     this.stood = height;
     this.pace = this.went = [0, 0];
     this.nod = { left: 0, up: 0 };
+    this.seat = undefined;
+    this.low = 0;
     this.applyCamera();
   }
 
@@ -111,9 +158,16 @@ export class Walker {
     this.applyCamera();
   }
 
+  /** How much closer everything looks than with bare eyes. */
+  zoom = 1;
   /** Changes how far you can see, in metres. */
   see(range: number): void {
-    Object.assign(this.scene.camera.frustum as PerspectiveFrustum, { near: 0.15, far: range * 1.1, fov: CesiumMath.toRadians(72) });
+    const fov = 2 * Math.atan(Math.tan(CesiumMath.toRadians(36)) / this.zoom);
+    Object.assign(this.scene.camera.frustum as PerspectiveFrustum, { far: range * 1.1, fov });
+  }
+  /** From how close on you see things, in metres. */
+  set near(metres: number) {
+    (this.scene.camera.frustum as PerspectiveFrustum).near = metres;
   }
 
   /** Points around a place, nearest first, that `placeInOpen` can choose from. */
@@ -194,6 +248,7 @@ export class Walker {
     this.yaw += lookX;
     this.pitch = CesiumMath.clamp(this.pitch - lookY, -1.45, 1.45);
     this.solid.update(this.feet);
+    if (this.seat) return this.rest(dt, this.seat, lookX);
 
     const { forward, right, run } = input.move();
     const grounded = this.fallSpeed === 0;
@@ -207,6 +262,32 @@ export class Walker {
     const [east, north] = speed > 0.04 ? this.move(Math.atan2(...this.pace), speed * dt, dt) : [0, 0];
     this.went = dt ? [east / dt, north / dt] : [0, 0];
     if (input.takeJump() && grounded) this.fallSpeed = -JUMP_SPEED;
+    this.applyGravity(dt);
+    this.applyCamera();
+  }
+
+  /** To a bench, down onto it, and up again as soon as one wants to walk. */
+  private rest(dt: number, seat: Seat, turned: number): void {
+    const { input, solid } = this;
+    const { forward, right } = input.move();
+    if (Math.hypot(forward, right) > 0.3 || input.takeJump()) this.standUp();
+    const before = seat.share;
+    seat.share = CesiumMath.clamp(before + (seat.up ? -dt : dt) / SITS, 0, 1);
+    // First to a spot in front of it, turning round, and then back and down.
+    const [goes, sinks] = [soft(0, 0.6, seat.share), soft(0.5, 1, seat.share)];
+    const [x0, y0, z] = solid.local(this.feet);
+    const [u, v, faces] = seat.at;
+    const ahead = BEFORE * (1 - sinks);
+    const x = CesiumMath.lerp(seat.from[0], u + Math.sin(faces) * ahead, goes);
+    const y = CesiumMath.lerp(seat.from[1], v + Math.cos(faces) * ahead, goes);
+    solid.world([x, y, z], this.feet);
+    this.went = dt ? [(x - x0) / dt, (y - y0) / dt] : [0, 0];
+    this.pace = [0, 0];
+    this.low = LOW * sinks;
+    if (!seat.up && before < 0.6) this.yaw += (seat.from[2] - faces) * (soft(0, 0.6, before) - goes);
+    // Nobody can look behind them on a bench.
+    else if (turned) this.yaw = faces + CesiumMath.clamp(CesiumMath.negativePiToPi(this.yaw - faces), -1.75, 1.75);
+    if (seat.up && seat.share < 0.5) this.seat = undefined;
     this.applyGravity(dt);
     this.applyCamera();
   }
@@ -276,7 +357,7 @@ export class Walker {
     const direction = local(Math.sin(this.yaw) * cosPitch, Math.cos(this.yaw) * cosPitch, Math.sin(this.pitch));
     const up = local(-Math.sin(this.yaw) * Math.sin(this.pitch), -Math.cos(this.yaw) * Math.sin(this.pitch), cosPitch);
     const { left, up: high } = matchMedia("(prefers-reduced-motion: reduce)").matches ? { left: 0, up: 0 } : this.nod;
-    const eye = Matrix4.multiplyByPoint(enu, new Cartesian3(-Math.cos(this.yaw) * left, Math.sin(this.yaw) * left, EYE + high), new Cartesian3());
+    const eye = Matrix4.multiplyByPoint(enu, new Cartesian3(-Math.cos(this.yaw) * left, Math.sin(this.yaw) * left, EYE + high - this.low), new Cartesian3());
     this.scene.camera.setView({ destination: eye, orientation: { direction, up } });
   }
 }

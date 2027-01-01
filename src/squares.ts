@@ -1,9 +1,8 @@
 import { Axis, Cartesian3, Model, type Scene, Transforms } from "cesium";
 import { MARGIN, type Walls } from "./footprints";
-import { latOf, lonOf, xOf, yOf } from "./map-data";
+import { latOf, lonOf, PARTS, xOf, yOf } from "./map-data";
 import type { Paved } from "./road-plan";
 import { OWN_LIGHT } from "./shaders";
-import { PARTS } from "./street-plan";
 
 /** The squares in which streets, trees and bushes are made and shown, about 125 metres wide. */
 export interface Near {

@@ -16,23 +16,20 @@ float metres(float depth) {
 /** All light that lenses and eyes spread a little, and that of lamps above all. Runs on a quarter of the width and height. */
 export const BRIGHT = /* glsl */ `
 uniform sampler2D colorTexture;
-uniform sampler2D depthTexture;
 in vec2 v_textureCoordinates;
 void main() {
   ivec2 size = textureSize(colorTexture, 0);
   ivec2 at = ivec2(v_textureCoordinates * vec2(size)) - 2;
   vec3 sum = vec3(0.0);
-  float sky = 0.0;
   for (int i = 0; i < 16; i++) {
     ivec2 one = clamp(at + ivec2(i & 3, i >> 2), ivec2(0), size - 1);
+    // This has the sky as well, which shines around the edges of roofs and branches.
     vec4 c = texelFetch(colorTexture, one, 0);
     // Lamps are far brighter than the picture can hold. They say so in place of how opaque they are.
     float lamp = c.a < 0.47 ? 1.0 - c.a / 0.45 : 0.0;
     sum += c.rgb * c.rgb * (1.0 + 60.0 * lamp);
-    if ((i & 5) == 0) sky += step(1.0, texelFetch(depthTexture, one, 0).r);
   }
-  // The sky is painted later, but shines around the edges of roofs and branches as well.
-  out_FragColor = vec4(min(sum / 16.0 * ${ROOM.toFixed(1)}, vec3(24.0)) + mix(czm_xHorizon, czm_xZenith, 0.35) * czm_xStore * ${ROOM.toFixed(1)} * sky / 4.0, 1.0);
+  out_FragColor = vec4(min(sum / 16.0 * ${ROOM.toFixed(1)}, vec3(24.0)), 1.0);
 }
 `;
 export const blur = (across: boolean) => /* glsl */ `
@@ -115,7 +112,53 @@ void main() {
 }
 `;
 
-/** Last step of every frame on foot: sky, air, rain, reflections on wet streets, and how a camera sees all that. */
+/** What is right in front of the eyes: drops on the lens, and breath in the cold. */
+const LENS = /* glsl */ `
+// How far drops bend the view aside, and as the third number how much of the view is behind them.
+vec3 dropsAt(vec2 uv) {
+  uv.x *= czm_viewport.z / czm_viewport.w;
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < 2; i++) {
+    float many = i == 0 ? 5.0 : 11.0;
+    vec2 q = uv * many + float(i) * 7.3, at = floor(q);
+    float pick = hash2(at + 3.0), b = fract(pick * 57.31), c = fract(pick * 131.7);
+    if (pick > czm_xLens * 0.62) continue;
+    // Each comes at once, gets a little smaller, and is wiped away by the next one.
+    float age = fract(czm_xTime * (0.05 + 0.06 * b) + c);
+    float size = (0.10 + 0.17 * c) * smoothstep(0.0, 0.015, age) * (1.0 - 0.75 * age * age) * smoothstep(1.0, 0.93, age);
+    vec2 off = fract(q) - 0.5 - 0.4 * (vec2(b, fract(pick * 311.3)) - 0.5);
+    // They hang down a little, and none is quite round.
+    off.y *= off.y > 0.0 ? 0.80 : 0.94;
+    off.x += 0.22 * off.y * (b - 0.5);
+    off *= 1.0 + 0.05 * sin(atan(off.y, off.x) * 2.0 + pick * 40.0);
+    float r = length(off) / max(size, 1e-3);
+    if (r < 1.0) sum += vec3(-off / many * (1.5 + 2.2 * r * r), 1.0) * smoothstep(1.0, 0.72, r);
+  }
+  // Now and then one runs down, and leaves a narrow trail.
+  vec2 q = uv * vec2(6.0, 1.0), at = floor(q);
+  float pick = hash2(at + 11.0), t = czm_xTime * (0.10 + 0.08 * fract(pick * 91.7)) + pick * 7.0;
+  if (hash2(vec2(at.x, floor(t))) < czm_xLens * 0.55) {
+    float age = fract(t), high = 1.08 - 1.3 * (age + 0.045 * sin(age * 24.0));
+    float x = fract(q.x) - 0.5 - 0.22 * sin(uv.y * 9.0 + pick * 30.0) - 0.08 * sin(uv.y * 31.0);
+    vec2 off = vec2(x / 6.0, uv.y - high);
+    float r = length(off * vec2(1.0, off.y > 0.0 ? 0.6 : 1.0)) / 0.017;
+    if (r < 1.0) sum += vec3(-off * 2.6, 1.0) * smoothstep(1.0, 0.7, r);
+    else if (off.y > 0.0) sum += vec3(-off.x * 1.6, 0.0, 0.5) * smoothstep(0.0075, 0.003, abs(off.x)) * smoothstep(0.34, 0.0, off.y);
+  }
+  return sum;
+}
+// A puff of mist that comes from below, spreads and is gone.
+float breathAt(vec2 uv) {
+  float age = czm_xBreath;
+  vec2 p = (uv - vec2(0.5, 0.02 + 0.20 * age)) * vec2(czm_viewport.z / czm_viewport.w, 1.0);
+  float wide = 0.12 + 0.42 * sqrt(age);
+  vec2 q = p * 5.0 / (0.4 + age) - vec2(0.0, 2.2 * age);
+  float puff = smoothstep(0.10, 0.62, heaps(q) * smoothstep(wide, 0.1 * wide, length(p * vec2(0.8, 1.0))));
+  return puff * smoothstep(0.0, 0.12, age) * pow(1.0 - age, 1.5);
+}
+`;
+
+/** What makes a photo of every frame on foot: sky, air, rain, reflections on wet streets, and how a camera sees all that. */
 export const LOOK = /* glsl */ `
 uniform sampler2D colorTexture;
 uniform sampler2D depthTexture;
@@ -125,6 +168,7 @@ uniform float corners;
 uniform float range;
 uniform float towers;
 uniform float mirrorSteps;
+uniform vec4 behind;
 in vec2 v_textureCoordinates;
 ${SKY}
 ${LAMPLIGHT}
@@ -207,6 +251,39 @@ vec3 skyAt(vec3 ray) {
   return sky;
 }
 
+// How much of something so far away is lost in the air, and how much in the mist in which the city ends.
+// That way nothing is seen to appear or vanish. Where one comes for a tower, its top is no further away than its foot.
+vec2 lostAt(float away, vec3 ray) {
+  float air = (1.0 - exp(-max(away - 20.0, 0.0) * 0.0011)) * 0.5 * min(1.0, 2000.0 / range);
+  float thick = czm_xFog * 0.030 + czm_xRain * 0.0035 + czm_xFlakes * 0.006;
+  float mist = smoothstep(0.40, 0.96, away * mix(1.0, max(sqrt(1.0 - ray.z * ray.z), 0.6), towers) / range);
+  return vec2(1.0 - (1.0 - air) * exp(-away * thick), mist);
+}
+
+// The sky with what covers some of a pixel: the edge of a thing that goes on next to it, or else glass or steam.
+vec3 covered(vec3 sky, vec3 color, vec2 uv, vec2 pixel, vec3 ray, float ahead) {
+  vec3 more = color - behind.rgb, whole = vec3(0.0);
+  if (dot(more, more) < 3e-5) return sky;
+  float most = 0.002, away = 0.0;
+  for (int i = 0; i < 4; i++) {
+    vec2 at = uv + pixel * (i < 2 ? vec2(float(i) * 2.0 - 1.0, 0.0) : vec2(0.0, float(i) * 2.0 - 5.0));
+    float depth = texture(depthTexture, at).r;
+    if (depth == 1.0) continue;
+    vec3 next = texture(colorTexture, at).rgb - behind.rgb;
+    if (dot(next, next) < most) continue;
+    most = dot(next, next);
+    whole = next;
+    away = metres(depth) / ahead;
+  }
+  if (away == 0.0) {
+    vec3 here = kept(color), empty = kept(behind.rgb) + 1e-5;
+    // In front of houses, the air also takes some of the glass.
+    return mix(sky * min(here / empty, 1.0) + max(here - empty, 0.0), sky, lostAt(60.0, ray).x);
+  }
+  vec2 lost = lostAt(away, ray);
+  return mix(sky, kept(behind.rgb + whole), clamp(dot(more, whole) / most, 0.0, 1.0) * (1.0 - lost.x) * (1.0 - lost.y * lost.y));
+}
+
 // Rings that raindrops make on water.
 vec2 rings(vec2 p, float size) {
   vec2 sum = vec2(0.0);
@@ -256,7 +333,7 @@ vec3 mirror(vec3 light, float shine, vec3 eye, vec3 rayEC, float away) {
     at = onScreen(q);
     if (at.x < 0.0 || at.x > 1.0 || at.y < 0.0 || at.y > 1.0) { outside = true; break; }
     float there = textureLod(depthTexture, at, 0.0).r, behind = -q.z - metres(there);
-    // Not in the sky, which is still black here. And wide water is not quite level, but must not find itself.
+    // Not in the sky, which is not painted yet. And wide water is not quite level, but must not find itself.
     if (there < 1.0 && behind > 0.0 && behind < stride * 1.6 + 0.5 && (!water || s * rise > 0.35)) { found = true; break; }
     stride *= 1.34;
   }
@@ -331,6 +408,8 @@ float cornerAt(vec2 uv, float away) {
   return sum / all;
 }
 
+${LENS}
+
 // How a camera makes a picture of light: dark things keep their shapes, and bright ones turn white slowly.
 // This is the middle between two well-known curves: one is soft in the lights, the other deep in the shadows.
 vec3 developed(vec3 light) {
@@ -348,6 +427,8 @@ vec3 developed(vec3 light) {
 
 void main() {
   vec2 uv = v_textureCoordinates;
+  vec3 drops = czm_xLens > 0.01 ? dropsAt(uv) : vec3(0.0);
+  uv = clamp(uv + drops.xy, 0.001, 0.999);
   vec2 pixel = 1.0 / czm_viewport.zw;
   vec4 here = texture(colorTexture, uv);
   vec3 color = here.rgb;
@@ -379,35 +460,27 @@ void main() {
   if (shine > 0.02 && mirrorSteps > 0.0 && away < range) light = mirror(light, shine, eye, rayEC, away);
 
   vec3 haze = mix(czm_xHorizon, czm_xGlow, 0.35 * pow(max(dot(ray, sunAt), 0.0), 6.0) * step(-0.12, sunAt.z)) * 0.94 * EXPOSED;
-  // The city ends where the mist is thick, so nothing is seen to appear or vanish.
-  // Where one comes for a tower, its top is no further away than its foot.
-  float mist = open ? 1.0 : smoothstep(0.40, 0.96, away * mix(1.0, max(sqrt(1.0 - ray.z * ray.z), 0.6), towers) / range);
-  if (!open) {
-    float air = (1.0 - exp(-max(away - 20.0, 0.0) * 0.0011)) * 0.5 * min(1.0, 2000.0 / range);
-    float thick = czm_xFog * 0.030 + czm_xRain * 0.0035 + czm_xFlakes * 0.006;
-    air = 1.0 - (1.0 - air) * exp(-away * thick);
-    light = mix(light, haze + glow * 0.12 * czm_xNight, air);
-  }
-  if (mist > 0.0) {
+  vec2 lost = open ? vec2(0.0, 1.0) : lostAt(away, ray);
+  light = mix(light, haze + glow * 0.12 * czm_xNight, lost.x);
+  if (lost.y > 0.0) {
     vec3 sky = skyAt(ray);
     // Towers would look like glass if the clouds behind them were seen too early.
-    if (!open) sky = mix(bare, sky, smoothstep(0.55, 1.0, mist));
+    if (!open) sky = mix(bare, sky, smoothstep(0.55, 1.0, lost.y));
     sky *= EXPOSED;
-    float lost = max(czm_xFog, 0.7 * czm_xFlakes);
-    if (lost > 0.0) sky = mix(sky, haze, lost * mix(0.75, 1.0, pow(1.0 - max(ray.z, 0.0), 2.0)));
-    light = mix(light, sky, mist * mist);
+    float thick = max(czm_xFog, 0.7 * czm_xFlakes);
+    if (thick > 0.0) sky = mix(sky, haze, thick * mix(0.75, 1.0, pow(1.0 - max(ray.z, 0.0), 2.0)));
+    if (open) sky = covered(sky, color, uv, pixel, ray, -rayEC.z);
+    light = mix(light, sky, lost.y * lost.y);
   }
   if (czm_xRain > 0.02) light = mix(light, haze * 1.2 + 0.03 + glow * 0.6, min(falling(ray, away, false), 1.0) * 0.5 * min(1.0, 0.4 + czm_xRain));
   if (czm_xFlakes > 0.02) light = mix(light, czm_xSky * 1.35 * EXPOSED + glow * 0.4, min(falling(ray, away, true), 1.0) * 0.9);
   // A lens spreads light, and so does wet air.
-  light = mix(light, glow, mix(0.045, 0.07 + 0.10 * czm_xFog + 0.03 * czm_xRain, czm_xNight));
+  light = mix(light, glow, mix(0.045, 0.07 + 0.10 * czm_xFog + 0.03 * czm_xRain, czm_xNight) + 0.30 * min(drops.z, 1.0));
+  if (czm_xBreath > 0.0) light = mix(light, (czm_xSky * 0.9 + czm_xSun * 0.12) * EXPOSED + glow * 0.5, 0.42 * breathAt(v_textureCoordinates));
   // It also lets less of it through to the corners.
   vec2 off = (uv - 0.5) * vec2(1.0, 0.8);
   light *= 1.0 - 0.45 * dot(off, off);
 
-  color = developed(light);
-  // The grain of the film. It also hides the steps in smooth gradients such as the sky.
-  color += (hash2(gl_FragCoord.xy + 7.0 + 61.0 * mod(czm_frameNumber, 16.0)) - 0.5) * mix(0.022, 0.008, dot(color, vec3(0.333)));
-  out_FragColor = vec4(color, 1.0);
+  out_FragColor = vec4(developed(light), 1.0);
 }
 `;

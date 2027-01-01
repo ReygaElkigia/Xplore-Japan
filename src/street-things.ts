@@ -1,3 +1,5 @@
+import { Use } from "./handles";
+import { CELL, COUNTER } from "./counter";
 import { type Light, type Mesh, type P2, type P3, type Paint, Stuff } from "./mesh";
 import { Lamp, lampCode, type Signal } from "./signals";
 import { TALL_GLOW, TALL_SIGNS, WIDE_GLOW, WIDE_SIGNS } from "./signs";
@@ -18,7 +20,6 @@ const SHEET = paint(Stuff.LitSheet, 255, 255, 255);
 const CLOTH = paint(Stuff.Sheet, 255, 255, 255);
 const TILES = paint(Stuff.Tiles, 108, 112, 120);
 const TIMBER = paint(Stuff.Plain, 74, 48, 32);
-const GLASS = paint(Stuff.Glass, 60, 74, 88);
 
 export const LIGHT = { white: [0.84, 0.94, 1], warm: [1, 0.7, 0.38], red: [1, 0.24, 0.1], green: [0.2, 1, 0.7] } satisfies Record<string, Light>;
 
@@ -184,24 +185,30 @@ function disc(m: Mesh, color: Paint, radius: number): void {
 
 /** Drinks machine: the first thing many visitors notice. */
 export function vendingMachine(m: Mesh, r: Random): void {
+  m.handle(Use.drinks, 0, -0.4);
   const body = pick<Color>([[204, 28, 26], [232, 232, 228], [28, 84, 172], [236, 236, 232], [30, 104, 80], [36, 40, 48]], r);
-  const color = tint(Stuff.Lacquer, body);
-  m.box(DARK, -0.48, -0.34, 0, 0.48, 0.34, 0.06);
+  const [color, printed] = [tint(Stuff.Lacquer, body), paint(Stuff.Counter, 255, 255, 255)];
+  m.box(DARK, -0.47, -0.33, 0, 0.47, 0.34, 0.07);
   m.box(color, -0.5, -0.36, 0.06, 0.5, 0.36, 1.83);
-  // Three rows of ten.
-  const [low, high] = [0.86, 1.72];
+  const [front, low, high] = [-0.4, 0.84, 0.84 + 3 * CELL.tall];
+  const wide = CELL.wide * 5;
+  // The door, around the window with three rows of ten.
+  for (const s of [-1, 1]) m.box(color, Math.min(s * wide, s * 0.495), front, 0.07, Math.max(s * wide, s * 0.495), -0.36, 1.825, true);
+  m.box(color, -wide, front, 0.07, wide, -0.36, low - 0.02, true);
+  m.box(color, -wide, front, high + 0.012, wide, -0.36, 1.825, true);
   const first = Math.floor(r() * 40) * 3;
-  m.wall(paint(Stuff.Drinks, 255, 255, 255), [-0.44, -0.366], [0.44, -0.366], low, high, [0, first, 10, first + 3]);
-  m.box(tint(Stuff.Lacquer, body), -0.5, -0.4, high, 0.5, -0.36, 1.83, true);
-  m.box(tint(Stuff.Lacquer, body), -0.5, -0.385, 0.78, 0.5, -0.36, low, true);
+  m.wall(paint(Stuff.Drinks, 255, 255, 255), [-wide, -0.372], [wide, -0.372], low, high, [0, first, 10, first + 3]);
+  // Thin rails of metal, and the name over it with a lamp inside.
+  for (const z of [low - 0.02, high]) m.box(STEEL, -wide - 0.008, front - 0.006, z, wide + 0.008, -0.36, z + 0.014, true);
+  for (const s of [-1, 1]) m.box(STEEL, s * wide - 0.006, front - 0.006, low - 0.02, s * wide + 0.006, -0.36, high, true);
+  m.wall(printed, [-wide, front - 0.002], [wide, front - 0.002], high + 0.022, high + 0.108, COUNTER.top, 1);
   m.lamp(0, -0.8, LIGHT.white, 4.5, 0.55);
-  // Where the money goes in and the bottle comes out.
-  m.box(paint(Stuff.Steel, 178, 180, 184), 0.24, -0.392, 0.42, 0.43, -0.36, 0.76, true);
-  m.wall(DARK, [0.28, -0.394], [0.33, -0.394], 0.64, 0.7);
-  m.wall(paint(Stuff.Glow, 60, 200, 120), [0.35, -0.394], [0.41, -0.394], 0.65, 0.69);
-  m.wall(DARK, [0.27, -0.394], [0.4, -0.394], 0.46, 0.55);
-  m.box(DARK, -0.42, -0.375, 0.16, 0.16, -0.36, 0.38, true);
-  m.quad(GLASS, [[-0.38, -0.40, 0.18], [0.12, -0.40, 0.18], [0.12, -0.375, 0.36], [-0.38, -0.375, 0.36]]);
+  // Where the money goes in and the bottle comes out, and a picture between them.
+  const plates = [[0.235, 0.42, 0.43, 0.76, COUNTER.money, 0.25], [-0.43, 0.41, 0.2, 0.78, pick(COUNTER.pictures, r), 0.5], [-0.43, 0.13, 0.2, 0.36, COUNTER.flap, 0]] as const;
+  for (const [x0, z0, x1, z1, region, light] of plates) {
+    m.box(DARK, x0 - 0.008, front - 0.008, z0 - 0.008, x1 + 0.008, front, z1 + 0.008, true);
+    m.wall(printed, [x0, front - 0.01], [x1, front - 0.01], z0, z1, region, light);
+  }
 }
 
 /** The outdoor part of an air conditioner, on two feet, with a pipe up the wall. The grille and other small parts go into `f`. */
@@ -239,6 +246,14 @@ export function hangingSign(m: Mesh, z: number, width: number, height: number, s
 }
 const corners = ([a, b, c, d]: [number, number, number, number]): [P2, P2, P2, P2] => [[a, b], [c, b], [c, d], [a, d]];
 
+/** The lit box over a shop, with its back at the wall. A long one has bare ends. `opens` tells when it is lit: from so many of all shops on. */
+export function shopSign(m: Mesh, z: number, width: number, height: number, sign: number, opens: number): void {
+  const [left, low, right, high] = WIDE_SIGNS[sign];
+  const [half, art, front] = [width / 2, Math.min(width, 4.9) / 2, -0.17];
+  m.box(DARK, -half - 0.03, front + 0.01, z - 0.03, half + 0.03, 0.05, z + height + 0.03, true);
+  for (const [a, b, u, v] of [[-half, -art, left, left], [-art, art, left, right], [art, half, right, right]]) if (b > a) m.wall(SHEET, [a, front], [b, front], z, z + height, [u, low, v, high], opens);
+}
+
 /** Small signs above each other, one for each floor of the building. */
 export function signStack(m: Mesh, z: number, count: number, first: number): void {
   const [width, height] = [1.5, 0.52];
@@ -253,10 +268,12 @@ export function signStack(m: Mesh, z: number, count: number, first: number): voi
   for (const h of [z, z + count * (height + 0.05)]) m.bar(STEEL, [0, 0.3, h], [0, -0.2, h], 0.06);
 }
 
-/** A board on the pavement in front of a shop. */
+/** A lit box on the pavement in front of a shop. */
 export function standingBoard(m: Mesh, sign: number): void {
-  const [a, b, c, d] = TALL_SIGNS[sign];
-  for (const s of [-1, 1]) m.quad(SHEET, [[s * 0.26, s * 0.24, 0.05], [s * -0.26, s * 0.24, 0.05], [s * -0.26, s * 0.04, 1.1], [s * 0.26, s * 0.04, 1.1]], corners([a, b + (d - b) * 0.42, c, d]));
+  m.box(DARK, -0.27, -0.2, 0, 0.27, 0.2, 0.07);
+  m.box(DARK, -0.23, -0.11, 0.07, 0.23, 0.11, 1.64);
+  for (const s of [-1, 1]) m.wall(SHEET, [s * 0.19, s * 0.115], [-s * 0.19, s * 0.115], 0.1, 1.61, TALL_SIGNS[sign]);
+  m.lamp(0, -0.3, TALL_GLOW[sign], 2.5, 0.3);
 }
 
 /** A tall cloth banner on a pole. */
@@ -284,17 +301,21 @@ export function eaves(m: Mesh, length: number, z: number, deep: number): void {
   m.quad(paint(Stuff.TileEnds, 108, 112, 120), [[a, -deep - 0.01, z - 0.18], [b, -deep - 0.01, z - 0.18], [b, -deep - 0.01, z + 0.06], [a, -deep - 0.01, z + 0.06]], [[0, 0], [length, 0], [length, 0.26], [0, 0.26]]);
 }
 
-/** A cloth roof over a shop window. */
-export function awning(m: Mesh, length: number, z: number, r: Random): void {
-  const [a, b] = [-length / 2, length / 2];
-  const color = pick<Color>([[178, 36, 30], [32, 96, 70], [36, 62, 118], [120, 70, 40], [60, 62, 66]], r);
-  const stripes = Math.max(2, Math.round(length / 0.5));
-  const plain = r() < 0.5;
+/** A cloth roof over a shop window, `z` metres up at its outer edge. With two colours it has stripes. */
+export function awning(m: Mesh, length: number, z: number, deep: number, color: Color, other = color): void {
+  const [half, high] = [length / 2, z + 0.45];
+  const stripes = color === other ? 1 : Math.max(3, Math.round(length / 0.8) * 2 + 1);
+  const cloths = [tint(Stuff.Plain, color), tint(Stuff.Plain, other)];
+  const on = (k: number) => -half + (length * k) / stripes;
   for (let i = 0; i < stripes; i++) {
-    const [x0, x1] = [a + ((b - a) * i) / stripes, a + ((b - a) * (i + 1)) / stripes];
-    const cloth = plain || i % 2 ? tint(Stuff.Plain, color) : WHITE;
-    m.quad(cloth, [[x0, -1.15, z], [x1, -1.15, z], [x1, 0.1, z + 0.5], [x0, 0.1, z + 0.5]]);
-    m.quad(cloth, [[x0, -1.15, z - 0.22], [x1, -1.15, z - 0.22], [x1, -1.15, z], [x0, -1.15, z]]);
+    const [cloth, a, b] = [cloths[i % 2], on(i), on(i + 1)];
+    m.quad(cloth, [[a, -deep, z], [b, -deep, z], [b, 0.05, high], [a, 0.05, high]]);
+    m.quad(cloth, [[a, -deep - 0.01, z - 0.2], [b, -deep - 0.01, z - 0.2], [b, -deep, z], [a, -deep, z]]);
+  }
+  for (const x of [-half, half]) {
+    // Its sides, and the arms that hold it.
+    m.quad(cloths[0], [[x, -deep, z - 0.2], [x, 0.05, z - 0.2], [x, 0.05, high], [x, -deep, z]]);
+    m.bar(STEEL, [x * 0.97, -deep + 0.03, z - 0.03], [x * 0.97, 0, z - 0.42], 0.03);
   }
 }
 

@@ -969,24 +969,6 @@ const mark = (p: Pen, x: number, y: number, r: number, color: string, word: stri
   p.oval(x, y, r * 0.88, r * 0.88, color);
   p.write(word, x, y, (r * 1.7) / Math.max(1.5, word.length), ink, { widest: r * 1.6 });
 };
-/** Cloth over the window. It ends in small waves. */
-function awning(p: Pen, x: number, y: number, w: number, tall: number, colors: readonly string[], words = ""): void {
-  p.over(() => p.fade(x + 4, y - 26, w - 6, 30, [dark(0), dark(0.6)]));
-  const count = Math.round(w / 22);
-  const one = w / count;
-  for (let i = 0; i < count; i++) {
-    const at = x + i * one;
-    const color = colors[i % colors.length];
-    p.box(at, y, one + 0.3, tall, color);
-    p.oval(at + one / 2, y, one / 2, 7, color);
-  }
-  p.over(() => {
-    p.fade(x, y, w, tall, [dark(0.34), dark(0.06), light(0.18)]);
-    for (let i = 0; i < 40; i++) p.fade(x + p.r() * w, y, p.between(3, 12), tall, [dark(0.1), dark(0)]);
-    p.box(x, y + 5, w, 1, dark(0.34));
-  });
-  if (words) p.write(words, x + w / 2, y + tall * 0.42, tall * 0.42, "#fbf6e6", { font: MINCHO, widest: w * 0.6 });
-}
 /** Long red paper lanterns under the eaves. */
 const redLantern = (p: Pen, x: number, y: number, word: string, r = 13, tall = 19) => {
   p.over(() => p.oval(x + 5, y - 4, r, tall, dark(0.4)));
@@ -1103,9 +1085,9 @@ const shopCafe: Piece = (p) => {
   p.fade(290, 0, 116, 5, ["#8b8880", "#c3c0b7"]);
   easel(p, 408, 38, 96, "本日");
   plant(p, 278, 0, 92);
-  awning(p, 20, 238, 420, 44, ["#1f5a3f", "#efe9d8"], "");
-  p.box(150, 250, 160, 24, "#efe9d8");
-  p.write("喫茶 こもれび", 230, 263, 18, "#1f5a3f", { font: MINCHO, widest: 150 });
+  // The cloth above is a real one, see frontage.ts.
+  wood(p, 18, 242, 424, 22, [27, 42, 20]);
+  p.write("喫茶 こもれび", 230, 253, 15, "#e9cf8f", { font: MINCHO, widest: 150 });
 };
 const shopTavern: Piece = (p) => {
   shopWall(p, ["#1c120b", "#33200f", "#452d17"]);
@@ -1191,10 +1173,8 @@ const shopNoodles: Piece = (p) => {
   curtain(p, 188, 236, 200, 62, 5, [36, 30, 88], "名代めん処");
   p.box(300, 134, 40, 18, "#a3201a");
   p.write("営業中", 320, 143.6, 13, "#fffaf0", { widest: 37 });
-  // A tall flag of cloth, a stool, salt at the door.
-  p.line("#e8e8e2", 2, [430, 0], [430, 240]);
-  p.fade(396, 92, 33, 146, ["#8f1710", "#c4281c", "#d63a2a"]);
-  p.down("味自慢の店", 412.5, 232, 24, "#fff4d8");
+  // What there is to eat, and salt at the door.
+  notice(p, 398, 120, 36, 62, "お品書き", "#5b3b20", "#f1e6c8", 6);
   p.body(["#fdfdfb", "#e8e6df", "#a9a69c"], [182, 3], [192, 3], [187, 13]);
   p.box(180, 1, 14, 2.6, "#c9c4b6");
   redLantern(p, 180, 226, "麺", 14, 21);
@@ -1241,9 +1221,8 @@ const shopStall: Piece = (p) => {
     p.box(x, 186, w, 24, c);
     p.write(word, x + w / 2, 198.6, w / word.length * 0.94, "#fffbe8", { widest: w * 0.92 });
   }
-  awning(p, 16, 232, 428, 52, ["#c4281c", "#f3efe4"], "");
-  p.box(150, 248, 160, 26, "#f3efe4");
-  p.write("青果・土産", 230, 262, 20, "#c4281c", { widest: 150 });
+  p.fade(18, 240, 424, 24, ["#8f1d13", "#c4281c", "#d2392a"]);
+  p.write("青果・土産", 230, 252, 17, "#fbf6e6", { widest: 150 });
 };
 const slats = (p: Pen, x: number, w: number, top: number, colors: readonly string[]) => {
   for (let y = 6; y < top; y += 7.6) p.fade(x, y, w, 7.5, colors);
@@ -1268,11 +1247,10 @@ const shutterGrey: Piece = (p) => {
 const shutterColor: Piece = (p) => {
   shopWall(p, ["#2b3a55", "#4a5f86", "#5a7099"]);
   slats(p, 18, 300, 264, ["#3f5c4c", "#6d8f7c", "#7da08c", "#4d6d5b"]);
-  p.write("魚", 104, 150, 92, "rgba(240,238,226,0.8)", { font: MINCHO });
-  p.write("寅", 226, 150, 92, "rgba(240,238,226,0.8)", { font: MINCHO });
-  p.over(() => {
-    for (let y = 6; y < 264; y += 7.6) p.box(18, y, 300, 1.2, dark(0.3));
-  });
+  p.box(142, 122, 58, 36, "#f4f2ea");
+  p.write("本日の営業は", 171, 145, 8, "#26282a", { widest: 52 });
+  p.write("終了しました", 171, 132, 8, "#26282a", { widest: 52 });
+  p.box(150, 84, 42, 7, "#2a2c2e");
   // The door to the stairs, with letter boxes and names of the floors.
   p.fade(326, 0, 116, 264, ["#3a3d40", "#54585b"]);
   p.hole(334, 4, 74, 220);
@@ -1286,7 +1264,7 @@ const shutterColor: Piece = (p) => {
     p.fade(413, 96 + k * 14, 26, 12, ["#8f9395", "#d6dadb"]);
     p.box(416, 103 + k * 14, 20, 1.6, "#1c1d1e");
   }
-  for (const [k, word] of ["5F 学習塾", "4F 歯科", "3F 美容室", "2F 居酒屋", "1F 魚寅"].entries()) {
+  for (const [k, word] of ["5F 学習塾", "4F 歯科", "3F 美容室", "2F 居酒屋", "1F 店舗"].entries()) {
     p.box(336, 246 - k * 0.1, 70, 0.1, "#000000");
     p.box(413, 172 + (4 - k) * 14, 26, 12, ["#f6f6f2", "#dff0f6", "#fbe4ea", "#3a2414", "#f6edd2"][k]);
     p.write(word, 426, 178 + (4 - k) * 14, 6, k === 3 ? "#f6edd2" : "#26282a", { widest: 24 });

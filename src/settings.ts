@@ -7,7 +7,7 @@ export interface Options {
   scale: number;
   /** Smooth edges: samples per pixel. */
   samples: 1 | 2 | 4;
-  shadows: "off" | "soft" | "sharp";
+  shadows: "off" | "simple" | "soft" | "sharp";
   /** How often to look around each spot to find how dark corners are. 0 to leave them as they are. */
   corners: number;
   /** Steps to find what a wet street mirrors. 0 for no mirror images. */
@@ -29,6 +29,8 @@ export interface Settings {
   mouse: "move" | "drag";
   /** Times the normal speed of looking around. */
   look: number;
+  /** How loud everything is, from 0 to 1. */
+  volume: number;
   pace: Pace;
   /** Hour of the day, for clocks that do not follow the one in Japan. */
   hour: number;
@@ -37,8 +39,8 @@ export interface Settings {
 }
 
 export const PRESETS: Record<Tier, Options> = {
-  low: { scale: 0.6, samples: 1, shadows: "off", corners: 0, mirrors: 0, view: 160, street: 60, cars: 14, people: 50 },
-  medium: { scale: 0.8, samples: 2, shadows: "soft", corners: 10, mirrors: 12, view: 240, street: 120, cars: 26, people: 140 },
+  low: { scale: 0.6, samples: 1, shadows: "simple", corners: 0, mirrors: 0, view: 160, street: 60, cars: 14, people: 50 },
+  medium: { scale: 0.75, samples: 2, shadows: "soft", corners: 10, mirrors: 12, view: 240, street: 120, cars: 26, people: 140 },
   high: { scale: 1, samples: 2, shadows: "soft", corners: 10, mirrors: 12, view: 300, street: 180, cars: 40, people: 240 },
   ultra: { scale: 1, samples: 4, shadows: "sharp", corners: 16, mirrors: 20, view: 400, street: 260, cars: 64, people: 340 },
 };
@@ -74,7 +76,7 @@ export function detectDevice(): Device {
 }
 
 const KEY = "xplore-settings";
-const START: Settings = { graphics: "auto", fps: "auto", custom: PRESETS.medium, showFps: false, mouse: "move", look: 1, pace: "japan", hour: 17, weather: "auto", season: "auto" };
+const START: Settings = { graphics: "auto", fps: "auto", custom: PRESETS.medium, showFps: false, mouse: "move", look: 1, volume: 0.7, pace: "japan", hour: 17, weather: "auto", season: "auto" };
 
 function read(): Settings {
   try {
@@ -118,6 +120,14 @@ export class SettingsMenu {
     const timer = setInterval(() => (this.dialog.open ? this.showHour() : clearInterval(timer)), 500);
   }
 
+  /** From now on, the device counts as a slow one. */
+  spare(): void {
+    if (this.device.tier === "low") return;
+    this.device.tier = "low";
+    this.changed();
+    this.show();
+  }
+
   /** What automatic graphics settled on, as a line below the choices. */
   report(text: string): void {
     document.getElementById("settings-now")!.textContent = text;
@@ -142,6 +152,7 @@ export class SettingsMenu {
     else if (name === "showFps") this.set({ ...now, showFps: checked });
     else if (name === "mouse") this.set({ ...now, mouse: value as Settings["mouse"] });
     else if (name === "look") this.set({ ...now, look: Number(value) });
+    else if (name === "volume") this.set({ ...now, volume: Number(value) / 100 });
     else if (name === "pace") this.set({ ...now, pace: value as Pace, hour: this.hourNow() });
     // Who picks an hour does not want the clock in Japan.
     else if (name === "hour") this.set({ ...now, hour: Number(value), pace: now.pace === "japan" ? "still" : now.pace });
@@ -195,6 +206,7 @@ export class SettingsMenu {
     fill("samples", options.samples);
     fill("corners", options.corners);
     fill("mirrors", options.mirrors);
+    fill("volume", Math.round(value.volume * 100), value.volume ? `${Math.round(value.volume * 100)}%` : "Off");
     fill("look", value.look, `${Math.round(value.look * 100)}%`);
     (form.elements.namedItem("showFps") as HTMLInputElement).checked = value.showFps;
     document.getElementById("settings-device")!.textContent = `Auto picks ${NAMES[device.tier]} for ${device.name}, and lowers the detail when it runs slowly.`;

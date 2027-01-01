@@ -92,14 +92,15 @@ const between = (a: P2, b: P2, t: number): P2 => [a[0] + (b[0] - a[0]) * t, a[1]
 export const inTraffic = ({ lanes }: Pick<Net, "lanes">, x: number, y: number): boolean =>
   lanes.some(({ cars, half, middle, spots }) => {
     if (!cars) return false;
+    let far = Infinity;
     for (let i = PER_SPOT; i < spots.length; i += PER_SPOT) {
       const [ax, ay] = [spots[i - PER_SPOT] - x, spots[i - PER_SPOT + 1] - y];
       const [dx, dy] = [spots[i] - x - ax, spots[i + 1] - y - ay];
       const t = Math.min(1, Math.max(0, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
-      const far = Math.hypot(ax + dx * t, ay + dy * t);
-      if (far < half + 0.4 && far > (middle && middle - 0.4)) return true;
+      far = Math.min(far, Math.hypot(ax + dx * t, ay + dy * t));
     }
-    return false;
+    // On some avenues, people walk in the middle.
+    return far < half + 0.4 && far >= (middle && middle - 0.4);
   });
 
 /** Spots where people walk along the streets near a point: metres east, north and up. */

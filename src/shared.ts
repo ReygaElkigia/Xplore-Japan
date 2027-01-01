@@ -23,6 +23,8 @@ export const shared = {
   glow: new Cartesian3(),
   /** What light is multiplied by before it is kept: how long the camera exposes, over `ROOM`. */
   store: 1 / ROOM,
+  /** The share of the page's pixels that is drawn, along its sides. Signs are read that much finer, see screen.ts. */
+  fine: 1,
   /** The way to the moon in world coordinates, and how bright it is. */
   moon: new Cartesian4(0, 0, 1, 0),
   /** 0 by day, 1 when all lamps are on. */
@@ -53,8 +55,13 @@ export const shared = {
   season: new Cartesian3(1, 0, 0),
   /** How many flowers bushes have: camellias in winter, azaleas in spring, hydrangeas when the rains come. */
   flowers: new Cartesian3(),
+  /** How cold people find it, from 0 in summer to 1. */
+  cold: 0,
   /** Colour of the small lamps on the trees of some avenues, and black when they are off. See climate.ts. */
   lights: new Cartesian3(),
+  /** Drops of rain on the lens, 0 to 1, and how old the breath is that one sees in the cold, 0 for none. */
+  lens: 0,
+  breath: 0,
   /** Lightning, for a moment. */
   flash: 0,
   /** The way to where it strikes, in radians from east to the left. */
@@ -68,10 +75,11 @@ export const shared = {
   /** Heights of the ground around, and the metres east and north where that picture starts. */
   ground: undefined as Texture | undefined,
   groundAt: new Cartesian3(),
-  /** Signs, plates and leaves; shops from the inside; fronts of buildings; and plain noise. See pictures.ts. */
+  /** Signs, plates and leaves; shops from the inside; fronts of buildings; drinks machines; and plain noise. See pictures.ts. */
   signs: undefined as Texture | undefined,
   inside: undefined as Texture | undefined,
   fronts: undefined as Texture | undefined,
+  counter: undefined as Texture | undefined,
   grain: undefined as Texture | undefined,
   /** Lamplight on the streets around, seen from above; where it starts and 1 / its size. */
   lamps: undefined as Texture | undefined,
@@ -79,6 +87,8 @@ export const shared = {
   /** Beams of cars, their red lamps, and the shade below things that move, seen from above. See beams.ts. */
   beams: undefined as Texture | undefined,
   beamsAt: new Cartesian3(),
+  /** Everything that moves, as the sun sees it. See shadow-maps.ts. */
+  moving: undefined as Texture | undefined,
   /** Where all cars and people are and what they do, as numbers. See movers.ts. */
   cars: undefined as Texture | undefined,
   people: undefined as Texture | undefined,
@@ -86,12 +96,16 @@ export const shared = {
   carSkin: undefined as Texture | undefined,
   carMarks: undefined as Texture | undefined,
   peopleSkin: undefined as Texture | undefined,
+  /** What the phone in the hand shows. */
+  screen: undefined as Texture | undefined,
+  /** The way in which the player's torch shines, as the camera sees it, and how bright it is. */
+  torch: new Cartesian4(0, 0, -1, 0),
 };
 export type Shared = typeof shared;
 
 type Kind = "FLOAT" | "FLOAT_VEC3" | "FLOAT_VEC4" | "SAMPLER_2D";
-/** Pictures that hold exact numbers, which phones would round otherwise. */
-const EXACT: (keyof Shared)[] = ["cars", "people"];
+/** Pictures that hold exact numbers, which phones would round otherwise. The one with shadows can only be compared with. */
+const EXACT: { [name in keyof Shared]?: string } = { moving: "highp sampler2DShadow", cars: "highp sampler2D", people: "highp sampler2D" };
 const NAMES: Record<keyof Shared, Kind> = {
   sun: "FLOAT_VEC3",
   sky: "FLOAT_VEC3",
@@ -100,6 +114,7 @@ const NAMES: Record<keyof Shared, Kind> = {
   horizon: "FLOAT_VEC3",
   glow: "FLOAT_VEC3",
   store: "FLOAT",
+  fine: "FLOAT",
   moon: "FLOAT_VEC4",
   night: "FLOAT",
   stars: "FLOAT",
@@ -119,7 +134,10 @@ const NAMES: Record<keyof Shared, Kind> = {
   wind: "FLOAT",
   season: "FLOAT_VEC3",
   flowers: "FLOAT_VEC3",
+  cold: "FLOAT",
   lights: "FLOAT_VEC3",
+  lens: "FLOAT",
+  breath: "FLOAT",
   flash: "FLOAT",
   bolt: "FLOAT",
   east: "FLOAT_VEC3",
@@ -131,16 +149,20 @@ const NAMES: Record<keyof Shared, Kind> = {
   signs: "SAMPLER_2D",
   inside: "SAMPLER_2D",
   fronts: "SAMPLER_2D",
+  counter: "SAMPLER_2D",
   grain: "SAMPLER_2D",
   lamps: "SAMPLER_2D",
   lampsAt: "FLOAT_VEC3",
   beams: "SAMPLER_2D",
   beamsAt: "FLOAT_VEC3",
+  moving: "SAMPLER_2D",
   cars: "SAMPLER_2D",
   people: "SAMPLER_2D",
   carSkin: "SAMPLER_2D",
   carMarks: "SAMPLER_2D",
   peopleSkin: "SAMPLER_2D",
+  screen: "SAMPLER_2D",
+  torch: "FLOAT_VEC4",
 };
 
 /** A list of numbers in fours, such as where all the cars are. */
@@ -151,13 +173,13 @@ export function shareList(name: string, values: Cartesian4[]): void {
 /** Makes `shared.sun` known to the shaders as `czm_xSun`, and so on. Needed before the first shader. */
 export function shareValues(): void {
   for (const [name, kind] of Object.entries(NAMES) as [keyof Shared, Kind][])
-    add(`czm_x${name[0].toUpperCase()}${name.slice(1)}`, kind, (state) => shared[name] ?? state.frameState.context.defaultTexture, 1, EXACT.includes(name));
+    add(`czm_x${name[0].toUpperCase()}${name.slice(1)}`, kind, (state) => shared[name] ?? state.frameState.context.defaultTexture, 1, EXACT[name]);
 }
 
-function add(name: string, kind: Kind, getValue: (state: { frameState: { context: { defaultTexture: Texture } } }) => unknown, size = 1, exact = false): void {
+function add(name: string, kind: Kind, getValue: (state: { frameState: { context: { defaultTexture: Texture } } }) => unknown, size = 1, exact?: string): void {
   const Automatic = AutomaticUniforms.czm_viewport.constructor;
   const uniform = new Automatic({ size, datatype: WebGLConstants[kind], getValue });
   AutomaticUniforms[name] = uniform;
   const text = uniform.getDeclaration(name);
-  ShaderSource._czmBuiltinsAndUniforms[name] = exact ? text.replace("sampler2D", "highp sampler2D") : text;
+  ShaderSource._czmBuiltinsAndUniforms[name] = exact ? text.replace("sampler2D", exact) : text;
 }

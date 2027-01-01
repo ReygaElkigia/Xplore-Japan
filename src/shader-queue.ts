@@ -1,4 +1,5 @@
 import type { DrawCommand, Scene, ShaderProgram } from "cesium";
+import { drawn } from "./shadow-maps";
 
 interface Work {
   program: WebGLProgram;
@@ -31,7 +32,7 @@ export class ShaderQueue {
     this.done = parallel.COMPLETION_STATUS_KHR;
     const draw = context.draw;
     context.draw = (command: DrawCommand, pass?: object, program = command.shaderProgram, uniforms?: object) => {
-      if (program._program || !this.mayWait(program, command, pass) || this.ready(program)) draw.call(context, command, pass, program, uniforms);
+      if (program._program || !this.mayWait(program, command) || this.ready(program)) draw.call(context, command, pass, program, uniforms);
     };
     const engine = scene._computeEngine;
     const { execute } = engine;
@@ -43,18 +44,16 @@ export class ShaderQueue {
         this.once = false;
       }
     };
-    this.isShadow = (pass) => scene.shadowMap._passes.some(({ passState }) => passState === pass);
   }
-  private readonly isShadow: (pass?: object) => boolean = () => false;
 
   /**
    * Shaders with our own light in them are the slow ones. They, and the shadows, may come a moment later,
    * as they are drawn again in the next frame. Not the ground nearby, where one would look through a hole, and
    * not a view that looks for what is in the way of the player.
    */
-  private mayWait({ _fragmentShaderText: text }: ShaderProgram, { owner }: DrawCommand, pass?: object): boolean {
+  private mayWait({ _fragmentShaderText: text }: ShaderProgram, { owner }: DrawCommand): boolean {
     if (this.once || text.includes("czm_non_pick_main")) return false;
-    if (this.unseen || this.isShadow(pass)) return true;
+    if (this.unseen || drawn.map !== undefined) return true;
     return text.includes("skyShare") && (!text.includes("walkedGround") || (owner?._distance ?? 0) > FAR);
   }
 

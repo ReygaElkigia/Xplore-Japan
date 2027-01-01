@@ -42,6 +42,10 @@
       <div id="corner">
         <p id="clock"></p>
         <p id="fps" hidden></p>
+        <button type="button" id="open-bag" class="icon" aria-label="Backpack" title="Backpack (B)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6V5a3.5 3.5 0 0 1 7 0v1M5 21v-9a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v9zM8.5 21v-5.5h7V21M9.5 11h5" /></svg>
+          <kbd>B</kbd>
+        </button>
         <button type="button" class="icon open-map" aria-label="Map" title="Map (M)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.2 9 4l6 2.2L21 4v13.8L15 20l-6-2.2L3 20zM9 4v13.8M15 6.2V20" /></svg>
           <kbd>M</kbd>
@@ -54,9 +58,22 @@
       <p id="notice" role="status" hidden></p>
       <p id="keys">
         <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk
-        <kbd>Shift</kbd> run <kbd>Space</kbd> jump <kbd>M</kbd> map
+        <kbd>Shift</kbd> run <kbd>Space</kbd> jump <kbd>B</kbd> backpack <kbd>M</kbd> map
       </p>
-      <p id="hint" role="status" hidden></p>
+      <div id="finder" aria-hidden="true" hidden><div id="finder-frame"><span id="finder-zoom"></span></div><div id="finder-blink"></div></div>
+      <div id="messages">
+        <p id="speech" role="status" hidden><span lang="ja"></span><small></small></p>
+        <p id="hint" role="status" hidden></p>
+        <button type="button" id="prompt" hidden><kbd>F</kbd><span></span></button>
+      </div>
+      <div id="hand" hidden>
+        <strong id="hand-name"></strong>
+        <button type="button" id="hand-use"><span></span><kbd>Click</kbd></button>
+        <button type="button" id="hand-away" aria-label="Put away">
+          <span>Put away</span><kbd>X</kbd>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
       <div id="stick" aria-hidden="true"><span></span></div>
     </div>
 
@@ -83,6 +100,74 @@
         <button type="button" class="open-controls"><span>Controls</span><span lang="ja" aria-hidden="true">操作方法</span></button>
         <button type="button" id="leave"><span>Main menu</span><span lang="ja" aria-hidden="true">メインメニュー</span></button>
       </nav>
+    </dialog>
+
+    <dialog id="bag" class="window wide" aria-labelledby="bag-title">
+      <form method="dialog">
+        <header>
+          <h2 id="bag-title">Backpack <span lang="ja" aria-hidden="true">リュック</span></h2>
+          <p class="purse"><span class="visually-hidden">In your purse:</span> <b id="purse"></b></p>
+        </header>
+        <div class="choices thirds" role="group" aria-label="Pockets">
+          <label><input type="radio" name="pocket" value="things" checked /><span>Things</span></label>
+          <label><input type="radio" name="pocket" value="stamps" /><span>Stamp book</span></label>
+          <label><input type="radio" name="pocket" value="photos" /><span>Photos</span></label>
+        </div>
+        <section id="things">
+          <div class="cards" id="tools"></div>
+          <h3>Food and drinks</h3>
+          <div class="cards" id="food"></div>
+          <p id="food-empty">Nothing yet. Buy drinks from the machines on the street, and snacks from shops.</p>
+          <p id="empties"></p>
+        </section>
+        <section id="stamps" hidden>
+          <p id="stamps-note"></p>
+          <div id="stamp-slots"></div>
+          <div id="stamp-info" role="status"><div id="stamp-large" hidden></div><p id="stamp-text"></p><button type="button" id="stamp-go" class="button white">Travel there</button></div>
+        </section>
+        <section id="photos" hidden>
+          <p id="photos-note"></p>
+          <div id="photo-list"></div>
+          <div id="photo" hidden>
+            <img id="photo-large" alt="" />
+            <p id="photo-about"></p>
+            <div class="actions">
+              <button type="button" id="photo-back" class="button white">All photos</button>
+              <button type="button" id="photo-delete" class="button white">Delete</button>
+              <a id="photo-save" class="button">Save</a>
+            </div>
+          </div>
+        </section>
+        <div class="actions"><button class="button">Done</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="shop" class="window wide" aria-labelledby="shop-title">
+      <form method="dialog">
+        <header>
+          <h2 id="shop-title"><span id="shop-name"></span> <span id="shop-ja" lang="ja" aria-hidden="true"></span></h2>
+          <p class="purse"><span class="visually-hidden">In your purse:</span> <b id="shop-purse"></b></p>
+        </header>
+        <div class="cards" id="goods"></div>
+        <p id="shop-note">Your purse is filled up again on your next trip.</p>
+        <div class="actions"><button class="button white">Leave</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="fortune" class="window" aria-labelledby="fortune-en">
+      <form method="dialog">
+        <div id="slip">
+          <p id="fortune-number" lang="ja" aria-hidden="true"></p>
+          <p id="fortune-ja" lang="ja" aria-hidden="true"></p>
+          <h2 id="fortune-en"></h2>
+          <p id="fortune-verse"></p>
+          <dl id="fortune-lines"></dl>
+        </div>
+        <div class="actions">
+          <button type="button" id="fortune-again" class="button white"></button>
+          <button id="fortune-leave" class="button"></button>
+        </div>
+      </form>
     </dialog>
 
     <dialog id="map" aria-labelledby="map-title">
@@ -163,6 +248,10 @@
             <label><span>Season</span><select name="season"><option value="auto">Like in Japan now</option><option value="spring">Spring</option><option value="summer">Summer</option><option value="autumn">Autumn</option><option value="winter">Winter</option></select></label>
           </div>
         </fieldset>
+        <fieldset class="rows">
+          <legend>Sound</legend>
+          <label><span>Volume</span><input type="range" name="volume" min="0" max="100" step="5" /><output></output></label>
+        </fieldset>
         <fieldset>
           <legend>Looking around</legend>
           <div class="choices halves mouse-only">
@@ -190,7 +279,7 @@
           <label><span>Street objects</span><input type="range" name="street" min="0" max="300" step="20" /><output></output></label>
           <label><span>Cars</span><input type="range" name="cars" min="0" max="80" step="2" /><output></output></label>
           <label><span>People</span><input type="range" name="people" min="0" max="400" step="10" /><output></output></label>
-          <label><span>Shadows</span><select name="shadows"><option value="off">Off</option><option value="soft">Normal</option><option value="sharp">Sharp</option></select></label>
+          <label><span>Shadows</span><select name="shadows"><option value="off">Off</option><option value="simple">Simple</option><option value="soft">Normal</option><option value="sharp">Sharp</option></select></label>
           <label><span>Shading in corners</span><select name="corners"><option value="0">Off</option><option value="10">Normal</option><option value="16">Fine</option></select></label>
           <label><span>Reflections</span><select name="mirrors"><option value="0">Off</option><option value="12">Normal</option><option value="20">Sharp</option></select></label>
           <label><span>Smooth edges</span><select name="samples"><option value="1">Off</option><option value="2">2x</option><option value="4">4x</option></select></label>
@@ -202,7 +291,6 @@
       </form>
     </dialog>
 
-
     <dialog id="controls" class="window" aria-labelledby="controls-title">
       <form method="dialog">
         <h2 id="controls-title">Controls</h2>
@@ -211,6 +299,10 @@
           <tr><th scope="row">Look</th><td>Mouse, or <kbd>Q</kbd><kbd>E</kbd></td></tr>
           <tr><th scope="row">Run</th><td>Hold <kbd>Shift</kbd></td></tr>
           <tr><th scope="row">Jump</th><td><kbd>Space</kbd></td></tr>
+          <tr><th scope="row">Backpack</th><td><kbd>B</kbd>, or <kbd>1</kbd> to <kbd>4</kbd> for umbrella, camera, torch and phone</td></tr>
+          <tr><th scope="row">Use what you hold</th><td>Click, and <kbd>X</kbd> to put it away</td></tr>
+          <tr><th scope="row">Zoom the camera</th><td>Mouse wheel</td></tr>
+          <tr><th scope="row">Use what is near</th><td><kbd>F</kbd></td></tr>
           <tr><th scope="row">Map</th><td><kbd>M</kbd></td></tr>
           <tr><th scope="row">Menu</th><td><kbd>Esc</kbd></td></tr>
         </table>
@@ -218,7 +310,9 @@
           <tr><th scope="row">Walk</th><td>Push the stick at the lower left</td></tr>
           <tr><th scope="row">Run</th><td>Push it to the edge</td></tr>
           <tr><th scope="row">Look</th><td>Drag anywhere else</td></tr>
-          <tr><th scope="row">Map and menu</th><td>The buttons at the top</td></tr>
+          <tr><th scope="row">Backpack, map, menu</th><td>The buttons at the top</td></tr>
+          <tr><th scope="row">Use things</th><td>Tap the buttons that show up above the stick or at the lower right</td></tr>
+          <tr><th scope="row">Zoom the camera</th><td>Two fingers</td></tr>
         </table>
         <div class="actions"><button class="button">Done</button></div>
       </form>

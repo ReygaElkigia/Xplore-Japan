@@ -1,3 +1,5 @@
+import { Use } from "./handles";
+import { COUNTER } from "./counter";
 import { type Mesh, type P2, type P3, type Paint, type Region, Stuff } from "./mesh";
 import { SIGNS } from "./street-sheet";
 
@@ -177,6 +179,7 @@ export function busShelter(m: Mesh, r: Random): void {
 
 /** A bench with wooden slats on legs of cast iron. One sits on it looking towards y < 0. */
 export function bench(m: Mesh, wide: number): void {
+  m.handle(Use.bench, 0, -0.02);
   const [wood, iron] = [paint(Stuff.Boards, 156, 108, 70), paint(Stuff.Steel, 48, 54, 52)];
   for (const x of [0.18 - wide / 2, wide / 2 - 0.18]) {
     m.box(iron, x - 0.03, -0.23, 0, x + 0.03, -0.17, 0.4);
@@ -321,17 +324,17 @@ export function coneBar(m: Mesh, length: number): void {
 
 /** For cans and bottles, always next to the drinks machines. */
 export function recycleBin(m: Mesh): void {
+  m.handle(Use.bin, 0, -0.25);
   m.box(paint(Stuff.Plain, 196, 200, 204), -0.24, -0.24, 0, 0.24, 0.14, 0.92);
   m.box(paint(Stuff.Plain, 42, 96, 158), -0.25, -0.25, 0.92, 0.25, 0.15, 1.02);
   for (const x of [-0.11, 0.11]) disc(m, BLACK, x, -0.246, 0.79, 0.062, 10);
-  m.wall(paint(Stuff.Plain, 42, 96, 158), [-0.2, -0.244], [0.2, -0.244], 0.34, 0.6);
+  m.wall(paint(Stuff.Counter, 255, 255, 255), [-0.2, -0.244], [0.2, -0.244], 0.36, 0.62, COUNTER.bin);
 }
 
-/** Crates, boxes and racks with goods outside a shop. */
-export function goods(m: Mesh, r: Random): void {
+/** Goods outside a shop, on a sloping stand or in crates above each other. */
+export function goods(m: Mesh, r: Random, stand = r() < 0.5): void {
   const crate = pick([paint(Stuff.Plain, 196, 158, 40), paint(Stuff.Plain, 60, 98, 160), paint(Stuff.Boards, 172, 136, 92), paint(Stuff.Plain, 188, 52, 44)], r);
-  if (r() < 0.5) {
-    // A sloping stand.
+  if (stand) {
     for (let i = 0; i < 3; i++) {
       const [y, z] = [-0.62 + i * 0.3, 0.42 + i * 0.2];
       m.box(crate, -0.75, y, z - 0.12, 0.75, y + 0.3, z, true);

@@ -215,7 +215,7 @@ vec3 cabin(vec3 from, vec3 eye, int slot, vec3 wayEC, vec2 spot) {
 vec3 car(FragmentInput fsInput, vec3 toEye, vec3 nEC, inout float gloss) {
   float stuff = floor(fsInput.attributes.texCoord_1.x + 0.5);
   vec2 uv = fsInput.attributes.texCoord_0;
-  vec2 dx = dFdx(uv), dy = dFdy(uv);
+  vec2 dx = dFdx(uv) * czm_xFine, dy = dFdy(uv) * czm_xFine;
   vec3 paint = pow(fsInput.attributes.color_0.rgb, vec3(2.2));
   int slot = int(v_state.x + 0.5);
   int lamps = int(v_state.y + 0.5);

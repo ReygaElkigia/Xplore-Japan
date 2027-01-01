@@ -1,4 +1,5 @@
 import { Cartographic, type CesiumTerrainProvider, HeightmapTerrainData, Math as CesiumMath, sampleTerrainMostDetailed } from "cesium";
+import type { Front } from "./bays";
 import type { Walls } from "./footprints";
 import type { LandReply, LandRequest } from "./land.worker";
 import type { Net } from "./net";
@@ -38,10 +39,35 @@ Object.defineProperty(HeightmapTerrainData.prototype, "_skirtHeight", {
   get(this: { hem?: number }) {
     return this.hem;
   },
-  set(this: { hem?: number }, high?: number) {
-    this.hem = high && high < 0.4 ? 0.01 : high;
+  set(this: HeightmapTerrainData & { hem?: number }, high?: number) {
+    // Cesium takes tiles with fewer points for coarser ones.
+    const long = high && (high * this._width) / SIZE;
+    this.hem = long && long < 0.4 ? 0.01 : long;
   },
 });
+
+/** The heights of the tiles that are made here, from the north-west. */
+const exact = new WeakMap<HeightmapTerrainData, Float32Array>();
+const heightmap = (buffer: Float32Array, size: number, childTileMask: number, createdByUpsampling = false): HeightmapTerrainData => {
+  const data = new HeightmapTerrainData({ buffer, width: size, height: size, childTileMask, createdByUpsampling });
+  exact.set(data, buffer);
+  return data;
+};
+
+/**
+ * The finest tiles are cut out of the ones above them. Cesium gives each of them as many points as those have, and the
+ * chip went through eight thousand triangles for a piece of ground of nineteen metres, all of them flat parts of the
+ * same few. Here a tile takes over just the points that are there.
+ */
+const { upsample } = HeightmapTerrainData.prototype;
+HeightmapTerrainData.prototype.upsample = function (scheme, x, y, level, toX, toY, toLevel) {
+  const heights = exact.get(this);
+  const half = (this._width - 1) / 2;
+  if (!heights || half % 2 || toLevel !== level + 1) return upsample.call(this, scheme, x, y, level, toX, toY, toLevel);
+  const [left, top] = [(toX - 2 * x) * half, (toY - 2 * y) * half];
+  const part = new Float32Array((half + 1) ** 2).map((_, i) => heights[(top + Math.floor(i / (half + 1))) * this._width + left + (i % (half + 1))]);
+  return Promise.resolve(heightmap(part, half + 1, 0, true));
+};
 
 /** The ground with level roads, see relief.ts. */
 export class Land {
@@ -72,7 +98,7 @@ export class Land {
       if (this.waiting.size > 24) return undefined; // Cesium asks again later.
       return this.ask({ what: "tile", x, y, level, size: SIZE }).then((buffer) => {
         if (!buffer) throw new Error("No terrain here");
-        return new HeightmapTerrainData({ buffer, width: SIZE, height: SIZE, childTileMask: level < FINEST ? 15 : 0 });
+        return heightmap(buffer, SIZE, level < FINEST ? 15 : 0);
       });
     };
   }
@@ -88,9 +114,9 @@ export class Land {
     return (reply.result ?? null) as T | null;
   }
 
-  /** Makes what stands along the streets of one square, see street-plan.ts. For `walls`, see `CityStreamer.wallsAround`. */
-  furnish(x: number, y: number, style: StreetStyle, walls?: Walls): Promise<Furnished | null> {
-    return this.ask<Furnished>({ what: "street", x, y, style, walls });
+  /** Makes what stands along the streets of one square, see street-plan.ts. For `walls`, see `CityStreamer.wallsAround`, and for `fronts`, `fitter.fronts`. */
+  furnish(x: number, y: number, style: StreetStyle, walls?: Walls, fronts?: Front[]): Promise<Furnished | null> {
+    return this.ask<Furnished>({ what: "street", x, y, style, walls, fronts });
   }
 
   /** Makes the roads and pavements of one square, see road-plan.ts. */

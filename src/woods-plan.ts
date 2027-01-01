@@ -3,12 +3,12 @@ import { lightsAt } from "./climate";
 import { type Crown, crownsOn } from "./crowns";
 import { Footprints, MARGIN } from "./footprints";
 import { kiosksNear } from "./kiosks";
-import { castleAt, crowdOn, GSI, isUnpaved, latOf, lonOf, MAP, mapTile, metresPerDegree, onLot, pavementOf, type Point, raisedAt, remember, xOf, yOf } from "./map-data";
+import { castleAt, crowdOn, GSI, isUnpaved, latOf, lonOf, MAP, mapTile, metresPerDegree, onLot, PARTS, pavementOf, type Point, raisedAt, remember, xOf, yOf } from "./map-data";
 import { Mesh, type P2, type Parted } from "./mesh";
 import { bush, tree, type Tree, TREES } from "./plants";
 import { groundAt } from "./relief";
 import { inside, nearestOn } from "./shapes";
-import { type Furnished, PARTS } from "./street-plan";
+import type { Furnished } from "./street-plan";
 import { isDeep, LEDGE, SLOPE, watersOf } from "./waters";
 
 /**
@@ -177,7 +177,7 @@ export async function grow({ x, y }: Square, far: boolean, walls?: Float32Array)
         else tree(m, name, r, { size: Math.min(2.1, Math.max(0.75, wide / TREES[name].wide)), room, far, lit });
       }),
     );
-    solids.push(...at, name === "bush" ? wide * 0.5 : 0.3);
+    solids.push(...at, name === "bush" ? wide * 0.5 : 0.3, 0);
   }
   return m.triangles ? { model: m.toParts(GROUP), lon, lat, height, solids } : null;
 }

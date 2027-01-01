@@ -1,5 +1,6 @@
 import "@fontsource-variable/overpass";
 import "./style.css";
+import { Hands } from "./hands";
 import { TravelMap } from "./map";
 import { type Place, PLACES } from "./places";
 import { detectDevice, SettingsMenu } from "./settings";
@@ -53,6 +54,7 @@ async function start(): Promise<void> {
   let coming: Destination | undefined;
   let since = 0;
   let stage: Stage | undefined;
+  let hands: Hands | undefined;
 
   const setMode = (to: "title" | "travel" | "walk") => {
     body.dataset.mode = to;
@@ -102,6 +104,7 @@ async function start(): Promise<void> {
   }
 
   const travel = (to: Destination) => {
+    hands?.rest();
     setMode("travel");
     pauseMenu.close();
     map.close();
@@ -137,6 +140,7 @@ async function start(): Promise<void> {
     setMode("walk");
     stage.doing = "walk";
     if (fresh) {
+      hands?.arrive();
       const { place, lon, lat } = next;
       $("place-name").textContent = place?.name ?? "Your own route";
       $("place-ja").textContent = place?.ja ?? "";
@@ -198,6 +202,7 @@ async function start(): Promise<void> {
   $("leave").onclick = () => {
     next = here();
     $("play-where").textContent = nameOf(next);
+    hands?.rest();
     showTitle();
     pauseMenu.close();
   };
@@ -218,6 +223,7 @@ async function start(): Promise<void> {
     goOn();
   };
   map.onTravel = travel;
+  $("open-bag").onclick = () => hands?.openBag();
   each(".open-map", openMap);
   each(".open-settings", () => settings.open());
   each(".open-controls", () => $<HTMLDialogElement>("controls").showModal());
@@ -237,12 +243,16 @@ async function start(): Promise<void> {
     }
     const typing = (e.target as HTMLElement).closest?.("input, select");
     if (e.code === "KeyM" && map.isOpen && !typing) return map.close();
+    if (e.code === "KeyB" && hands?.bagOpen) return hands.closeBag();
     if (mode() === "travel" || document.querySelector("dialog[open]")) return;
     if (e.key === "Escape" && mode() === "walk") {
       // The same key would close the menu again.
       e.preventDefault();
       pause();
     } else if (e.code === "KeyM") openMap();
+    else if (mode() !== "walk") return;
+    else if (e.code === "KeyB") hands?.openBag();
+    else hands?.key(e.code);
   });
 
   // ---- And off it goes
@@ -253,8 +263,9 @@ async function start(): Promise<void> {
   $("play").focus({ preventScroll: true });
   stage = await ready;
   const world = stage;
-  if (import.meta.env.DEV) Object.assign((window as unknown as { xplore: object }).xplore, { go: travel });
   map.hasBuildings = (lon, lat) => world.city.hasBuildings(lon, lat);
+  hands = new Hands(world, { hold, goOn, hint, travel: (place) => travel({ ...place, place }), where: () => nameOf(here()) });
+  if (import.meta.env.DEV) Object.assign((window as unknown as { xplore: object }).xplore, { go: travel, hands });
   world.input.enabled = false;
   world.input.onCapture = (held) => {
     if (held) hint("");
@@ -262,6 +273,7 @@ async function start(): Promise<void> {
     else pause();
   };
   world.onTick = () => {
+    if (mode() === "walk") hands?.update();
     const { now } = world;
     if ($("clock").textContent === now) return;
     $("clock").textContent = now;

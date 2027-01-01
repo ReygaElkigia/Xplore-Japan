@@ -1,11 +1,15 @@
+import { ATTRACTIONS } from "./attractions";
 import { along, avenueOf, freeOf, nearestOther, randomAt, walkOf } from "./avenue";
+import { type Front, spotOn } from "./bays";
 import { lightsAt } from "./climate";
 import { streetAt } from "./decks";
+import { doorsteps } from "./doorsteps";
 import { Footprints, MARGIN } from "./footprints";
+import { type Along, type Circle, dress } from "./frontage";
 import { Houses } from "./houses";
 import { around, entrance, kiosksNear, lift } from "./kiosks";
 import { carsReach } from "./lanes";
-import { castleAt, halfOf, inTemple, isStone, isUnpaved, isWild, latOf, lengthOf, lonOf, MAP, mapTile, metresPerDegree, pavementOf, type Point, raisedAt, signalOf, stoneStreets, stopsOf, xOf, yOf } from "./map-data";
+import { castleAt, halfOf, inTemple, isStone, isUnpaved, isWild, latOf, lengthOf, lonOf, MAP, mapTile, metresPerDegree, PARTS, pavementOf, type Point, raisedAt, signalOf, stoneStreets, stopsOf, xOf, yOf } from "./map-data";
 import { Mesh, type P2, type Parted, SEASONAL } from "./mesh";
 import * as plants from "./plants";
 import { areaOf, inside as within, nearestOn } from "./shapes";
@@ -14,8 +18,6 @@ import * as things from "./street-things";
 import { standingNear } from "./survey";
 import { isDeep, LEDGE, SLOPE, watersOf } from "./waters";
 
-/** Streets are furnished in squares, `PARTS` along each side of a map tile: about 125 metres each. */
-export const PARTS = 4;
 /** Metres that things on a pavement leave for whoever walks there. */
 const WAY = 0.9;
 /** Of two things that would stand in each other, the one with the higher rank stays. */
@@ -33,16 +35,20 @@ export interface Furnished {
   fine?: Parted;
   /** The walls of houses that the 3D data lacks. */
   houses?: Blob;
+  /** Pavement in front of houses that stand in a road, see doorsteps.ts. */
+  steps?: Blob;
   lon: number;
   lat: number;
   /** Height of the ground in the middle, which all heights in the model count from. */
   height: number;
   /** Light that falls on the street, see `Mesh.lamp`. */
   lamps: number[];
-  /** What stands in the way of people: metres from the middle, x and y, and a radius. */
+  /** What stands in the way of people: metres from the middle, x and y, a radius, and for what shops take in at night `Mesh.open`. */
   solids: number[];
   /** Hedges and rails, which nobody walks through: from x and y to x and y, and half as thick as they are. */
   bars: number[];
+  /** What one can use there, see `Mesh.handle`. */
+  handles: number[];
 }
 /** What people have to know about the things in a square. */
 export type Standing = Pick<Furnished, "lon" | "lat" | "solids"> & Partial<Pick<Furnished, "bars">>;
@@ -52,6 +58,15 @@ interface Thing {
   at: P2;
   draw(ground: number): void;
 }
+/** Something up in the air: a line from x and y to x and y, how far others have to stay away from it, and from what height to what height it is. */
+interface Aloft {
+  line: [P2, P2];
+  thick: number;
+  low: number;
+  high: number;
+  /** It makes way for poles. */
+  thing?: Thing;
+}
 /** Something that takes room away from people, at the kerb or by the houses. */
 interface Placed {
   circles: [x: number, y: number, radius: number][];
@@ -59,12 +74,14 @@ interface Placed {
   rank: number;
   /** Trees are made elsewhere, see woods-plan.ts. */
   thing?: Thing;
+  /** See `Mesh.open`. */
+  open?: number;
   /** Poles may stand in a hedge. */
   hedge?: boolean;
 }
 
-/** Everything along the streets of one square as a single model, or null when there is nothing. For `walls`, see `CityStreamer.wallsAround`. */
-export async function furnish(px: number, py: number, style: StreetStyle, walls?: Float32Array): Promise<Furnished | null> {
+/** Everything along the streets of one square as a single model, or null when there is nothing. For `walls`, see `CityStreamer.wallsAround`, and for `known`, `fitter.fronts`. */
+export async function furnish(px: number, py: number, style: StreetStyle, walls?: Float32Array, known: Front[] = []): Promise<Furnished | null> {
   const [tx, ty] = [Math.floor(px / PARTS), Math.floor(py / PARTS)];
   const tile = await mapTile(MAP, tx, ty);
   const { roads, buildings, junctions } = tile;
@@ -81,25 +98,33 @@ export async function furnish(px: number, py: number, style: StreetStyle, walls?
   const list: Thing[] = [];
   const placed: Placed[] = [];
   const bars: number[] = [];
+  const aloft: Aloft[] = [];
   const terraced = roads.some(({ raised }) => raised);
   const { kiosks, taken } = await kiosksNear(tx, ty, lon, lat);
-  type Circle = [radius: number, x?: number, y?: number];
-  /** `solid` is how much room something takes away from people: circles, each with a radius and its middle. Says whether it stands. */
-  const stand = (at: P2, turn: number, draw: () => void, solid: Circle[], free: (at: P2, room?: number) => boolean, row: Placed["row"], rank: number): boolean => {
+  /** `solid` is how much room something takes away from people, and `level` where the ground under it is measured. Gives what stands there then. */
+  const stand = (at: P2, turn: number, draw: () => void, solid: Circle[], free: (at: P2, room?: number) => boolean, row: Placed["row"], rank: number, level = at, open = 0): Thing | undefined => {
     const [c, s] = [Math.cos(turn), Math.sin(turn)];
     const circles = solid.map(([radius, x = 0, y = 0]): Placed["circles"][number] => [at[0] + c * x - s * y, at[1] + s * x + c * y, radius]);
-    if (!free(at) || circles.some(([x, y, radius]) => !free([x, y], radius))) return false;
+    if (!free(at) || circles.some(([x, y, radius]) => !free([x, y], radius))) return;
     const there = placed.filter((other) => other.circles.some(([x, y, room]) => circles.some(([u, v, radius]) => !(other.hedge && radius <= 0.2) && Math.hypot(x - u, y - v) < room + radius - 0.02)));
-    if (rank < RANK.fixed && there.some((other) => other.rank >= rank)) return false;
+    if (rank < RANK.fixed && there.some((other) => other.rank >= rank)) return;
     for (const other of there) {
       placed.splice(placed.indexOf(other), 1);
       if (other.thing) other.thing.draw = () => {};
     }
+    if (rank >= RANK.pole) for (const { line, thing } of aloft) if (thing && nearestOn(line, ...at).far < 0.4) thing.draw = () => {};
     const up = terraced ? raisedAt([xOf(lon + at[0] / perLon), yOf(lat + at[1] / perLat)]) : 0;
-    const thing: Thing = { at, draw: (z) => m.at(at[0], at[1], z + up, turn, () => f.at(at[0], at[1], z + up, turn, draw)) };
+    const thing: Thing = {
+      at: level,
+      draw(z) {
+        m.open = f.open = open;
+        m.at(at[0], at[1], z + up, turn, () => f.at(at[0], at[1], z + up, turn, draw));
+        m.open = f.open = 0;
+      },
+    };
     list.push(thing);
-    if (circles.length) placed.push({ circles, row, rank, thing });
-    return true;
+    if (circles.length) placed.push({ circles, row, rank, thing, open });
+    return thing;
   };
   /** Whether a house, or the way down to a subway, takes the room at a spot. */
   const blocked = (at: P2, room = 0.4) => taken(at, room) || !!real?.blocks(...at, room);
@@ -140,7 +165,7 @@ export async function furnish(px: number, py: number, style: StreetStyle, walls?
   const place = (rank: number, at: P2, turn: number, draw: () => void, ...solid: Circle[]): boolean => {
     const spot = inside(at) ? roomFor(at, turn, solid) : undefined;
     // The wires hang where they do.
-    return !!spot && stand(spot, turn, draw, solid, (p, room) => !taken(p, room) && (!room || rank === RANK.wires || passable(p, room, "kerb")), "kerb", rank);
+    return !!spot && !!stand(spot, turn, draw, solid, (p, room) => !taken(p, room) && (!room || rank === RANK.wires || passable(p, room, "kerb")), "kerb", rank);
   };
   const put = place.bind(null, RANK.small);
   const BICYCLE: Circle[] = [[0.22, 0.55], [0.24], [0.22, -0.55]];
@@ -224,125 +249,111 @@ export async function furnish(px: number, py: number, style: StreetStyle, walls?
   const large = shapes.filter((s) => s.size > 0).length / Math.max(1, shapes.length);
   // Streets with mostly solid buildings are shopping streets, others are quiet.
   const busy = Math.min(1, Math.max(0, (large - 0.25) / 0.4)) * Math.min(1, style.shops);
-  for (const { ring, size: floors, own } of shapes) {
-    let area = 0;
-    ring.forEach(([x, y], i) => {
-      const [u, v] = ring[(i + 1) % ring.length];
-      area += x * v - u * y;
+  // Those from the city, and those of houses that we built because it lacks them.
+  const lots = shapes.filter(({ ring }) => Math.abs(areaOf(ring)) >= 40).map((shape) => ({ ...shape, ring: areaOf(shape.ring) > 0 ? shape.ring : [...shape.ring].reverse() }));
+  const plans = lots.filter(({ own }) => own).map((lot) => {
+    const { ring, size: floors } = lot;
+    const middle = [0, 1].map((k) => ring.reduce((sum, p) => sum + p[k], 0) / ring.length) as P2;
+    const inOthers = (x: number, y: number) => !!real?.inside(x, y) || lots.some((other) => other !== lot && other.own && within(other.ring, x, y));
+    const plan = houses.plan(ring, floors, style.old, style.shops, m, randomAt(middle[0] + lon * 1000, middle[1] + lat * 1000), inOthers);
+    if (inside(middle)) list.push({ at: middle, draw: plan.build });
+    return plan;
+  });
+  const fronts = [...known, ...plans.flatMap((plan) => plan.fronts)].filter(({ foot: [x, y] }) => {
+    const there = [lon + x / perLon, lat + y / perLat] as const;
+    return !inTemple(...there) && !castleAt(...there);
+  });
+  const spot = (front: Front, s: number, out: number): P2 => {
+    const { at: [x, y], turn } = spotOn(front, s);
+    return [x + Math.sin(turn) * out, y - Math.cos(turn) * out];
+  };
+  const tall = (front: Front, s: number) => front.top - (front.own || !real ? 0 : real.ground(...spot(front, s, 1.5)));
+
+  // ---- Poles on one side of narrow streets, joined by wires. Signs keep away from both.
+  for (const { road, line } of streets) {
+    const { width } = road;
+    if (width >= 9 || road.deck || style.old || stoneStreets(road.points[0]) || isUnpaved(lon, lat)) continue;
+    // They stand beside the drain.
+    const side = (randomAt(road.points[0][0] * 64, road.points[0][1] * 64)() < 0.5 ? -1 : 1) * (width / 2 - (width > 4 ? 0.62 : 0.2));
+    const way = side > 0 ? 0 : Math.PI;
+    const [from, to] = freeOf(road, lengthOf(line));
+    const count = Math.round((to - from) / 28);
+    const spots = (count > 0 ? Array.from({ length: count + 1 }, (_, i) => along(line, from + ((to - from) * i) / count, side)) : []).map((one) => {
+      // A little aside where a house comes too close, together with its wires.
+      const free = real ? real.free(one.at, 0.22, 1.1) : one.at;
+      return { ...one, at: free ?? one.at, stands: !!free };
     });
-    if (Math.abs(area) < 40) continue;
-    // Outwards is to the right when the corners run against the clock.
-    const corners = area > 0 ? ring : [...ring].reverse();
-    const middle = [0, 1].map((k) => corners.reduce((sum, p) => sum + p[k], 0) / corners.length) as P2;
-    if (own && inside(middle)) list.push({ at: middle, draw: (z) => houses.add(corners, floors, style.old, z, m, randomAt(middle[0] + lon * 1000, middle[1] + lat * 1000)) });
-    corners.forEach((a, i) => {
-      const b = corners[(i + 1) % corners.length];
-      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      if (length < 3.2) return;
-      const [ux, uy] = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
-      const [ox, oy] = [uy, -ux];
-      /** The wall that one sees at some spot of this one: metres further out than on the map, and how high it is. */
-      const seen = (s: number) => (own || !real ? { out: 0, top: Infinity } : real.wall(a[0] + ux * s, a[1] + uy * s, ox, oy));
-      const middle: P2 = [a[0] + (ux * length) / 2, a[1] + (uy * length) / 2];
-      if (!inside(middle)) return;
-      const turn = Math.atan2(uy, ux);
-      /** Fixes something to the wall, or puts it in front of that, so many metres along it and away from it. It may reach `high` metres up. */
-      const fix = (s: number, out: number, way: number, draw: () => void, high = 0, ...solid: Circle[]) => {
-        const wall = seen(s);
-        if (!wall || wall.top < high) return;
-        const [u, v] = [a[0] + ux * s + ox * wall.out, a[1] + uy * s + oy * wall.out];
-        // Another house may stand right there.
-        if (real?.inside(u + ox * 0.4, v + oy * 0.4) || real?.inside(u + ox * (out + 0.2), v + oy * (out + 0.2))) return;
-        const at: P2 = [u + ox * out, v + oy * out];
-        if (!solid.some(([radius, x = 0, y = 0]) => driven([at[0] + Math.cos(way) * x - Math.sin(way) * y, at[1] + Math.sin(way) * x + Math.cos(way) * y], radius))) stand(at, way, draw, solid, (p, room) => !taken(p, room) && (!room || passable(p, room, "house")), "house", RANK.small);
-      };
-      const r = randomAt(a[0] + lon * 1000, a[1] + lat * 1000);
-      const front = seen(length / 2);
-      if (!front) return;
-      const street = nearest([middle[0] + ox * (front.out + 0.5), middle[1] + oy * (front.out + 0.5)]);
-      // Pipes and meters are on all walls, those of houses more than others.
-      const wall = randomAt(a[0] - lat * 700, a[1] + lon * 700);
-      const house = floors === 0;
-      if (street.away < 14 && street.away > -1.5) {
-        if (wall() < 0.55) fix(wall() < 0.5 ? 0.16 : length - 0.16, 0, turn, () => more.downPipe(f, house ? 2.75 : 3.7, style.old || wall() < 0.4), house ? 2.6 : 3.5);
-        if (wall() < (house ? 0.3 : busy < 0.3 ? 0.1 : 0)) fix(length * (0.15 + wall() * 0.1), 0, turn, () => more.meters(f, wall), 2);
-        if (wall() < 0.09) fix(length * 0.5 + 0.8, 0, turn, () => more.addressPlate(f, 2.1), 2.4);
+    spots.forEach((one, i) => {
+      const other = spots[i + 1];
+      const poles = randomAt(one.at[0] + 7, one.at[1]);
+      if (one.stands && nearestOther(streets, road, one.at) > 0.3) {
+        aloft.push({ line: [one.at, one.at], thick: 0.4, low: 0, high: 11 });
+        if (inside(one.at)) {
+          place(RANK.wires, one.at, one.turn + way, () => things.utilityPole(m, f, poles), [0.2]);
+          // Lines to the houses around.
+          const ends = fronts.filter((front) => front.to - front.from > 2 && tall(front, (front.from + front.to) / 2) > 5.2).map((front) => spot(front, (front.from + front.to) / 2, 0));
+          const walls = ends.map((p) => ({ p, d: Math.hypot(p[0] - one.at[0], p[1] - one.at[1]) })).filter(({ d }) => d > 2.5 && d < 13).sort((x, y) => x.d - y.d);
+          for (const { p } of walls.filter((_, k) => k % 3 === 0).slice(0, 3)) {
+            const foot: { z?: number } = {};
+            list.push({ at: p, draw: (z) => (foot.z = z) });
+            list.push({ at: one.at, draw: (z) => things.dropWire(f, [...one.at, z + 7.7], [...p, foot.z! + 4.4 + poles() * 0.6]) });
+          }
+        }
       }
-      if (street.away > 4 || street.away < -2.5) {
-        // Side walls and backyards.
-        if (street.away < 1) return;
-        // Not where there may be a shop.
-        if (!style.old && busy < 0.5 && r() < 0.4) fix(length * 0.4, 0, turn, () => things.coolingUnit(m, f, r), 2, [0.3, -0.15, -0.2], [0.3, 0.15, -0.2]);
-        else if (!house && busy > 0.3 && street.away < 12 && r() < 0.35) fix(length * 0.6, 0, turn, () => more.kitchenDuct(m, 7.5), 7.3);
-        return;
-      }
-      const room = street.away;
-      // What people leave in front of their houses.
-      if (house && room > -0.15 && length > 3.6) {
-        if (wall() < (style.old ? 0.5 : 0.4)) fix(length * (0.55 + wall() * 0.2), 0, turn, () => plants.pots(f, wall, 2 + Math.floor(wall() * 4)), 0, [0.28, 0.2, -0.2], [0.28, 0.8, -0.2]);
-        else if (wall() < 0.3) fix(length * 0.3, 0.42, turn + (wall() < 0.5 ? 0 : Math.PI), () => more.bicycle(f, wall), 0, ...BICYCLE);
-        if (wall() < 0.25) fix(length * 0.5, 0, turn, () => more.wallLamp(m, 2.15), 2.4);
-      }
-      if (!style.shops) return;
-      // The light from the shop windows on the pavement.
-      if (r() < (style.old ? 0.6 : 0.25 + 0.7 * busy)) {
-        const count = Math.max(1, Math.round(length / 4.6));
-        for (let k = 0; k < count; k++) fix(((k + 0.5) * length) / count, 1.1, turn, () => m.lamp(0, 0, style.old || r() < 0.55 ? things.LIGHT.warm : things.LIGHT.white, 6.5, 0.4));
-      }
-      if (style.old) {
-        if (length > 3.6 && r() < 0.8) fix(length / 2, 0.02, turn, () => things.eaves(m, length + 0.2, 3.98, 0.95), 3.7);
-        if (r() < 0.5) for (const s of length > 7 ? [1, length - 1] : [1]) fix(s, 0, turn, () => things.redLantern(m, 2.35, r() < 0.5), 2.7);
-        if (r() < 0.25) fix(length * 0.3, 0, turn, () => things.hangingSign(m, 4.4, 0.6, 1.9, 24 + Math.floor(r() * 8)), 6);
-        if (r() < 0.2 && room > 0.2) fix(length * 0.7, 0.6, turn, () => things.banner(m, 24 + Math.floor(r() * 8)), 0, [0.2]);
-        if (r() < 0.05) fix(length * 0.6, 0.42, turn, () => things.vendingMachine(m, r), 0, [0.45]);
-        return;
-      }
-      const shops = Math.min(0.97, (0.12 + 0.75 * busy) * style.shops);
-      const sign = () => Math.floor(r() * 24);
-      if (floors > 0 && r() < shops) {
-        const [z, tall] = [4.3 + r() * 0.8, 3 + r() * 1.8];
-        const at = r() < 0.5 ? 0.7 : length - 0.7;
-        const chosen = sign();
-        // On a low building there is less room above the shop.
-        const most = (seen(at)?.top ?? 0) - z;
-        const [high, count] = [Math.min(tall, most), Math.min(3 + Math.floor(r() * 5), Math.floor(most / 0.57))];
-        if (r() < 0.62) high > 2 && fix(at, 0, turn, () => things.hangingSign(m, z, 0.95 + high * 0.05, high, chosen));
-        else if (count > 1) fix(at, 0, turn, () => things.signStack(m, z, count, chosen));
-        if (length > 12 && r() < 0.6) fix(length / 2, 0, turn, () => things.hangingSign(m, 4.5, 0.9, 3.2, (chosen + 7) % 24), 7.6);
-      } else if (floors === 0 && r() < shops * 0.5) fix(0.8, 0, turn, () => things.hangingSign(m, 2.9, 0.55, 1.7, sign()), 4.5);
-      if (floors > 0 && street.width >= 11 && length > 9 && r() < 0.5 * busy) {
-        const wide = Math.min(8, length * 0.6);
-        fix(length * (0.4 + r() * 0.2), 0, turn, () => things.wallBoard(m, 5 + r(), wide, wide / 4, sign()), 6 + wide / 4);
-      }
-      if (length > 4 && r() < 0.22 * shops * 2) fix(length / 2, 0, turn, () => things.awning(m, Math.min(length - 0.8, 6), 2.5, r), 2.7);
-      if (r() < 0.05 + 0.1 * busy) {
-        const count = 1 + Math.floor(r() * 2.6);
-        for (let k = 0; k < count; k++) fix(Math.min(length - 0.7, 1 + k * 1.05), 0.42, turn, () => things.vendingMachine(m, r), 0, [0.45]);
-        if (length > 2.6 + count) fix(1 + count * 1.05 - 0.22, 0.32, turn, () => more.recycleBin(f), 0, [0.3]);
-      }
-      if (floors > 0 && room > 0.1 && r() < 0.3 * shops) fix(length * (0.5 + r() * 0.3), 0.15, turn, () => more.goods(f, r), 0, [0.45, -0.4, -0.3], [0.45, 0.4, -0.3]);
-      if (room > 0.6 && r() < 0.16) {
-        const [count, first] = [1 + Math.floor(r() * 4), length * (0.15 + r() * 0.3)];
-        for (let k = 0; k < count && first + k * 0.7 < length - 0.7; k++) fix(first + k * 0.7, 0.85, turn + 0.95 + (r() - 0.5) * 0.12, () => more.bicycle(f, r), 0, ...BICYCLE);
-      }
-      if (r() < 0.1) fix(length * 0.82, 0, turn, () => more.poster(f, 1.55, Math.floor(r() * 12)), 2);
-      if (r() < 0.3 * shops && room > -0.2) fix(length * 0.35, 0.7, turn + (r() - 0.5) * 0.5, () => things.standingBoard(m, sign()), 0, [0.32]);
-      if (r() < 0.22 * shops && room > -0.2) for (const s of [0.2, 0.8]) fix(length * s, 0.5, turn, () => things.banner(m, sign()), 0, [0.2]);
+      if (!other) return;
+      const across: P2 = [-Math.sin(one.turn + way), Math.cos(one.turn + way)];
+      const beside = ([x, y]: P2, by: number): P2 => [x + across[0] * by, y + across[1] * by];
+      aloft.push({ line: [beside(one.at, -0.25), beside(other.at, -0.25)], thick: 0.3, low: 4.7, high: 8.2 }, { line: [one.at, other.at], thick: 0.85, low: 10, high: 10.8 });
+      if (!inside(one.at)) return;
+      // The wires need the height at both ends.
+      const next: { z?: number } = {};
+      list.push({ at: other.at, draw: (z) => (next.z = z) });
+      list.push({ at: one.at, draw: (z) => things.wires(m, [...one.at, z], [...other.at, next.z!], across) });
     });
   }
+  for (const { circles, rank } of placed) if (rank >= RANK.fixed) for (const [x, y] of circles) aloft.push({ line: [[x, y], [x, y]], thick: 0.5, low: 0, high: 9 });
+  // The large signs that some walls really have.
+  for (const { lon: east, lat: north, axis = 0, buildings } of ATTRACTIONS)
+    for (const one of buildings) {
+      const at: P2 = [(east - lon) * perLon + one.east, (north - lat) * perLat + one.north];
+      if (Math.hypot(...at) > half * 1.42 + 30) continue;
+      const [[left, front, low], [right, , high]] = one.make().bounds;
+      const way = (((one.turn ?? 0) - axis) * Math.PI) / 180;
+      aloft.push({ line: [left, right].map((u): P2 => [at[0] + Math.cos(way) * u, at[1] + Math.sin(way) * u]) as [P2, P2], thick: Math.min(1, -front), low, high });
+    }
+
+  // ---- What hangs on the walls, and stands in front of them
+  const clear: Along["clear"] = (front, s, low, high, wide = 0) => {
+    const { at: [x, y], turn } = spotOn(front, s);
+    const [c, d] = [Math.cos(turn), Math.sin(turn)];
+    let free = 3;
+    for (const { line, thick, ...one } of aloft) {
+      if (one.low > high || one.high < low) continue;
+      // Along the wall and away from it. Of a line, only what lies in front of the thing counts.
+      const [[u, v], [p, q]] = line.map(([a, b]): P2 => [(a - x) * c + (b - y) * d, (a - x) * d - (b - y) * c]);
+      const reach = wide / 2 + thick;
+      if (Math.min(u, p) > reach || Math.max(u, p) < -reach) continue;
+      const cut = (to: number) => (p === u ? v : v + ((q - v) * (Math.min(Math.max(u, p), Math.max(Math.min(u, p), to)) - u)) / (p - u));
+      const near = Math.min(cut(-reach), cut(reach));
+      if (Math.max(cut(-reach), cut(reach)) > -0.3) free = Math.min(free, near - thick);
+    }
+    return free;
+  };
+  const fix: Along["fix"] = (front, s, out, draw, { way = 0, solid = [], level, over, open } = {}) => {
+    const [wall, at] = [spot(front, s, 0), spot(front, s, out)];
+    if (!inside(wall)) return;
+    const turn = spotOn(front, s).turn + way;
+    if (solid.some(([radius, x = 0, y = 0]) => driven([at[0] + Math.cos(turn) * x - Math.sin(turn) * y, at[1] + Math.sin(turn) * x + Math.cos(turn) * y], radius))) return;
+    // In a narrow alley, the wall across from it may be too close.
+    const free = (p: P2, room?: number) => !taken(p, room) && (!room || (!real?.blocks(...p, 0.15) && passable(p, room, "house")));
+    const thing = stand(at, turn, draw, solid, free, "house", RANK.small, level === undefined ? at : spot(front, level, 1.5), open);
+    if (thing && over) aloft.push({ line: [wall, spot(front, s, over[0])], thick: 1.6, low: over[1], high: over[2], thing });
+  };
+  for (const front of fronts) dress(front, { m, f, style, busy, fix, clear, nearest, height: tall, spot });
+  const { carpet, posts } = doorsteps(near, junctions, local, fronts, real, inside);
+  for (const { at, turn } of posts) stand(at, turn, () => more.bollard(f, 1), [[0.12]], (p, room) => !taken(p, room), "house", RANK.small);
 
   // ---- Along the roads
-  /** The middle of each wall that wires may lead to. */
-  const fronts = shapes.flatMap(({ ring, own }) => {
-    const out = areaOf(ring) > 0 ? 1 : -1;
-    return ring.flatMap(([x, y], k): P2[] => {
-      const [u, v] = ring[(k + 1) % ring.length];
-      const long = Math.hypot(u - x, v - y) || 1;
-      const [nx, ny, p] = [((v - y) / long) * out, ((x - u) / long) * out, [(x + u) / 2, (y + v) / 2] as P2];
-      const wall = own || !real ? { out: 0, top: 9 } : real.wall(...p, nx, ny);
-      return wall && wall.top > 4.5 ? [[p[0] + nx * wall.out, p[1] + ny * wall.out]] : [];
-    });
-  });
   const lit = lightsAt(lon, lat);
   const crossings = new Set<string>();
   for (const { road, line } of streets) {
@@ -369,37 +380,6 @@ export async function furnish(px: number, py: number, style: StreetStyle, walls?
       placed.push({ circles: Array.from({ length: Math.ceil(long / 0.5) }, (_, k) => [at[0] + u * (k + 0.5) * 0.5, at[1] + v * (k + 0.5) * 0.5, 0.3]), row: "kerb", rank: RANK.small, hedge: true });
     };
 
-    const poled = width < 9 && !road.deck && !old && !isUnpaved(lon, lat);
-    if (poled) {
-      // Poles on one side, joined by wires. They stand beside the drain.
-      const side = (r() < 0.5 ? -1 : 1) * (width / 2 - (width > 4 ? 0.62 : 0.2));
-      const way = side > 0 ? 0 : Math.PI;
-      const count = Math.round((to - from) / 28);
-      const spots = (count > 0 ? Array.from({ length: count + 1 }, (_, i) => on(from + ((to - from) * i) / count, side)) : []).map((spot) => {
-        // A little aside where a house comes too close, together with its wires.
-        const free = real ? real.free(spot.at, 0.22, 1.1) : spot.at;
-        return { ...spot, at: free ?? spot.at, stands: !!free };
-      });
-      spots.forEach((spot, i) => {
-        const other = spots[i + 1];
-        const poles = randomAt(spot.at[0] + 7, spot.at[1]);
-        if (spot.stands && inside(spot.at) && outside(spot.at, 0.3)) {
-          place(RANK.wires, spot.at, spot.turn + way, () => things.utilityPole(m, f, poles), [0.2]);
-          // Lines to the houses around.
-          const walls = fronts.map((p) => ({ p, d: Math.hypot(p[0] - spot.at[0], p[1] - spot.at[1]) })).filter(({ d }) => d > 2.5 && d < 13).sort((x, y) => x.d - y.d);
-          for (const { p } of walls.filter((_, k) => k % 3 === 0).slice(0, 3)) {
-            const foot: { z?: number } = {};
-            list.push({ at: p, draw: (z) => (foot.z = z) });
-            list.push({ at: spot.at, draw: (z) => things.dropWire(f, [...spot.at, z + 7.7], [...p, foot.z! + 4.9 + poles() * 0.8]) });
-          }
-        }
-        if (!other || !inside(spot.at)) return;
-        // The wires need the height at both ends.
-        const next: { z?: number } = {};
-        list.push({ at: other.at, draw: (z) => (next.z = z) });
-        list.push({ at: spot.at, draw: (z) => things.wires(m, [...spot.at, z], [...other.at, next.z!], [-Math.sin(spot.turn + way), Math.cos(spot.turn + way)]) });
-      });
-    }
     if (pavement >= 1.5)
       for (let s = from + 6, i = 0; s < to; s += width > 18 ? 13 : 17, i++) {
         const side = (i % 2 ? 1 : -1) * (width / 2 - pavement + 0.45);
@@ -581,5 +561,6 @@ export async function furnish(px: number, py: number, style: StreetStyle, walls?
     draw(Number.isNaN(z) ? 0 : z - height);
   });
   if (!m.triangles) return null;
-  return { whole: m.toParts(), fine: f.triangles ? f.toParts() : undefined, houses: houses.toFile(), lon, lat, height, lamps: [...m.lamps, ...f.lamps], solids: placed.flatMap(({ thing, circles }) => (thing ? circles.flat() : [])), bars };
+  const steps = carpet.corners.length ? carpet.toFile(await carpet.fit((at, lies) => streetAt(Float64Array.from(at, (v, i) => (i % 2 ? lat + v / perLat : lon + v / perLon)), (i) => lies[i])), height) : undefined;
+  return { whole: m.toParts(), fine: f.triangles ? f.toParts() : undefined, houses: houses.toFile(), steps, lon, lat, height, lamps: [...m.lamps, ...f.lamps], handles: [...m.handles, ...f.handles], solids: placed.flatMap(({ thing, circles, open = 0 }) => (thing ? circles.flatMap((one) => [...one, open]) : [])), bars };
 }

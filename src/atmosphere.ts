@@ -3,9 +3,13 @@ import { Daylight } from "./daylight";
 import { WALKED } from "./ground-light";
 import { blur, BRIGHT, CORNERS, LOOK, SOFTEN } from "./look";
 import type { Options } from "./settings";
+import type { ShadowMaps } from "./shadow-maps";
 import { GROUND as HEIGHTS, lookFrom } from "./shaders";
 import { shared } from "./shared";
 import { Weather } from "./weather";
+
+const clamp = (v: number, low = 0, high = 1) => Math.min(high, Math.max(low, v));
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /**
  * Light, wetness and grain for the ground up close, finer than the painted tiles. The tiles
@@ -148,6 +152,7 @@ export class Atmosphere {
   constructor(
     private readonly scene: Scene,
     clock: Clock,
+    private readonly maps: ShadowMaps,
   ) {
     this.daylight = new Daylight(scene, clock);
     // Lamps need numbers beyond 1. The glow is dimmer where the graphics chip has none.
@@ -186,6 +191,7 @@ export class Atmosphere {
             range: () => this.range,
             towers: () => (this.towers ? 1 : 0),
             mirrorSteps: () => (shared.wet > 0.02 || this.water ? this.steps : 0),
+            behind: () => scene.backgroundColor,
           },
         }),
       ],
@@ -195,17 +201,6 @@ export class Atmosphere {
     // The look paints its own sky.
     for (const part of [scene.skyBox, scene.skyAtmosphere, scene.sun, scene.moon]) if (part) part.show = false;
     this.ground = new Material({ fabric: { type: "XploreGround", source: GROUND }, translucent: false });
-
-    // Without shadows, everything keeps the shaders it has with them, as new ones take seconds to get ready.
-    const { shadowMap } = scene;
-    const draw = shadowMap.update;
-    shadowMap.update = (state) => {
-      draw.call(shadowMap, state);
-      if (this.sunShadows !== "off" && this.daylight.shadows) return;
-      // The city is not drawn once more for them, and nobody looks for any beyond zero metres.
-      shadowMap._outOfView = true;
-      shadowMap._cascadeSplits[1].w = 0;
-    };
   }
 
   /** Whether there is water nearby that mirrors the city. */
@@ -241,6 +236,7 @@ export class Atmosphere {
     Matrix4.multiplyByPointAsVector(frame, Cartesian3.UNIT_Z, up);
     Cartesian3.clone(at, this.origin);
     this.look.enabled = true;
+    this.maps.enter(at);
     this.shadows = this.sunShadows;
     this.weather.arrive(this.daylight);
     this.update(0);
@@ -254,10 +250,8 @@ export class Atmosphere {
 
   set shadows(kind: Options["shadows"]) {
     this.sunShadows = kind;
-    const { shadowMap } = this.scene;
-    shadowMap.enabled = this.look.enabled || this.coming;
-    const size = { off: 16, soft: 2048, sharp: 4096 }[kind];
-    if (shadowMap.size !== size) shadowMap.size = size;
+    this.scene.shadowMap.enabled = this.look.enabled || this.coming;
+    this.maps.quality = kind;
   }
 
   /** How exact the mirror images on wet streets are. 0 for none. */
@@ -280,6 +274,20 @@ export class Atmosphere {
     this.look.enabled = false;
   }
 
+  /** The sky is painted last. Until then its colour has to be there already, or roofs and branches would have dark edges. */
+  private fillSky(): void {
+    const { camera, backgroundColor } = this.scene;
+    const { horizon, zenith, sky, sun, store, cloud, fog, flakes } = shared;
+    const high = clamp(Cartesian3.dot(camera.directionWC, this.up) + 0.2, 0.1, 1) ** 0.55;
+    const [clouds, lost] = [0.8 * clamp(cloud / 0.75), 0.85 * Math.max(fog, 0.7 * flakes)];
+    for (const [to, k] of [["red", "x"], ["green", "y"], ["blue", "z"]] as const) {
+      const clear = mix(horizon[k], zenith[k], high);
+      const light = mix(mix(clear, sky[k] * 0.83 + sun[k] * 0.3, clouds), horizon[k] * 0.94, lost);
+      // As exact as the picture can keep it, see `KEPT`.
+      backgroundColor[to] = Math.round(255 * clamp(light * store) ** (1 / 2.2)) / 255;
+    }
+  }
+
   private readonly moved = new Cartesian3();
   private readonly smooth = new Sampler({ minificationFilter: TextureMinificationFilter.LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR });
   /** To be called for every frame, after the camera has moved. */
@@ -289,6 +297,7 @@ export class Atmosphere {
     shared.time = (shared.time + dt) % 3600; // A whole number of rounds for the traffic lights.
     this.weather.update(dt);
     this.daylight.update(dt, this.up);
+    this.maps.on = this.daylight.shadows;
     // Measured from where the player arrived, because numbers the size of the
     // Earth are too coarse for grains of asphalt.
     Cartesian3.subtract(camera.positionWC, this.origin, this.moved);
@@ -299,6 +308,7 @@ export class Atmosphere {
     Matrix4.multiplyByPointAsVector(view, this.north, shared.north);
     Matrix4.multiplyByPointAsVector(view, this.up, shared.up);
     lookFrom(view);
+    this.fillSky();
     // The glow is a small picture, and would show as blocks without this.
     const glow = postProcessStages.getOutputTexture("xplore_glow");
     if (glow && glow.sampler !== this.smooth) glow.sampler = this.smooth;

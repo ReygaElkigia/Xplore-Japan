@@ -1,16 +1,23 @@
-import { BoundingSphere, Cartesian3, type DrawCommand, Intersect, Matrix4, type Model, type Scene } from "cesium";
+import { BoundingSphere, Cartesian3, type CullingVolume, type DrawCommand, Intersect, Matrix4, type Model, type Scene } from "cesium";
 import type { Part, Span } from "./mesh";
+import { drawn } from "./shadow-maps";
 
 /** What is being drawn: the street, or one of the four maps that shadows come from, with the nearest one first. */
 export interface View {
   map?: number;
+  /** What is in there can be seen. */
+  volume: CullingVolume;
   shows(ball: BoundingSphere): boolean;
+  /** Where the player's eyes are. */
+  eye: Cartesian3;
+  /** The number of the picture. */
+  frame: number;
 }
 
 const choices = new WeakMap<object, (view: View) => Span[]>();
 
-/** From now on, of this model only the corners that `choose` returns are drawn. */
-export function drawOnly(model: Model, choose: (view: View) => Span[]): void {
+/** From now on, of this model only the corners that `choose` returns are drawn. Of a model with several parts, each can have a choice of its own, by its points. */
+export function drawOnly(model: Model | DrawCommand["vertexArray"], choose: (view: View) => Span[]): void {
   choices.set(model, choose);
 }
 
@@ -39,20 +46,23 @@ export function chooseParts(scene: Scene): void {
   const { context } = scene;
   const gl = context._gl;
   const [draw, elements] = [context.draw, gl.drawElements];
+  const atOnce = gl.getExtension("WEBGL_multi_draw");
   let spans: Span[] | undefined;
   gl.drawElements = (mode, count, type, offset) => {
     if (!spans) return elements.call(gl, mode, count, type, offset);
-    for (const [start, some] of spans) elements.call(gl, mode, some, type, start * 4);
+    const size = type === gl.UNSIGNED_SHORT ? 2 : 4;
+    if (!atOnce || spans.length < 2) for (const [start, some] of spans) elements.call(gl, mode, some, type, start * size);
+    else atOnce.multiDrawElementsWEBGL(mode, spans.map(([, some]) => some), 0, type, spans.map(([start]) => start * size), 0, spans.length);
   };
-  context.draw = (command: DrawCommand, pass?: object, ...rest) => {
-    const choose = command.owner && choices.get(command.owner);
+  context.draw = (command: DrawCommand, pass?: object, program = command.shaderProgram, ...rest) => {
+    const choose = choices.get(command.vertexArray) ?? (command.owner && choices.get(command.owner));
     if (choose) {
-      const maps = scene.shadowMap._passes;
-      const map = maps.findIndex(({ passState }) => passState === pass);
-      const { cullingVolume } = maps[map] ?? scene.frameState;
-      spans = choose({ map: map < 0 ? undefined : map, shows: (ball) => cullingVolume.computeVisibility(ball) !== Intersect.OUTSIDE });
+      const { cullingVolume, frameNumber: frame } = scene.frameState;
+      const { map, volume = cullingVolume, shows = (ball) => volume.computeVisibility(ball) !== Intersect.OUTSIDE } = drawn;
+      spans = choose({ map, volume, shows, eye: scene.camera.positionWC, frame });
     }
-    draw.call(context, command, pass, ...rest);
+    // A shader gets ready as soon as something asks for it, so that it is there when a part comes into view.
+    if (spans?.length !== 0 || !program._program) draw.call(context, command, pass, program, ...rest);
     spans = undefined;
   };
 }

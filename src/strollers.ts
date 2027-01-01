@@ -41,6 +41,11 @@ interface Walker extends Stroller {
   side: number;
   free: [low: number, high: number];
   own: number;
+  /** Seconds that they have for the player who greeted them, and whether they were greeted before. */
+  greets: number;
+  met: boolean;
+  /** They wave, where others bow. */
+  waves: boolean;
   vx: number;
   vy: number;
 }
@@ -51,6 +56,8 @@ const CLOSE = 0.56;
 /** Metres from the kerb where one waits. */
 const WAIT = 0.6;
 const TURN = 2 * Math.PI;
+/** Seconds that somebody stops for a greeting. */
+const GREETS = 2.9;
 const NOWHERE: Walkways = { walks: [], knots: [], blocks: [] };
 
 /** The road that a walk leads over, as metres from where one comes from to both of its kerbs. */
@@ -159,7 +166,7 @@ export class Strollers {
     private readonly random: () => number = Math.random,
   ) {
     const r = this.random;
-    this.people = people.map(({ pace }) => ({ pace, out: true, x: 0, y: 0, z: 0, heading: 0, speed: 0, doing: "walk", look: 0, nod: 0, share: 0, step: { walk: 0, forward: true }, s: 0, aim: 0, habit: clamp(0.15 + (r() * 2 - 1) * 1.1, -1, 1), goal: r() * TURN, beside: 0, behind: 0, friends: [], pause: 0, soon: 20 + r() * 160, stuck: 0, went: 1, tight: 0, leaves: false, side: 0, free: [-9, 9], own: r(), vx: 0, vy: 0 }));
+    this.people = people.map(({ pace, folk }) => ({ pace, waves: folk === "child" || folk === "tourist", out: true, x: 0, y: 0, z: 0, heading: 0, speed: 0, doing: "walk", look: 0, nod: 0, bow: 0, wave: 0, greets: 0, met: false, share: 0, step: { walk: 0, forward: true }, s: 0, aim: 0, habit: clamp(0.15 + (r() * 2 - 1) * 1.1, -1, 1), goal: r() * TURN, beside: 0, behind: 0, friends: [], pause: 0, soon: 20 + r() * 160, stuck: 0, went: 1, tight: 0, leaves: false, side: 0, free: [-9, 9], own: r(), vx: 0, vy: 0 }));
     // Many are with somebody. Children never go alone.
     const free = new Set(people.keys());
     const take = (i: number, fits: (p: Person) => boolean) => [...free].find((j) => j !== i && fits(people[j]));
@@ -340,7 +347,8 @@ export class Strollers {
       if (one.out || one.with) continue;
       const now = step(one);
       if (!now) continue;
-      if (one.step.walk >= 0) {
+      if (one.greets > 0 || one.friends.some(({ greets }) => greets > 0)) for (const each of [one, ...one.friends]) this.answer(each, now, player);
+      else if (one.step.walk >= 0) {
         this.walk(one, now, player, cars);
         for (const friend of one.friends) this.follow(friend, one, now, player, cars);
       } else for (const each of [one, ...one.friends]) this.go(each, now, each.heading, each.speed, player); // They are gone in a moment.
@@ -358,6 +366,45 @@ export class Strollers {
       if (move) [one.x, one.y, one.tight] = [one.x + move[0], one.y + move[1], 0.6];
     }
     this.looked = (this.looked + many) % people.length;
+  }
+
+  /** Who the player has right in front of them and could greet: their number, or -1. `heading` is in radians to the right of north. */
+  facing({ x, y }: Body, heading: number): number {
+    const { walks } = this.ways;
+    let [best, least] = [-1, 0.26];
+    for (const [i, one] of this.people.entries()) {
+      const [dx, dy] = [one.x - x, one.y - y];
+      const far = Math.hypot(dx, dy);
+      if (one.out || one.share < 1 || far > 2.7 || far < 0.5 || one.greets > 0) continue;
+      const aside = Math.abs(turned(Math.PI / 2 - heading - Math.atan2(dy, dx)));
+      // Nobody stops on the road, or for somebody behind their back.
+      const { step, s } = one.with ?? one;
+      const walk = walks[step.walk];
+      if (aside > least || !walk || Math.cos(Math.atan2(-dy, -dx) - one.heading) < -0.35) continue;
+      const [from, to] = roadOn(walk, step.forward);
+      if (s < from - 0.3 || s > to + 0.3) [best, least] = [i, aside];
+    }
+    return best;
+  }
+  /** They stop for a moment and answer. Returns whether they were greeted before. */
+  greet(i: number): boolean {
+    const one = this.people[i];
+    const { met } = one;
+    Object.assign(one, { greets: GREETS, met: true });
+    return met;
+  }
+  /** Somebody who was greeted turns to the player, bows or waves, and goes on. Whoever is with them waits. */
+  private answer(one: Walker, dt: number, player: Body): void {
+    const [dx, dy] = [player.x - one.x, player.y - one.y];
+    const own = one.greets > 0;
+    one.doing = "wait";
+    this.go(one, dt, own ? Math.atan2(dy, dx) : one.heading, 0, player);
+    one.look = clamp(turned(Math.atan2(dy, dx) - one.heading), -1.1, 1.1);
+    one.greets = Math.max(0, one.greets - dt);
+    const t = GREETS - one.greets;
+    // First they look up, then they greet.
+    const now = own && t > 0.5 && t < (one.waves ? 2.3 : 1.25) ? 1 : 0;
+    [one.bow, one.wave] = one.waves ? [0, now] : [now, 0];
   }
 
   /** Nobody walks through a pole or a bicycle. They slip past it, or make room for it where they stand. */
@@ -505,8 +552,8 @@ export class Strollers {
     const heading = Math.atan2(uy, ux);
     // Most go on in the direction they are going now.
     const goal = heading + (r() + r() - 1) * 1.6;
-    Object.assign(one, { out: false, leaves: false, share: 0, x: ax, y: ay, z: pz, heading, goal, step: { walk: i, forward }, s, aim: off, speed: one.pace * 0.8, pause: 0, soon: 15 + r() * 170, stuck: 0, doing: "walk" });
-    for (const friend of one.friends) Object.assign(friend, { x: ax - uy * friend.beside * CLOSE, y: ay + ux * friend.beside * CLOSE, z: pz, heading, speed: one.speed, doing: "walk", stuck: 0, behind: 0 });
+    Object.assign(one, { out: false, leaves: false, share: 0, x: ax, y: ay, z: pz, heading, goal, step: { walk: i, forward }, s, aim: off, speed: one.pace * 0.8, pause: 0, soon: 15 + r() * 170, stuck: 0, doing: "walk", greets: 0, met: false });
+    for (const friend of one.friends) Object.assign(friend, { x: ax - uy * friend.beside * CLOSE, y: ay + ux * friend.beside * CLOSE, z: pz, heading, speed: one.speed, doing: "walk", stuck: 0, behind: 0, greets: 0, met: false });
     // Some stand already.
     if (r() < 0.14) this.rest(one);
     return true;

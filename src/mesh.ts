@@ -33,7 +33,7 @@ export const Stuff = {
   Steel: 27,
   Concrete: 28,
   Mirror: 29,
-  /** Bottles and cans in a drinks machine, one for each metre of the pattern. */
+  /** Bottles and cans behind the glass of a drinks machine: one for each metre across, and a row for each metre up. */
   Drinks: 30,
   /** Cloth that moves in the wind, with a picture from the sheet. The extra number is how much. */
   Flag: 31,
@@ -49,6 +49,8 @@ export const Stuff = {
   Stairs: 34,
   /** Painted wood, with its grain along the longer side. */
   Timber: 35,
+  /** Part of the picture in counter.ts. The extra number is how much light it gives at night, or below 0 how much it moves in the wind, as cloth. */
+  Counter: 36,
 } as const;
 
 export interface Paint {
@@ -87,6 +89,18 @@ const unit = (a: P3): P3 => {
   return [a[0] / l, a[1] / l, a[2] / l];
 };
 
+/** A smooth curve through rows of numbers, with so many steps from each to the next. */
+function smooth<Row extends number[]>(rows: Row[], steps: number): Row[] {
+  const line = [rows[0]];
+  for (let i = 1; i < rows.length; i++)
+    for (let k = 1; k <= steps; k++) {
+      const t = k / steps;
+      const [a, b, c, d] = [rows[Math.max(0, i - 2)], rows[i - 1], rows[i], rows[Math.min(rows.length - 1, i + 1)]];
+      line.push(b.map((v, j) => 0.5 * (2 * v + (c[j] - a[j]) * t + (2 * a[j] - 5 * v + 4 * c[j] - d[j]) * t * t + (3 * v - a[j] - 3 * c[j] + d[j]) * t ** 3)) as Row);
+    }
+  return line;
+}
+
 /** Collects shapes into one 3D model. X points right, y away from the street, z up; in metres. */
 export class Mesh {
   private readonly points: number[] = [];
@@ -95,12 +109,16 @@ export class Mesh {
   private readonly stuffs: number[] = [];
   private readonly colors: number[] = [];
   private readonly corners: number[] = [];
-  /** Seven numbers for each lamp, see `lamp`. */
+  /** Eight numbers for each lamp, see `lamp`. */
   readonly lamps: number[] = [];
+  /** Some numbers for each thing that one can use, see `handle`. */
+  readonly handles: number[] = [];
   private frame = { x: 0, y: 0, z: 0, cos: 1, sin: 0 };
   /** For every four corners, the spot that says which part of the model they belong to. */
   private readonly homes: number[] = [];
   private home?: P3;
+  /** What is drawn now is only there while more than this share of the shops is open. */
+  open = 0;
 
   /** Everything that is drawn meanwhile stays in one part of the model, that of this spot. */
   together(x: number, y: number, draw: () => void): void {
@@ -122,7 +140,12 @@ export class Mesh {
   /** Light that falls on the street from here, as red, green and blue from 0 to 1, for `reach` metres around. */
   lamp(x: number, y: number, [r, g, b]: Light, reach: number, power = 1): void {
     const [px, py] = this.place([x, y, 0]);
-    this.lamps.push(px, py, r, g, b, reach, power);
+    this.lamps.push(px, py, r, g, b, reach, power, this.open);
+  }
+
+  /** Here is something that one can use from the side of y < 0. What that is, and the number about it, are explained in handles.ts. */
+  handle(use: number, x: number, y: number, z = 0, about = 0): void {
+    this.handles.push(use, ...this.place([x, y, z]), Math.atan2(this.frame.sin, this.frame.cos), about);
   }
 
   /** The west, south, east and north end of what stands on the ground. */
@@ -138,6 +161,16 @@ export class Mesh {
       ends[3] = Math.max(ends[3], y);
     }
     return ends;
+  }
+
+  /** The lowest and the highest of all x, y and z. */
+  get bounds(): [low: P3, high: P3] {
+    const [low, high]: [P3, P3] = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+    this.points.forEach((v, i) => {
+      low[i % 3] = Math.min(low[i % 3], v);
+      high[i % 3] = Math.max(high[i % 3], v);
+    });
+    return [low, high];
   }
 
   private place([x, y, z]: P3): P3 {
@@ -158,7 +191,7 @@ export class Mesh {
       this.normals.push(...(n ? unit([n[0] * f.cos - n[1] * f.sin, n[0] * f.sin + n[1] * f.cos, n[2]]) : flat));
       this.spots.push(...(spots?.[i] ?? [0, 0]));
       this.stuffs.push(paint.stuff, extra);
-      this.colors.push(...paint.color, 255);
+      this.colors.push(...paint.color, this.open ? Math.round(this.open * 255) : 255);
     }
     this.corners.push(first, first + 1, first + 2, first, first + 2, first + 3);
     const [x, y] = this.home ?? q[0];
@@ -236,15 +269,7 @@ export class Mesh {
 
   /** A round and bent body along some points, such as an arm. It gets thinner or thicker evenly. */
   tube(paint: Paint, points: P3[], from: number, to: number, sides = 8, steps = 3): void {
-    const line: P3[] = [points[0]];
-    for (let i = 1; i < points.length; i++)
-      for (let k = 1; k <= steps; k++) {
-        // A smooth curve through all of them.
-        const t = k / steps;
-        const [a, b, c, d] = [points[Math.max(0, i - 2)], points[i - 1], points[i], points[Math.min(points.length - 1, i + 1)]];
-        const at = (j: number) => 0.5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t * t + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t ** 3);
-        line.push([at(0), at(1), at(2)]);
-      }
+    const line = smooth(points, steps);
     let side: P3 | undefined;
     const rings = line.map((at, i) => {
       const along = unit(sub(line[Math.min(line.length - 1, i + 1)], line[Math.max(0, i - 1)]));
@@ -263,6 +288,30 @@ export class Mesh {
         const [a, b] = [rings[i - 1], rings[i]];
         this.quad(paint, [a.spots[k], a.spots[k + 1], b.spots[k + 1], b.spots[k]], undefined, [a.ways[k], a.ways[k + 1], b.ways[k + 1], b.ways[k]]);
       }
+  }
+
+  /**
+   * A smooth body, such as that of an animal, around a line of points ahead of or above each other. Each point
+   * has how far the body reaches to the left and right of it, and how far to the other two sides.
+   */
+  loft(paint: Paint, points: [...P3, across: number, up: number][], sides = 14, steps = 3): void {
+    const line = smooth(points, steps);
+    const middle = (i: number) => line[Math.min(line.length - 1, Math.max(0, i))].slice(0, 3) as P3;
+    const rings = line.map(([x, y, z, across, up], i) => {
+      const [, ay, az] = unit(sub(middle(i + 1), middle(i - 1)));
+      return Array.from({ length: sides }, (_, k): P3 => {
+        const [c, s] = [Math.cos((k / sides) * 2 * Math.PI) * across, Math.sin((k / sides) * 2 * Math.PI) * up];
+        return [x + c, y - az * s, z + ay * s];
+      });
+    });
+    const on = (i: number, k: number) => rings[Math.min(rings.length - 1, Math.max(0, i))][(k + sides) % sides];
+    const out = (i: number, k: number): P3 => {
+      const n = cross(sub(on(i, k + 1), on(i, k - 1)), sub(on(i + 1, k), on(i - 1, k)));
+      const [dx, dy, dz] = sub(on(i, k), middle(i));
+      return n[0] * dx + n[1] * dy + n[2] * dz < 0 ? [-n[0], -n[1], -n[2]] : n;
+    };
+    for (let i = 1; i < rings.length; i++)
+      for (let k = 0; k < sides; k++) this.quad(paint, [on(i - 1, k), on(i - 1, k + 1), on(i, k + 1), on(i, k)], undefined, [out(i - 1, k), out(i - 1, k + 1), out(i, k + 1), out(i, k)]);
   }
 
   /** A thin line between two points: two narrow strips that cross. */
@@ -302,6 +351,12 @@ export class Mesh {
 
   get triangles(): number {
     return this.corners.length / 3;
+  }
+
+  /** The numbers of every corner, for those who draw it themselves. */
+  get raw(): Record<"points" | "normals" | "spots" | "stuffs" | "colors" | "corners", readonly number[]> {
+    const { points, normals, spots, stuffs, colors, corners } = this;
+    return { points, normals, spots, stuffs, colors, corners };
   }
 
   /** The same as `toFile`, but with everything sorted by where it stands, in squares of so many metres. */

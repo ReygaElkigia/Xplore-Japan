@@ -24,6 +24,21 @@ export function nearestOn(line: P2[], x: number, y: number): { far: number; to: 
   return best;
 }
 
+/** The west, south, east and north end of something. */
+export type Box = [west: number, south: number, east: number, north: number];
+/** That of some points, with so many metres more on all sides. */
+export function boxOf(points: P2[], more = 0): Box {
+  const box: Box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y] of points) {
+    box[0] = Math.min(box[0], x - more);
+    box[1] = Math.min(box[1], y - more);
+    box[2] = Math.max(box[2], x + more);
+    box[3] = Math.max(box[3], y + more);
+  }
+  return box;
+}
+export const overlap = (a: Box, b: Box) => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+
 /** The area within a ring, or less than nothing when it runs the other way round. */
 export function areaOf(ring: P2[]): number {
   return ring.reduce((sum, [ax, ay], i) => {
@@ -58,4 +73,40 @@ export function lineAt(t: ArrayLike<number>, i: number, z: number): [ax: number,
   const [nx, ny] = [uy * vz - uz * vy, uz * vx - ux * vz];
   const l = Math.hypot(nx, ny) || 1;
   return [cross[0], cross[1], cross[2], cross[3], nx / l, ny / l];
+}
+
+/** Where a line goes through a wall, whether it goes into the house there, and which house that is. */
+export type Crossing = [at: number, enters: boolean, house: number];
+
+/**
+ * The parts of a line that lie in houses, from where it goes through their walls. With `open`, a house may go
+ * on beyond what is known of it. Otherwise nothing is said about one that lacks a wall.
+ */
+export function withinHouses(crossings: Crossing[], open: boolean): [from: number, to: number][] {
+  const houses = new Map<number, Crossing[]>();
+  for (const one of crossings) {
+    const list = houses.get(one[2]);
+    if (list) list.push(one);
+    else houses.set(one[2], [one]);
+  }
+  const parts: [number, number][] = [];
+  for (const list of houses.values()) {
+    list.sort((a, b) => a[0] - b[0]);
+    let [deep, least, most] = [0, 0, 0];
+    for (const [, enters] of list) {
+      deep += enters ? 1 : -1;
+      [least, most] = [Math.min(least, deep), Math.max(most, deep)];
+    }
+    // In some files, all walls of a house face inwards.
+    const sign = !open && !deep && least < 0 && !most ? -1 : 1;
+    const whole = !deep && (sign > 0 ? !least : true);
+    let now = open ? -least : 0;
+    if (now > 0) parts.push([-Infinity, list[0][0]]);
+    list.forEach(([at, enters], i) => {
+      now += enters ? sign : -sign;
+      const next = list[i + 1];
+      if (open || whole ? now > 0 : enters && next && !next[1]) parts.push([at, next?.[0] ?? Infinity]);
+    });
+  }
+  return parts;
 }

@@ -1,6 +1,6 @@
 import { type Deck, heightOn, longOf } from "./decks";
 import { type Mesh, type P2, type P3, type Paint, Stuff } from "./mesh";
-import { spotsAlong } from "./road-plan";
+import { spotsAlong } from "./carpet";
 
 /**
  * What the bridges of decks.ts look like: a deck on girders and piers, with a railing and pillars at its ends.

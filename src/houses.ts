@@ -1,12 +1,14 @@
-import type { Random } from "./street-things";
+import { type Front, hasShops, spotOn } from "./bays";
 import { type Mesh, type P2, type P3, Stuff, toGlb } from "./mesh";
 import { areaOf } from "./shapes";
+import type { Random } from "./street-things";
 import { paint, roof, type Trim } from "./temple";
+import { fitRun, measure } from "./wall-fit";
 
 /**
  * Houses that stand on the map, but are missing in the 3D data, where signs and eaves would float over an
- * empty lot. We build them from their outline: the walls get the same paint as all others in the city, see
- * facade.ts, and old houses a roof of tiles.
+ * empty lot. We build them from their outline: the walls are measured and painted like all others in the city, see
+ * wall-fit.ts and facade.ts, and old houses get a roof of tiles.
  */
 
 /** Metres that walls reach into the ground, which may slope. */
@@ -59,52 +61,89 @@ function triangles(ring: P2[]): number[] {
   return found;
 }
 
+/** A house that will stand there: its walls at the street, and what builds it on ground of some height. */
+export interface Planned {
+  fronts: Front[];
+  build(z: number): void;
+}
+/** Metres between the spots at which one looks whether another house stands in front of a wall. */
+const LOOK = 0.25;
+const UPRIGHT = { east: [1, 0, 0], north: [0, 1, 0], up: [0, 0, 1] } satisfies Record<string, P3>;
+
 export class Houses {
   private readonly points: number[] = [];
   private readonly normals: number[] = [];
-  /** The house that each point belongs to. */
+  /** The house that each point belongs to, and what the shader has to know about its wall. */
   private readonly owners: number[] = [];
+  private readonly along: number[] = [];
+  private readonly around: number[] = [];
   private readonly corners: number[] = [];
 
-  /** `ring` runs against the clock, `size` is as on the map, and `z` the height of the ground. Roofs of tiles go into `m`. */
-  add(ring: P2[], size: 0 | 1 | 2, old: boolean, z: number, m: Mesh, r: Random): void {
+  /**
+   * Works out a house. `ring` runs against the clock, `size` is as on the map, `shops` as in `CityStyle`, and
+   * `taken` says where other houses are. Roofs of tiles go into `m`.
+   */
+  plan(ring: P2[], size: 0 | 1 | 2, old: boolean, shops: number, m: Mesh, r: Random, taken: (x: number, y: number) => boolean): Planned {
     const area = areaOf(ring);
-    const owner = 1 + Math.floor(r() * 4000);
+    const id = 1 + Math.floor(r() * 1000);
     const box = boxAround(ring);
     const tiled = old && size === 0 && area > box.w * box.d * 0.7;
     // As high as the floors in facade.ts, with a low wall around a flat roof.
     const floors = size === 2 ? 8 + Math.floor(r() * 4) : size === 1 ? 2 + Math.floor(Math.min(7, area / 90) + r() * 2) : area < 45 ? 0 : 1 + Math.floor(r() * 1.4);
-    const top = z + (old && size === 0 ? (area < 45 ? 3.9 : 6.95) : 3.95 + floors * 3.05);
+    const top = old && size === 0 ? (area < 45 ? 3.9 : 6.95) : 3.95 + floors * 3.05;
+    const [gabled, shade] = [r() < 0.8, 84 + r() * 34];
+
+    const [points, normals, corners]: [number[], number[], number[]] = [[], [], []];
+    const face = (spots: P3[], normal: P3, own: number[]) => {
+      corners.push(...own.map((i) => points.length / 3 + i));
+      for (const spot of spots) {
+        points.push(...spot);
+        normals.push(...normal);
+      }
+    };
     ring.forEach((a, i) => {
       const b = ring[(i + 1) % ring.length];
       const long = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (long < 0.05) return;
       const high = top + (tiled ? 0 : 0.45);
-      this.face([[...a, z - DEEP], [...b, z - DEEP], [...b, high], [...a, high]], [(b[1] - a[1]) / long, (a[0] - b[0]) / long, 0], [0, 1, 2, 0, 2, 3], owner);
+      face([[...a, -DEEP], [...b, -DEEP], [...b, high], [...a, high]], [(b[1] - a[1]) / long, (a[0] - b[0]) / long, 0], [0, 1, 2, 0, 2, 3]);
     });
-    if (!tiled) this.face(ring.map(([x, y]): P3 => [x, y, top]), [0, 0, 1], triangles(ring), owner);
-    else {
-      const [w, d] = [box.w + 2 * OVERHANG, box.d + 2 * OVERHANG];
-      const gabled = r() < 0.8;
-      const shade = 84 + r() * 34;
-      const tiles = paint(Stuff.Tiles, shade, shade + 2, shade + 6);
-      m.at(...box.at, 0, box.turn, () => roof(m, { w, d, z: top - 0.12, rise: d * 0.23, hip: gabled ? 0 : d / 2, lift: 0, walls: [box.w, box.d], scale: 0.42, tiles, trim: TRIM }));
-    }
-  }
+    if (!tiled) face(ring.map(([x, y]): P3 => [x, y, top]), [0, 0, 1], triangles(ring));
 
-  private face(points: P3[], normal: P3, corners: number[], owner: number): void {
-    const first = this.points.length / 3;
-    for (const point of points) {
-      this.points.push(...point);
-      this.normals.push(...normal);
-      this.owners.push(owner);
-    }
-    this.corners.push(...corners.map((i) => first + i));
+    const part = measure(new Float32Array(points), new Uint32Array(corners), undefined, new Float32Array(normals), UPRIGHT);
+    const fronts = part.runs.map((run): Front => {
+      fitRun(part, run, (distances) => {
+        const found: [number, number][] = [];
+        for (let s = 0; s < run.long; s += LOOK) {
+          const { at: [x, y], turn } = spotOn(run, s + LOOK / 2);
+          if (distances.some((out) => taken(x + Math.sin(turn) * out, y - Math.cos(turn) * out))) found.push([s, s + LOOK]);
+        }
+        return found;
+      });
+      return { ...run, id, use: 0, large: false, shops: !old && hasShops(id, 0, shops), own: true };
+    });
+
+    return {
+      fronts,
+      build: (z) => {
+        const first = this.points.length / 3;
+        points.forEach((v, i) => this.points.push(i % 3 === 2 ? v + z : v));
+        this.normals.push(...normals);
+        this.owners.push(...Array<number>(points.length / 3).fill(id));
+        this.along.push(...part.along);
+        this.around.push(...part.around);
+        this.corners.push(...corners.map((i) => first + i));
+        if (!tiled) return;
+        const [w, d] = [box.w + 2 * OVERHANG, box.d + 2 * OVERHANG];
+        const tiles = paint(Stuff.Tiles, shade, shade + 2, shade + 6);
+        m.at(...box.at, 0, box.turn, () => roof(m, { w, d, z: z + top - 0.12, rise: d * 0.23, hip: gabled ? 0 : d / 2, lift: 0, walls: [box.w, box.d], scale: 0.42, tiles, trim: TRIM }));
+      },
+    };
   }
 
   /** The walls and flat roofs as a glTF file, with z up, or nothing without any. */
   toFile(): Blob | undefined {
     if (!this.corners.length) return undefined;
-    return toGlb({ POSITION: [3, new Float32Array(this.points)], NORMAL: [3, new Float32Array(this.normals)], _FEATURE_ID_0: [1, new Float32Array(this.owners)] }, this.corners);
+    return toGlb({ POSITION: [3, new Float32Array(this.points)], NORMAL: [3, new Float32Array(this.normals)], _FEATURE_ID_0: [1, new Float32Array(this.owners)], _FIT_A: [4, new Float32Array(this.along)], _FIT_B: [4, new Float32Array(this.around)] }, this.corners);
   }
 }

@@ -24,6 +24,9 @@ export interface Stroller {
   /** What they look at: radians to the left of straight ahead, and down. */
   look: number;
   nod: number;
+  /** They bow, or wave with a hand, from 0 to 1. */
+  bow: number;
+  wave: number;
   /** How much of them is there, from 0 to 1. */
   share: number;
 }
@@ -92,7 +95,7 @@ export class Crowd {
   private readonly bodies: Body[] = [];
 
   private constructor(scene: Scene, readonly count: number) {
-    this.movers = new Movers(scene, "people", count, PER_PERSON, 18);
+    this.movers = new Movers(scene, "people", count, PER_PERSON, [7, 20, Infinity], [1, 2, 3, 3]);
   }
 
   /** Lets another thread begin with the faces, while the first place loads. */
@@ -203,18 +206,22 @@ export class Crowd {
     // ---- Trunk
     const swing = Math.cos(TURN * (u - 0.03));
     const amount = clamp(speed / 1.3, 0, 1.25) * walks;
-    body.lean += ((phone ? 0.05 : 0.015) + 0.035 * amount + (person.folk === "old" ? 0.12 : 0) - body.lean) * Math.min(1, dt * 4);
+    body.lean += ((phone ? 0.05 : 0.015) + 0.035 * amount + (person.folk === "old" ? 0.12 : 0) + 0.46 * one.bow - body.lean) * Math.min(1, dt * (one.bow ? 5.5 : 4));
     values[at] = high - hip;
     values[at + 1] = sway;
     values[at + 2] = body.lean + 0.006 * Math.sin(time * 1.5 + own * 30);
     values[at + 3] = -0.1 * amount * swing;
 
     // ---- Arms
+    const bagged = person.bag?.kind === "brief" || person.bag?.kind === "tote";
     const arm = (s: number): Arm => {
       const forward = s > 0 ? swing : -swing;
       if (s < 0 && body.umbrella) return [0.4 + 0.02 * swing * amount, 0.1, 1.68, 0.36];
       if (s < 0 && phone) return [0.34, 0.08, 1.78, 0.5];
-      const bag = s > 0 && (person.bag?.kind === "brief" || person.bag?.kind === "tote");
+      const bag = s > 0 && bagged;
+      if (one.wave && s > 0 !== bagged) return [0.62, 0.5, 2.02, -0.25 + 0.34 * Math.sin(time * 9.5)];
+      // In a bow, the hands stay at the seams.
+      if (one.bow && !bag) return [0.05, 0.045, 0.12, 0.2];
       if (one.doing === "talk" && !bag) {
         // Hands speak, too, but not all the time.
         const says = Math.max(0, Math.sin(time * 0.55 + own * 50 + s)) * Math.max(0, Math.sin(time * 0.21 + own * 20));
@@ -234,7 +241,7 @@ export class Crowd {
     // ---- Head
     const glance = one.doing === "walk" ? 0.12 * Math.sin(time * 0.4 + own * 60) : 0.3 * Math.sin(time * 0.31 + own * 60) * Math.sin(time * 0.17 + own * 9);
     const says = one.doing === "talk" ? 0.07 * Math.max(0, Math.sin(time * 2.3 + own * 11)) : 0;
-    const to = [phone ? 0.05 : clamp(one.look + glance, -1.15, 1.15), (phone ? 0.46 : 0.02) + one.nod + says, 0.04 * Math.sin(time * 0.37 + own * 33)];
+    const to = [phone ? 0.05 : clamp(one.look + glance, -1.15, 1.15), (phone ? 0.46 : 0.02) + one.nod + 0.16 * one.bow + says, 0.04 * Math.sin(time * 0.37 + own * 33)];
     for (let k = 0; k < 3; k++) body.head[k] += (to[k] - body.head[k]) * Math.min(1, dt * 4.5);
     values.set(body.head, at + 20);
     values[at + 25] = (body.umbrella ? 1 : 0) + (phone ? 2 : 0);

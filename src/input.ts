@@ -53,6 +53,12 @@ export class WalkInput {
   enabled = false;
   /** Times the normal speed of looking around. */
   speed = 1;
+  /** Slower than that, such as with a camera that looks far. */
+  slow = 1;
+  /** A click that does not mean anything else. */
+  onUse: () => void = () => {};
+  /** Two fingers move apart or together: how many times as far apart as before. */
+  onPinch: (times: number) => void = () => {};
   /** Whether a click hands the mouse over to looking around. Otherwise one drags the view. */
   captures = true;
   /** The mouse was handed over, or back again by the player: with Esc, or by going to another window. */
@@ -149,7 +155,8 @@ export class WalkInput {
     const [x, y] = [this.lookX * share, this.lookY * share];
     this.lookX -= x;
     this.lookY -= y;
-    return [x * this.speed + this.turning * 1.7 * dt, y * this.speed];
+    const speed = this.speed * this.slow;
+    return [x * speed + this.turning * 1.7 * dt * this.slow, y * speed];
   }
 
   takeJump(): boolean {
@@ -161,9 +168,17 @@ export class WalkInput {
   private bindLook(): void {
     const { surface, steady } = this;
     let drag: { id: number; x: number; y: number; moved: number } | null = null;
+    /** One more finger. */
+    let second: { id: number; x: number; y: number } | null = null;
 
     surface.addEventListener("pointerdown", (e) => {
-      if (!this.enabled || drag || e.button !== 0 || this.held) return;
+      if (!this.enabled || e.button !== 0) return;
+      if (drag) {
+        if (second || e.pointerType !== "touch") return;
+        second = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        return surface.setPointerCapture(e.pointerId);
+      }
+      if (this.held) return this.onUse();
       (document.activeElement as HTMLElement | null)?.blur?.();
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0 };
       surface.setPointerCapture(e.pointerId);
@@ -181,6 +196,10 @@ export class WalkInput {
           this.lookX += x * MOUSE;
           this.lookY += y * MOUSE;
         }
+      } else if (drag && second && (e.pointerId === drag.id || e.pointerId === second.id)) {
+        const before = Math.hypot(drag.x - second.x, drag.y - second.y);
+        Object.assign(e.pointerId === drag.id ? drag : second, { x: e.clientX, y: e.clientY });
+        this.onPinch(Math.max(1, Math.hypot(drag.x - second.x, drag.y - second.y)) / Math.max(1, before));
       } else if (drag?.id === e.pointerId) {
         // The button may have been let go where this page does not hear of it.
         if (!e.buttons) return void (drag = null);
@@ -193,17 +212,20 @@ export class WalkInput {
       }
     });
     const end = (e: PointerEvent) => {
+      if (second?.id === e.pointerId) second = null;
       if (drag?.id !== e.pointerId) return;
       const clicked = drag.moved < 5;
-      drag = null;
-      if (e.type === "pointerup" && clicked && e.pointerType === "mouse" && this.enabled && this.captures) void this.capture();
+      drag = second = null;
+      if (e.type !== "pointerup" || !clicked || e.pointerType !== "mouse" || !this.enabled) return;
+      if (this.captures) void this.capture();
+      else this.onUse();
     };
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const) surface.addEventListener(type, end);
-    addEventListener("blur", () => (drag = null));
+    addEventListener("blur", () => (drag = second = null));
 
     document.addEventListener("pointerlockchange", () => {
       const { held } = this;
-      drag = null;
+      drag = second = null;
       steady.reset();
       this.since = performance.now();
       if (held || !this.own) this.onCapture(held);

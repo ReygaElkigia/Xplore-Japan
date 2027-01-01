@@ -1,4 +1,4 @@
-import { type P2, type P3, toGlb } from "./mesh";
+import { type P2, type P3, type Span, toGlb } from "./mesh";
 import { cross, minus } from "./shell";
 
 /** What the body is made of. The numbers are read by the shader in body-shader.ts. */
@@ -139,8 +139,9 @@ function hand(x: number, y: number, z: number): number {
 
 type Field = (x: number, y: number, z: number) => number;
 const EPS = 4e-4;
-const slope = (field: Field, [x, y, z]: P3): P3 =>
-  unit([field(x + EPS, y, z) - field(x - EPS, y, z), field(x, y + EPS, z) - field(x, y - EPS, z), field(x, y, z + EPS) - field(x, y, z - EPS)]);
+const steep = (field: Field, [x, y, z]: P3) =>
+  [field(x + EPS, y, z) - field(x - EPS, y, z), field(x, y + EPS, z) - field(x, y - EPS, z), field(x, y, z + EPS) - field(x, y, z - EPS)].map((v) => v / (2 * EPS)) as P3;
+const slope = (field: Field, p: P3) => unit(steep(field, p));
 
 /** The skin of a shape between two corners of a box: a point in each cell that it goes through, moved right onto it. */
 function skinOf(field: Field, low: P3, high: P3, cell: number): { points: P3[]; corners: number[] } {
@@ -200,11 +201,13 @@ function skinOf(field: Field, low: P3, high: P3, cell: number): { points: P3[]; 
 }
 
 // ---- The model
-/** What moves a corner: two bones, and how much of it the second one has. */
-type Hold = [first: number, second: number, share: number];
+/** What moves a corner: two bones, and how much of it the second one has. The skin at the thumb also stays with the hand by some share. */
+type Hold = [first: number, second: number, share: number, stays?: number];
 interface Corner {
   at: P3;
   bones: Hold;
+  /** Which way more of it stays with the hand, by the metre. */
+  pull?: P3;
   stuff: number;
   /** Metres around and along it, for the weave. */
   spot?: P2;
@@ -224,10 +227,11 @@ export class Figure {
   readonly spots: number[] = [];
   readonly stuffs: number[] = [];
   readonly holds: number[] = [];
+  readonly pulls: number[] = [];
   readonly marks: number[] = [];
   readonly corners: number[] = [];
-  /** Where each part starts and ends in `corners`. */
-  readonly parts: Record<string, [start: number, count: number]> = {};
+  /** Where each part starts and ends in `corners`. Those that are there twice have the right one first. */
+  readonly parts: Record<string, Span> = {};
 
   part(name: string, make: () => void, twice = true): void {
     const [from, start] = [this.points.length / 3, this.corners.length];
@@ -236,12 +240,14 @@ export class Figure {
     this.parts[name] = [start, this.corners.length - start];
   }
 
-  add({ at, normal = [0, 0, 1], bones, stuff, spot = [0, 0], open = 1, mark = [-9, 0, 0], extra = 0 }: Corner): number {
+  add({ at, normal = [0, 0, 1], bones, pull = [0, 0, 0], stuff, spot = [0, 0], open = 1, mark = [-9, 0, 0], extra = 0 }: Corner): number {
     this.points.push(...at);
     this.normals.push(...unit(normal));
     this.spots.push(...spot, open, extra);
     this.stuffs.push(stuff);
-    this.holds.push(...bones);
+    const [first, second, share, stays = 0] = bones;
+    this.holds.push(first, second, share, stays);
+    this.pulls.push(...pull);
     this.marks.push(...mark);
     return this.points.length / 3 - 1;
   }
@@ -255,12 +261,45 @@ export class Figure {
       this.normals.push(this.normals[i * 3], -this.normals[i * 3 + 1], this.normals[i * 3 + 2]);
       this.spots.push(...this.spots.slice(i * 4, i * 4 + 4));
       this.stuffs.push(this.stuffs[i]);
-      this.holds.push(other(this.holds[i * 3]), other(this.holds[i * 3 + 1]), this.holds[i * 3 + 2]);
+      this.holds.push(other(this.holds[i * 4]), other(this.holds[i * 4 + 1]), this.holds[i * 4 + 2], this.holds[i * 4 + 3]);
+      this.pulls.push(this.pulls[i * 3], -this.pulls[i * 3 + 1], this.pulls[i * 3 + 2]);
       this.marks.push(...this.marks.slice(i * 3, i * 3 + 3));
     }
     const last = this.corners.length;
     for (let i = start; i < last; i++) this.corners.push(this.corners[i] + end - from);
   }
+
+  /** Everything once more with far fewer triangles, which is enough for a shadow: all corners in a small cube that look the same way become one. `skin` and `cloth` are how large the cubes are for these. */
+  coarse(name: string, skin: number, cloth: number): void {
+    const { points, normals, corners, stuffs, parts } = this;
+    const all = (this.finest ??= corners.length);
+    const groups = new Map<string, number[]>();
+    for (let i = 0; i < stuffs.length; i++) {
+      const size = stuffs[i] === Fabric.skin ? skin : cloth;
+      const at = [0, 1, 2].map((k) => `${Math.floor(points[i * 3 + k] / size)}${normals[i * 3 + k] < 0 ? "-" : "+"}`).join() + size;
+      const group = groups.get(at);
+      if (group) group.push(i);
+      else groups.set(at, [i]);
+    }
+    const one = new Int32Array(stuffs.length);
+    for (const group of groups.values()) {
+      const middle = [0, 1, 2].map((k) => group.reduce((sum, i) => sum + points[i * 3 + k], 0) / group.length);
+      const off = (i: number) => Math.hypot(...middle.map((v, k) => points[i * 3 + k] - v));
+      const best = group.reduce((a, b) => (off(b) < off(a) ? b : a));
+      for (const i of group) one[i] = best;
+    }
+    const start = corners.length;
+    const seen = new Set<string>();
+    for (let i = 0; i < all; i += 3) {
+      const [a, b, c] = [one[corners[i]], one[corners[i + 1]], one[corners[i + 2]]];
+      const key = [a, b, c].sort((p, q) => p - q).join();
+      if (a === b || b === c || a === c || seen.has(key)) continue;
+      seen.add(key);
+      corners.push(a, b, c);
+    }
+    parts[name] = [start, corners.length - start];
+  }
+  private finest?: number;
 
   /** A skin over `rows` rings of `sides` corners, or over open rows. */
   loft(rows: number, sides: number, at: (row: number, side: number) => Corner, open = false): void {
@@ -286,7 +325,8 @@ export class Figure {
         NORMAL: [3, new Float32Array(this.normals)],
         _LOOK: [4, new Float32Array(this.spots)],
         _STUFF: [1, new Float32Array(this.stuffs)],
-        _HOLD: [3, new Float32Array(this.holds)],
+        _HOLD: [4, new Float32Array(this.holds)],
+        _PULL: [3, new Float32Array(this.pulls)],
         _MARK: [3, new Float32Array(this.marks)],
       },
       this.corners,
@@ -339,6 +379,13 @@ function folds(s: number, a: number, seed: number): number {
 const TAU = Math.PI * 2;
 const right = (bone: keyof typeof Bone) => Bone[bone];
 
+/**
+ * How much of a spot at the thumb stays with the hand. The skin between them goes along with both, or it would tear when
+ * the thumb closes around something.
+ */
+const stays = (x: number, y: number, z: number): number =>
+  1 - soft(0.02, 0.054, x) * soft(0, 0.02, Math.min(digit(1, x, y, z), ...PALM.slice(0, 4).map(([a, b, ra, rb]) => rod(x, y, z, a, b, ra, rb))) - digit(0, x, y, z));
+
 /** Which finger a spot of the hand belongs to, and where on it that is. */
 function onFinger(p: P3): { finger: number; bones: Hold; mark: P3 } {
   let [best, near] = [0, Infinity];
@@ -360,12 +407,12 @@ function onFinger(p: P3): { finger: number; bones: Hold; mark: P3 } {
   const rel = minus(p, joints[bone]);
   const r = radii[Math.min(3, bone + 1)];
   const first = Bone.finger + best * 3;
-  // The skin of the palm follows the fingers for a little, the ball of the thumb for longer.
-  const bend = best ? 0.22 : 0.55;
+  // The skin of the palm follows the fingers for a little.
   const bones: Hold =
-    along < bend ? [Bone.hand, first, soft(-bend, bend, along) * (best ? 1 : soft(0.018, 0.045, Math.hypot(p[0] - 0.01, p[1] - 0.005)))]
+    best && along < 0.22 ? [Bone.hand, first, soft(-0.22, 0.22, along)]
     : along < 1.5 ? [first, first + 1, soft(0.8, 1.2, along)]
     : [first + 1, first + 2, soft(1.76, 2.24, along)];
+  if (!best) bones[3] = stays(...p);
   return { finger: best, bones, mark: [along, dot(rel, side) / r, dot(rel, up) / r] };
 }
 
@@ -382,9 +429,10 @@ function makeHand(figure: Figure, armTo: number): void {
   for (const p of points) {
     const normal = slope(hand, p);
     const { finger: i, bones, mark } = onFinger(p);
+    const pull: P3 = bones[3] ? wayToBody(steep(stays, p)) : [0, 0, 0];
     // Back in the palm and the wrist, the hand and the arm take over.
-    const wristy: Hold | undefined = p[0] < 0.03 ? [Bone.wrist, Bone.hand, soft(-0.024, 0.02, p[0])] : undefined;
-    figure.add({ at: handToBody(p), normal: wayToBody(normal), bones: wristy ?? bones, stuff: Fabric.skin, spot: [p[1], p[0]], open: openness(hand, p, normal), mark, extra: i });
+    const wristy: Hold | undefined = p[0] < 0.02 ? [Bone.wrist, Bone.hand, soft(-0.024, 0.02, p[0])] : undefined;
+    figure.add({ at: handToBody(p), normal: wayToBody(normal), bones: wristy ?? bones, pull, stuff: Fabric.skin, spot: [p[1], p[0]], open: openness(hand, p, normal), mark, extra: i });
   }
   figure.corners.push(...corners.map((c) => c + first));
 }
@@ -609,5 +657,7 @@ export function makeBody(): Figure {
   figure.part("shoes", () => makeShoe(figure));
   figure.part("bag", () => makeBag(figure), false);
   figure.part("head", () => makeHead(figure), false);
+  figure.coarse("coarse", 0.014, 0.04);
+  figure.coarse("rough", 0.03, 0.08);
   return figure;
 }

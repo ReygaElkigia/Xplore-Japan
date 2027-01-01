@@ -9,7 +9,7 @@ const SCALE = SIZE / WIDE;
 /** A new picture when the player is this far from the middle of the last one, in metres. */
 const APART = 28;
 /** Numbers per lamp, see `Mesh.lamp`. */
-export const PER_LAMP = 7;
+export const PER_LAMP = 8;
 
 interface Group {
   lon: number;
@@ -29,6 +29,7 @@ export class Lamps {
   private readonly spots = new Map<string, HTMLCanvasElement>();
   private changed = true;
   private lights = 0;
+  private shops = 0;
   private painted = 0;
 
   /** `place` gives the metres east and north of where the player arrived. */
@@ -62,8 +63,9 @@ export class Lamps {
     if (shared.night <= 0) return;
     const { x, y } = shared.player;
     const { lampsAt, lights } = shared;
-    if (Math.abs(lights.x - this.lights) > 0.1) {
+    if (Math.abs(lights.x - this.lights) > 0.1 || Math.abs(shared.shops - this.shops) > 0.01) {
       this.lights = lights.x;
+      this.shops = shared.shops;
       this.changed = true;
     }
     const away = Math.hypot(x - lampsAt.x - WIDE / 2, y - lampsAt.y - WIDE / 2);
@@ -82,6 +84,7 @@ export class Lamps {
       const [east, north] = this.place(lon, lat);
       const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
       for (let i = 0; i < lamps.length; i += PER_LAMP) {
+        if (lamps[i + 7] > this.shops) continue;
         const reach = lamps[i + 5] * SCALE;
         const left = (east + lamps[i] * cos - lamps[i + 1] * sin - west) * SCALE;
         const top = SIZE - (north + lamps[i] * sin + lamps[i + 1] * cos - south) * SCALE;

@@ -10,6 +10,8 @@ import { isDeep, watersOf } from "./waters";
 
 /** Level of the vector map tiles, and the unit for all coordinates in here. */
 export const MAP = 16;
+/** The city is made in squares, so many along each side of a map tile: about 125 metres each. */
+export const PARTS = 4;
 export const GSI = "https://cyberjapandata.gsi.go.jp/xyz";
 
 /** Reads a file from public/data. The page lies next to that folder, but its workers in one beside it. */

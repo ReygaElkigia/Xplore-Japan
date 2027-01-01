@@ -1,4 +1,5 @@
 import { Cartesian3, type Clock, DirectionalLight, JulianDate, Matrix3, type Scene, Simon1994PlanetaryPositions, SunLight, Transforms } from "cesium";
+import { MOST_OPEN } from "./bays";
 import { Climate } from "./climate";
 import { ROOM, shared } from "./shared";
 
@@ -54,7 +55,7 @@ const SKIES: Sky[] = [
 const HOURS = {
   homes: [[0, 0.3], [2, 0.08], [4.5, 0.05], [6, 0.3], [7.5, 0.35], [9, 0.12], [16, 0.16], [18, 0.5], [20, 0.68], [22, 0.6], [24, 0.3]],
   offices: [[0, 0.12], [3, 0.05], [6, 0.06], [8.5, 0.6], [12, 0.8], [18, 0.82], [20, 0.55], [22, 0.28], [24, 0.12]],
-  shops: [[0, 0.62], [3, 0.4], [6, 0.3], [8, 0.5], [10, 0.95], [21, 1], [23, 0.82], [24, 0.62]],
+  shops: [[0, 0.62], [3, 0.4], [6, 0.3], [8, 0.5], [10, MOST_OPEN], [21, MOST_OPEN], [23, 0.82], [24, 0.62]],
 };
 const byHour = (rows: number[][], hour: number) => {
   const i = Math.max(1, rows.findIndex(([at]) => at >= hour));
@@ -157,6 +158,7 @@ export class Daylight {
     shared.hour = this.hour;
     // In Tokyo, cherry trees bloom around the first of April, and by Christmas the last leaves have fallen.
     const { day, climate } = this;
+    shared.cold = climate.cold(day);
     const [late, early] = [day - climate.spring, day + climate.autumn];
     if (climate.southern) Cartesian3.fromElements(1, 1, 0, shared.flowers);
     else Cartesian3.fromElements(max(smooth(316, 342, early), 1 - smooth(72, 98, late)), smooth(100, 112, late) * (1 - smooth(134, 150, late)), smooth(150, 164, late) * (1 - smooth(196, 214, late)), shared.flowers);

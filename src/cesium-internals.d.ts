@@ -24,6 +24,7 @@ declare module "cesium" {
   }
   export const GltfDracoLoader: { prototype: { _decodePromise?: Promise<unknown>; process(frameState: unknown): boolean | undefined } };
   export class Sampler {
+    static readonly NEAREST: Sampler;
     constructor(options: object);
     wrapS: number;
     wrapT: number;
@@ -33,16 +34,31 @@ declare module "cesium" {
     createShadowCastFragmentShader(fs: { sources: string[] }, ...rest: unknown[]): { sources: string[] };
     createShadowReceiveFragmentShader(fs: unknown, map: unknown, cast: boolean, isTerrain: boolean, hasNormal: boolean): { sources: string[] };
   };
+  /** Numbers for each point, on the graphics chip. */
+  export interface VertexBuffer {
+    sizeInBytes: number;
+    /** Whether it goes away with what is drawn from it. */
+    vertexArrayDestroyable: boolean;
+    destroy(): void;
+    copyFromArrayView(view: ArrayBufferView): void;
+  }
+  export const Buffer: { createVertexBuffer(options: { context: object; typedArray?: ArrayBufferView; usage: number }): VertexBuffer };
+  export const BufferUsage: Record<"STATIC_DRAW", number>;
   interface Primitive {
-    attributes: { name: string }[];
+    attributes: ModelAttribute[];
     material?: { metallicRoughness?: { baseColorFactor?: unknown; metallicFactor?: number; roughnessFactor?: number }; emissiveFactor?: unknown };
   }
   interface ModelAttribute {
+    name: string;
     semantic?: string;
     setIndex?: number;
     count: number;
+    type: string;
     componentDatatype: number;
-    buffer?: { sizeInBytes: number };
+    normalized: boolean;
+    buffer?: VertexBuffer;
+    /** The same for all points, where there is no buffer. */
+    constant?: number[];
     byteOffset?: number;
     byteStride?: number;
     quantization?: { componentDatatype: number };
@@ -72,9 +88,13 @@ declare module "cesium" {
     readIndicesAsTypedArray(indices: object): Uint16Array | Uint32Array;
   };
   export const ModelUtility: {
-    getAttributeBySemantic(primitive: ModelPrimitive, semantic: string, setIndex?: number): ModelAttribute | undefined;
+    getAttributeBySemantic(primitive: Pick<ModelPrimitive, "attributes">, semantic: string, setIndex?: number): ModelAttribute | undefined;
     getFeatureIdsByLabel(featureIds: ModelPrimitive["featureIds"], label: string | number): { setIndex?: number } | undefined;
   };
+  interface HeightmapTerrainData {
+    /** How many points there are from west to east. */
+    readonly _width: number;
+  }
   interface Cesium3DTile {
     /** All tiles of the city lie between two lines of longitude and two of latitude. */
     readonly boundingVolume: { rectangle: Rectangle };
@@ -83,7 +103,7 @@ declare module "cesium" {
     _model?: Model;
   }
   export const GeometryPipelineStage: {
-    process(resources: { model: { customShader?: CustomShader } }, primitive: Primitive, frameState: unknown): void;
+    process(resources: { model: { customShader?: CustomShader } }, primitive: Primitive, frameState: { context: object }): void;
   };
   interface AutomaticUniform {
     getDeclaration(name: string): string;
@@ -123,14 +143,45 @@ declare module "cesium" {
     cull: boolean;
     /** The piece of ground it draws, if it draws one. */
     owner?: { _distance?: number; data?: { renderedMesh?: { encoding: { hasVertexNormals: boolean } } } };
+    /** The points and corners. Copies of the command share them. */
+    vertexArray: object;
     shaderProgram: ShaderProgram;
     renderState: RenderState;
     uniformMap: object;
-    derivedCommands: { shadows?: { receiveCommand?: DrawCommand } };
+    derivedCommands: { shadows?: { receiveCommand?: DrawCommand; castCommands?: DrawCommand[] } };
+    castShadows: boolean;
+    execute(context: object, pass: PassState): void;
+  }
+  /** Where something is drawn. */
+  export class PassState {
+    constructor(context: object);
+    framebuffer?: Framebuffer;
+    viewport?: BoundingRectangle;
+  }
+  export class Framebuffer {
+    constructor(options: { context: object; depthStencilTexture: Texture; destroyAttachments: boolean });
+    destroy(): void;
+  }
+  export class ClearCommand {
+    constructor(options: { depth: number });
+    depth?: number;
+    framebuffer?: Framebuffer;
+    execute(context: object, pass: PassState): void;
+  }
+  export const Cesium3DTilePass: Record<"SHADOW", number>;
+  /** Asks for the tiles in a volume. What draws them goes into the list. */
+  export class Cesium3DTilePassState {
+    constructor(options: { pass: number; camera: Camera; cullingVolume: CullingVolume; commandList: DrawCommand[] });
+  }
+  interface Cesium3DTileset {
+    updateForPass(frameState: object, pass: Cesium3DTilePassState): void;
+    readonly _selectedTiles: Cesium3DTile[];
+    readonly _cache: { reset(): void };
   }
   export const WebGLConstants: Record<"FLOAT" | "FLOAT_VEC3" | "FLOAT_VEC4" | "SAMPLER_2D" | "LESS" | "REPEAT", number>;
   /** A picture on the graphics chip. */
   export class Texture {
+    readonly _texture: WebGLTexture;
     constructor(options: object);
     sampler: Sampler;
     copyFrom(options: { source: object }): void;
@@ -139,6 +190,12 @@ declare module "cesium" {
   }
   interface PostProcessStageCollection {
     getOutputTexture(stage: string): Texture | undefined;
+    readonly outputTexture: Texture;
+    update(context: object, logDepth: boolean, hdr: boolean): void;
+    /** Brings the finished picture onto the page. */
+    copy(context: object): void;
+    /** Wipes what the effects draw into. */
+    clear(context: object): void;
   }
   interface CesiumWidget {
     /** Stops drawing. */
@@ -149,23 +206,39 @@ declare module "cesium" {
     _surface: { tileProvider: object };
   }
   interface ShadowMap {
-    /** The maps of shadows, from the nearest part of the view to the farthest. */
-    _passes: { passState: object; cullingVolume: CullingVolume }[];
     update(frameState: unknown): void;
     _outOfView: boolean;
-    /** Metres to where each map ends. The last number is where shadows end. */
+    /** The last of these numbers is how many metres away shadows end. */
     _cascadeSplits: Cartesian4[];
+    /** From what the camera sees to each of the maps. */
+    _cascadeMatrices: Matrix4[];
+    _shadowMapTexture?: Texture;
+    _textureSize: Cartesian2;
+    readonly _lightCamera: Camera;
+    /** The way to the light, as the camera sees it. */
+    readonly _lightDirectionEC: Cartesian3;
   }
   interface Scene {
     context: {
       _gl: WebGL2RenderingContext;
+      readonly drawingBufferWidth: number;
+      readonly drawingBufferHeight: number;
       halfFloatingPointTexture: boolean;
       colorBufferHalfFloat: boolean;
       shaderCache: { createDerivedShaderProgram(from: ShaderProgram, key: string, options: object): object };
       draw(command: DrawCommand, pass?: object, program?: ShaderProgram, uniforms?: object): void;
+      clear(command: ClearCommand, pass?: PassState): void;
+      /** Draws over all of a picture. */
+      createViewportQuadCommand(fragmentShader: string, options: object): DrawCommand;
+      uniformState: { updateCamera(camera: object): void; updatePass(pass: number): void };
     };
-    readonly frameState: { cullingVolume: CullingVolume; commandList: DrawCommand[] };
+    readonly frameState: { cullingVolume: CullingVolume; commandList: DrawCommand[]; frameNumber: number };
+    /** How many pixels are drawn for each one that the page has by its own measure. */
+    pixelRatio: number;
+    updateDerivedCommands(command: DrawCommand): void;
     readonly _computeEngine: { execute(command: object): void };
+    /** Wipes the picture that the scene is drawn into. */
+    readonly _clearColorCommand: ClearCommand;
     farToNearRatio: number;
     _defaultView: {
       createPotentiallyVisibleSet(scene: Scene): void;
@@ -180,6 +253,8 @@ declare module "cesium" {
     canPreloadFlight(): boolean;
   }
   interface Cesium3DTile {
+    /** How many steps it is below the coarsest tile. */
+    readonly _depth: number;
     parent: Cesium3DTile | undefined;
     /** 0 adds to the parent tile, 1 replaces it. */
     refine: number;

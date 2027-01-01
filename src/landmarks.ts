@@ -4,6 +4,7 @@ import { REPLACED } from "./bridges";
 import { hiroshimaDome, tokyoStation } from "./brick";
 import { himejiKeep, himejiPassage, himejiTower, matsueKeep, osakaKeep } from "./castle";
 import type { Lamps } from "./lamps";
+import type { Nearby } from "./nearby";
 import type { Land } from "./land";
 import type { Light, Mesh } from "./mesh";
 import { MODEL } from "./model-paint";
@@ -101,6 +102,8 @@ const near = (lon: number, lat: number) => SITES.filter((s) => Math.hypot((lon -
 export class Landmarks {
   private models: Model[] = [];
   private visit = 0;
+  /** Told what one can use there. */
+  uses: Nearby["set"] = () => {};
 
   constructor(
     private readonly scene: Scene,
@@ -133,10 +136,11 @@ export class Landmarks {
         const mesh = make();
         if (site.flood) footlights(mesh, site.flood);
         const url = URL.createObjectURL(mesh.toFile());
-        const at = spots[i];
-        this.lamps.set(`${site.lat}/${i}`, CesiumMath.toDegrees(at.longitude), CesiumMath.toDegrees(at.latitude), mesh.lamps, CesiumMath.toRadians(turn - axis));
+        const [name, lon, lat, turned] = [`${site.lat}/${i}`, CesiumMath.toDegrees(spots[i].longitude), CesiumMath.toDegrees(spots[i].latitude), CesiumMath.toRadians(turn - axis)];
+        this.lamps.set(name, lon, lat, mesh.lamps, turned);
+        if (mesh.handles.length) this.uses(name, { lon, lat, height: spots[i].height, handles: mesh.handles }, turned);
         const frame = Transforms.eastNorthUpToFixedFrame(Cartographic.toCartesian(spots[i]));
-        const modelMatrix = Matrix4.multiplyByMatrix3(frame, Matrix3.fromRotationZ(CesiumMath.toRadians(turn - axis)), new Matrix4());
+        const modelMatrix = Matrix4.multiplyByMatrix3(frame, Matrix3.fromRotationZ(turned), new Matrix4());
         const model = await Model.fromGltfAsync({ url, modelMatrix, customShader, upAxis: Axis.Z, forwardAxis: Axis.X, ...OWN_LIGHT });
         const release = () => URL.revokeObjectURL(url);
         model.readyEvent.addEventListener(release);
