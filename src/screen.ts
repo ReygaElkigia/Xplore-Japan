@@ -1,9 +1,10 @@
-import { BoundingRectangle, type CesiumWidget, PassState } from "cesium";
+import { BoundingRectangle, type CesiumWidget, PassState, type PostProcessStage } from "cesium";
 import { NOISE } from "./ground-light";
+import { GRAIN } from "./look";
 import { shared } from "./shared";
 
 /**
- * The last step of every frame. A picture with fewer pixels than the page would be blurred if it were just stretched.
+ * The last step of a frame. A picture with fewer pixels than the page would be blurred if it were just stretched.
  * So this looks which way the edges run around each spot, and takes more from the pixels along an edge than from
  * those across it. The idea is that of AMD's FidelityFX Super Resolution 1.
  */
@@ -11,6 +12,7 @@ const STRETCH = /* glsl */ `
 uniform sampler2D colorTexture;
 in vec2 v_textureCoordinates;
 ${NOISE}
+${GRAIN}
 ivec2 last;
 vec3 at_(ivec2 p) { return texelFetch(colorTexture, clamp(p, ivec2(0), last), 0).rgb; }
 float bright(vec3 c) { return c.g + 0.5 * (c.r + c.b); }
@@ -63,9 +65,7 @@ void main() {
     if (max(apart.r, max(apart.g, apart.b)) < 0.03) color = mix(mix(c[0], c[1], f.x), mix(c[2], c[3], f.x), f.y);
     else color = along(at, f, c, low, high);
   }
-  // The grain of the film. It also hides the steps in smooth gradients such as the sky.
-  color += (hash2(gl_FragCoord.xy + 7.0 + 61.0 * mod(czm_frameNumber, 16.0)) - 0.5) * mix(0.022, 0.008, dot(color, vec3(0.333)));
-  out_FragColor = vec4(color, 1.0);
+  out_FragColor = vec4(grainy(color), 1.0);
 }
 `;
 
@@ -96,10 +96,32 @@ export class Screen {
       size = now;
     };
     const page = new PassState(context);
-    const command = context.createViewportQuadCommand(STRETCH, { uniformMap: { colorTexture: () => effects.outputTexture }, owner: this });
-    effects.copy = () => {
+    const onto = () => {
       page.viewport = new BoundingRectangle(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
-      command.execute(context, page);
+      return page;
+    };
+    const stretch = context.createViewportQuadCommand(STRETCH, { uniformMap: { colorTexture: () => effects.outputTexture }, owner: this });
+    // With as many pixels as the page has, nothing is left to stretch. Then the last effect paints the page itself, which saves a step.
+    // Not the first time, though: that is when the shader for stretching is made.
+    let [begun, painted] = [false, false];
+    const last = effects.getStageByName("xplore_air") as PostProcessStage;
+    const { execute } = last;
+    last.execute = (...how) => {
+      const command = last._command;
+      if (command && begun && this.part === 1) {
+        command.execute = () => {
+          Reflect.deleteProperty(command, "execute");
+          command.framebuffer = undefined;
+          command.execute(context, onto());
+          painted = true;
+        };
+      }
+      execute.apply(last, how);
+    };
+    effects.copy = () => {
+      if (!painted) stretch.execute(context, onto());
+      begun = true;
+      painted = false;
     };
   }
 

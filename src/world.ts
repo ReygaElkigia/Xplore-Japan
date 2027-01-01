@@ -1,12 +1,18 @@
-import { CesiumTerrainProvider, CesiumWidget, Color, Credit, type ImageryLayer, Rectangle } from "cesium";
+import { CesiumTerrainProvider, CesiumWidget, Color, Credit, type ImageryLayer, Rectangle, Resource } from "cesium";
 import { PaintedGround } from "./ground";
 import { Land } from "./land";
+import { patiently } from "./patience";
 
 const JAPAN = Rectangle.fromDegrees(122, 20, 154, 46);
 
 export const GSI = { href: "https://maps.gsi.go.jp/development/ichiran.html", text: "GSI Japan (地理院タイル)" };
 export const PLATEAU = { href: "https://www.mlit.go.jp/plateau/", text: "Project PLATEAU, MLIT (CC BY 4.0)" };
 const credit = ({ href, text }: typeof GSI) => new Credit(`<a href="${href}" target="_blank" rel="noopener">${text}</a>`, true);
+
+/** What Cesium asks for comes through here, too. */
+const { _Implementations: ways } = Resource;
+const { loadWithXhr } = ways;
+ways.loadWithXhr = (...request) => patiently(() => loadWithXhr(...request) as XMLHttpRequest | undefined);
 
 export interface World {
   widget: CesiumWidget;
@@ -48,8 +54,10 @@ export async function createWorld(container: HTMLElement, credits: HTMLElement):
   globe.undergroundColor = Color.TRANSPARENT;
   // Keeps the ground behind the player, instead of fetching it again on every turn.
   globe.tileCacheSize = 1200;
-  // The player moves the camera, and nothing else does.
+  // The player moves the camera, and nothing else does. Nothing comes from Cesium's own kinds of data either.
   controls.enableInputs = controls.enableCollisionDetection = false;
+  Object.assign(controls, { update: () => {} });
+  widget.dataSourceDisplay.update = () => true;
   // The air has its own look, see atmosphere.ts.
   scene.fog.renderable = false;
   return { widget, painted, land };

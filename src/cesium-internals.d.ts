@@ -19,6 +19,13 @@ declare module "cesium" {
     readonly _activeTasks: number;
     readonly _maximumActiveTasks: number;
   }
+  namespace Resource {
+    const _Implementations: { loadWithXhr(...request: unknown[]): Pick<XMLHttpRequest, "abort"> | undefined };
+  }
+  interface CustomShader {
+    /** What gives the shader its numbers and pictures. */
+    readonly uniformMap: Record<string, () => unknown>;
+  }
   interface ImageBasedLighting {
     update(): void;
   }
@@ -43,7 +50,11 @@ declare module "cesium" {
     copyFromArrayView(view: ArrayBufferView): void;
   }
   export const Buffer: { createVertexBuffer(options: { context: object; typedArray?: ArrayBufferView; usage: number }): VertexBuffer };
-  export const BufferUsage: Record<"STATIC_DRAW", number>;
+  export const BufferUsage: Record<"STATIC_DRAW" | "STREAM_DRAW", number>;
+  /** Which numbers each point of a shape has. */
+  export class VertexArray {
+    constructor(options: { context: object; attributes: object[] });
+  }
   interface Primitive {
     attributes: ModelAttribute[];
     material?: { metallicRoughness?: { baseColorFactor?: unknown; metallicFactor?: number; roughnessFactor?: number }; emissiveFactor?: unknown };
@@ -73,8 +84,17 @@ declare module "cesium" {
     /** 4 for triangles. */
     primitiveType: number;
   }
+  export interface FrameState {
+    /** What the commands are gathered for. */
+    readonly passes: { render: boolean };
+  }
   interface Model {
-    readonly sceneGraph: { _runtimeNodes: ({ runtimePrimitives: ModelPart[] } | undefined)[] };
+    readonly sceneGraph: {
+      _runtimeNodes: ({ runtimePrimitives: ModelPart[] } | undefined)[];
+      /** Adds what draws the model to the commands of this frame. */
+      pushDrawCommands(frame: FrameState): void;
+    };
+    update(frame: FrameState): void;
   }
   interface ModelPart {
     primitive: ModelPrimitive;
@@ -133,7 +153,9 @@ declare module "cesium" {
     readonly allUniforms: object;
     isDestroyed(): boolean;
   }
+  export const ShaderProgram: { fromCache(options: object): ShaderProgram };
   export class DrawCommand {
+    constructor(options: object);
     static shallowClone(command: DrawCommand, result?: DrawCommand): DrawCommand;
     pass?: number;
     /** Whether something about it has changed since the last picture. */
@@ -142,7 +164,7 @@ declare module "cesium" {
     /** Whether it is left out where its bounding volume cannot be seen. */
     cull: boolean;
     /** The piece of ground it draws, if it draws one. */
-    owner?: { _distance?: number; data?: { renderedMesh?: { encoding: { hasVertexNormals: boolean } } } };
+    owner?: { level?: number; _distance?: number; data?: { renderedMesh?: { encoding: { hasVertexNormals: boolean } }; vertexArray?: object } };
     /** The points and corners. Copies of the command share them. */
     vertexArray: object;
     shaderProgram: ShaderProgram;
@@ -150,6 +172,8 @@ declare module "cesium" {
     uniformMap: object;
     derivedCommands: { shadows?: { receiveCommand?: DrawCommand; castCommands?: DrawCommand[] } };
     castShadows: boolean;
+    /** How many times it is drawn at once. */
+    instanceCount: number;
     execute(context: object, pass: PassState): void;
   }
   /** Where something is drawn. */
@@ -159,16 +183,33 @@ declare module "cesium" {
     viewport?: BoundingRectangle;
   }
   export class Framebuffer {
-    constructor(options: { context: object; depthStencilTexture: Texture; destroyAttachments: boolean });
+    constructor(options: { context: object; colorTextures?: Texture[]; depthStencilTexture?: Texture; destroyAttachments: boolean });
     destroy(): void;
   }
   export class ClearCommand {
-    constructor(options: { depth: number });
+    constructor(options: { depth?: number; color?: Color });
     depth?: number;
     framebuffer?: Framebuffer;
     execute(context: object, pass: PassState): void;
   }
-  export const Cesium3DTilePass: Record<"SHADOW", number>;
+  namespace CullingVolume {
+    const MASK_OUTSIDE: number;
+    const MASK_INDETERMINATE: number;
+  }
+  export const Cesium3DTilePass: Record<"SHADOW" | "PRELOAD_FLIGHT", number>;
+  /** The steps of choosing tiles for a picture. */
+  export const Cesium3DTilesetTraversal: {
+    /** Works out where a tile is seen from, and how coarse it looks from there. */
+    updateTile(tile: Cesium3DTile, frame: object): void;
+    /** Whether it has finer tiles, and looks too coarse without them. */
+    canTraverse(tile: Cesium3DTile): boolean;
+    loadTile(tile: Cesium3DTile, frame: object): void;
+    /** Keeps it in memory. */
+    touchTile(tile: Cesium3DTile, frame: object): void;
+    /** Draws it. */
+    selectTile(tile: Cesium3DTile, frame: object): void;
+  };
+  export const Cesium3DTilesetBaseTraversal: { selectTiles(tileset: Cesium3DTileset, frame: object): void };
   /** Asks for the tiles in a volume. What draws them goes into the list. */
   export class Cesium3DTilePassState {
     constructor(options: { pass: number; camera: Camera; cullingVolume: CullingVolume; commandList: DrawCommand[] });
@@ -176,7 +217,13 @@ declare module "cesium" {
   interface Cesium3DTileset {
     updateForPass(frameState: object, pass: Cesium3DTilePassState): void;
     readonly _selectedTiles: Cesium3DTile[];
+    readonly _selectedTilesToStyle: Cesium3DTile[];
+    readonly _requestedTiles: Cesium3DTile[];
+    readonly _emptyTiles: Cesium3DTile[];
     readonly _cache: { reset(): void };
+    /** What tiles are being chosen for, see `Cesium3DTilePass`. */
+    readonly _pass: number;
+    readonly memoryAdjustedScreenSpaceError: number;
   }
   export const WebGLConstants: Record<"FLOAT" | "FLOAT_VEC3" | "FLOAT_VEC4" | "SAMPLER_2D" | "LESS" | "REPEAT", number>;
   /** A picture on the graphics chip. */
@@ -188,8 +235,14 @@ declare module "cesium" {
     generateMipmap(): void;
     destroy(): void;
   }
+  interface PostProcessStage {
+    /** What draws it. */
+    _command?: { framebuffer?: object; execute(context: object, page?: PassState): void };
+    execute(context: object, ...from: (Texture | undefined)[]): void;
+  }
   interface PostProcessStageCollection {
     getOutputTexture(stage: string): Texture | undefined;
+    getStageByName(name: string): PostProcessStage | PostProcessStageComposite | undefined;
     readonly outputTexture: Texture;
     update(context: object, logDepth: boolean, hdr: boolean): void;
     /** Brings the finished picture onto the page. */
@@ -259,5 +312,15 @@ declare module "cesium" {
     /** 0 adds to the parent tile, 1 replaces it. */
     refine: number;
     readonly contentReady: boolean;
+    readonly contentFailed: boolean;
+    /** It holds something to be drawn, and not only more tiles. */
+    readonly hasRenderableContent: boolean;
+    /** Which sides of what one sees it may cross. */
+    visibility(frame: object, parentMask: number): number;
+    /** Metres. */
+    readonly _distanceToCamera: number;
+    /** Pixels, from where the camera is; or those that all of the city would be off, if it is left out. */
+    getScreenSpaceError(frame: object, ofParent: boolean): number;
+    updatePriority(): void;
   }
 }

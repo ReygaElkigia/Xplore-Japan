@@ -6,13 +6,15 @@ import { himejiKeep, himejiPassage, himejiTower, matsueKeep, osakaKeep } from ".
 import type { Lamps } from "./lamps";
 import type { Nearby } from "./nearby";
 import type { Land } from "./land";
-import type { Light, Mesh } from "./mesh";
+import { type Light, type Mesh, trianglesIn } from "./mesh";
 import { MODEL } from "./model-paint";
 import { SENSO_JI } from "./sensoji";
 import { OWN_LIGHT, paintedShader, setPrecinct } from "./shaders";
 import type { Thing } from "./solid";
+import { rest } from "./squares";
 import { FUJI } from "./station";
 import { skytree, televisionTower, tokyoTower } from "./tower";
+import { ownTriangles } from "./triangles";
 
 export interface Building {
   /** Its number in the city data, where it is a plain block. */
@@ -135,19 +137,22 @@ export class Landmarks {
       buildings.map(async ({ make, turn = 0 }, i) => {
         const mesh = make();
         if (site.flood) footlights(mesh, site.flood);
-        const url = URL.createObjectURL(mesh.toFile());
+        const file = mesh.toFile();
+        const url = URL.createObjectURL(file);
         const [name, lon, lat, turned] = [`${site.lat}/${i}`, CesiumMath.toDegrees(spots[i].longitude), CesiumMath.toDegrees(spots[i].latitude), CesiumMath.toRadians(turn - axis)];
         this.lamps.set(name, lon, lat, mesh.lamps, turned);
         if (mesh.handles.length) this.uses(name, { lon, lat, height: spots[i].height, handles: mesh.handles }, turned);
         const frame = Transforms.eastNorthUpToFixedFrame(Cartographic.toCartesian(spots[i]));
         const modelMatrix = Matrix4.multiplyByMatrix3(frame, Matrix3.fromRotationZ(turned), new Matrix4());
-        const model = await Model.fromGltfAsync({ url, modelMatrix, customShader, upAxis: Axis.Z, forwardAxis: Axis.X, ...OWN_LIGHT });
+        const [model, triangles] = await Promise.all([Model.fromGltfAsync({ url, modelMatrix, customShader, upAxis: Axis.Z, forwardAxis: Axis.X, allowPicking: false, ...OWN_LIGHT }), trianglesIn(file)]);
         const release = () => URL.revokeObjectURL(url);
         model.readyEvent.addEventListener(release);
         model.errorEvent.addEventListener(release);
         // The player may have left in the meantime.
-        if (left()) model.destroy();
-        else this.models.push(this.scene.primitives.add(model));
+        if (left()) return void model.destroy();
+        ownTriangles.set(model, triangles);
+        rest(model);
+        this.models.push(this.scene.primitives.add(model));
       }),
     );
   }

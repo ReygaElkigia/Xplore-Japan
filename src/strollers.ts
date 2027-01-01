@@ -53,6 +53,8 @@ interface Walker extends Stroller {
 /** Metres between the middles of two people who pass each other, and of two friends. */
 const ROOM = 0.62;
 const CLOSE = 0.56;
+/** Metres to both sides of a spot where others count as being there. */
+const AROUND = 12;
 /** Metres from the kerb where one waits. */
 const WAIT = 0.6;
 const TURN = 2 * Math.PI;
@@ -80,6 +82,8 @@ const CELL = 5;
 const cellOf = (x: number, y: number) => Math.floor(x / CELL) * 65536 + Math.floor(y / CELL);
 
 const clamp = (v: number, low: number, high: number) => Math.min(high, Math.max(low, v));
+/** How full the ways are so many metres from the player, when people are about as far as `reach`. */
+const fullness = (away: number, reach: number) => clamp((reach - away) / (reach * 0.55), 0, 1);
 const turned = (angle: number) => ((((angle + Math.PI) % TURN) + TURN) % TURN) - Math.PI;
 
 /** A spot of a walk, and the way it runs there: x, y, z, and east and north of that way. */
@@ -146,6 +150,8 @@ export class Strollers {
   private weights: number[] = [];
   private room = 0;
   private reach = 0;
+  /** How many there can be, as a share of those who fit. */
+  private packed = 1;
   private measured: [x: number, y: number, busy: number] = [Infinity, 0, 0];
   /** Things that stand on the pavement, as x, y and radius, by the square they are in. */
   private readonly solids = new Map<number, number[]>();
@@ -189,12 +195,17 @@ export class Strollers {
     }
   }
 
-  /** New ways around the player. Everybody stays on theirs as long as it is still known. */
-  learn(ways: Walkways): void {
+  /** New ways around the player. Everybody stays on theirs as long as it is still known. `built` says that no houses were missing before. */
+  learn(ways: Walkways, built = false): void {
     const old = this.ways;
     this.ways = ways;
     this.measured[0] = Infinity;
     const same = new Map(ways.walks.map((walk, i) => [nameOf(walk), i]));
+    // Then it is clear what they leave of a walk that is still there.
+    for (const was of built ? old.walks : []) {
+      const [gaps, now] = [this.gaps.get(was), ways.walks[same.get(nameOf(was)) ?? -1]];
+      if (gaps && now?.room === was.room && now.line.length === was.line.length && was.line.every((v, i) => v === now.line[i])) this.gaps.set(now, gaps);
+    }
     for (const one of this.people) {
       if (one.out || one.with) continue;
       const was = old.walks[one.step.walk];
@@ -301,13 +312,20 @@ export class Strollers {
         const much = this.busyOn(walk);
         if (much <= 0) return 0;
         let near = 0;
-        for (let i = 0; i < line.length; i += PER_STEP) near += clamp((reach - Math.hypot(line[i] - x, line[i + 1] - y)) / (reach * 0.55), 0, 1);
+        for (let i = 0; i < line.length; i += PER_STEP) near += fullness(Math.hypot(line[i] - x, line[i + 1] - y), reach);
         return ((much * length) / 10) * (near / (line.length / PER_STEP));
       });
       this.room = this.weights.reduce((a, b) => a + b, 0);
       this.reach = reach;
       if (this.room * busy < this.people.length * 1.15 || reach < most * 0.62) return;
     }
+  }
+
+  /** How many people there should be. Keeps what share that is of those who fit. */
+  private wanted(busy: number): number {
+    const many = Math.min(this.people.length, Math.round(this.room * busy));
+    this.packed = Math.max(many, 1) / Math.max(this.room, 1);
+    return many;
   }
 
   /** One step. `busy` is how many people are about, where 1 is much. */
@@ -319,7 +337,7 @@ export class Strollers {
     const { reach } = this;
     // Far away they are so small that nobody sees them come and go.
     const seen: Watcher["seen"] = (x, y) => Math.hypot(x - watcher.x, y - watcher.y) < Math.max(55, reach * 0.85) && watcher.seen(x, y);
-    const wanted = Math.min(people.length, Math.round(this.room * busy));
+    const wanted = this.wanted(busy);
     let there = people.reduce((sum, { out }) => sum + (out ? 0 : 1), 0);
     let tried = 0;
     for (const one of people) {
@@ -332,9 +350,14 @@ export class Strollers {
       if (one.leaves && one.share <= 0) [one.out, one.leaves] = [true, false];
       if (!one.out && !one.leaves) {
         const far = Math.hypot(one.x - watcher.x, one.y - watcher.y);
+        const needless = there > wanted + 2 || one.stuck > 12;
         if (far > reach * 1.25) one.leaves = true;
-        else if ((far > reach * 0.8 || there > wanted + 2 || one.stuck > 12) && tried < 3 && (tried++, !seen(one.x, one.y))) one.leaves = true;
-      } else if (one.out && there < wanted && tried < 5) {
+        else if ((needless || far > reach * 0.8) && tried < 3) {
+          tried++;
+          // Those far ahead may stay, since the player comes to them.
+          one.leaves = !(needless ? seen : watcher.seen)(one.x, one.y);
+        }
+      } else if (one.out && there < wanted && tried < 12) {
         tried++;
         if (this.enter(one, { ...watcher, reach, seen })) there += 1 + one.friends.length;
       }
@@ -385,6 +408,11 @@ export class Strollers {
       if (s < from - 0.3 || s > to + 0.3) [best, least] = [i, aside];
     }
     return best;
+  }
+  /** Whether somebody is with them to talk to. */
+  inCompany(i: number): boolean {
+    const { with: pal, friends, doing } = this.people[i];
+    return (!!pal || friends.length > 0) && doing !== "phone";
   }
   /** They stop for a moment and answer. Returns whether they were greeted before. */
   greet(i: number): boolean {
@@ -526,15 +554,15 @@ export class Strollers {
   fill(busy: number, watcher: Pick<Watcher, "x" | "y" | "reach">): void {
     this.measure(watcher, busy);
     const [{ x, y }, { reach }] = [watcher, this];
-    const wanted = Math.min(this.people.length, Math.round(this.room * busy));
+    const wanted = this.wanted(busy);
     let there = 0;
     for (const one of this.people) one.out = true;
     for (const one of this.people)
-      for (let n = 0; n < 8 && one.out && !one.with && there < wanted; n++) if (this.enter(one, { x, y, reach, seen: (u, v) => Math.hypot(u - x, v - y) < 2.5 })) there += 1 + one.friends.length;
+      for (let n = 0; n < 8 && one.out && !one.with && there < wanted; n++) if (this.enter(one, { x, y, reach, seen: (u, v) => Math.hypot(u - x, v - y) < 2.5, ahead: () => false })) there += 1 + one.friends.length;
     for (const one of this.people) one.share = one.out ? 0 : 1;
   }
 
-  private enter(one: Walker, { x, y, reach, seen }: Watcher): boolean {
+  private enter(one: Walker, { x, y, reach, seen, ahead }: Watcher): boolean {
     const { random: r, people } = this;
     let pick = r() * this.room;
     const i = this.weights.findIndex((w) => (pick -= w) < 0);
@@ -548,7 +576,10 @@ export class Strollers {
     if (s > from - 1 && s < to + 1) return false;
     const [px, py, pz, ux, uy] = spotOn(walk, forward, s);
     const [ax, ay] = [px - uy * off, py + ux * off];
-    if (Math.hypot(ax - x, ay - y) > reach * 1.05 || seen(ax, ay) || people.some((o) => !o.out && Math.hypot(o.x - ax, o.y - ay) < 1.3)) return false;
+    const away = Math.hypot(ax - x, ay - y);
+    if (away > reach * 1.05 || people.some((o) => !o.out && Math.hypot(o.x - ax, o.y - ay) < 1.3)) return false;
+    // The street that one looks along is as full far away as close by, since that is where one is going.
+    if (this.fullAt(i, forward ? s : walk.length - s) >= (ahead(ax, ay) ? 1 : fullness(away, reach)) || seen(ax, ay)) return false;
     const heading = Math.atan2(uy, ux);
     // Most go on in the direction they are going now.
     const goal = heading + (r() + r() - 1) * 1.6;
@@ -557,6 +588,15 @@ export class Strollers {
     // Some stand already.
     if (r() < 0.14) this.rest(one);
     return true;
+  }
+
+  /** How many people are around a spot of a walk, as a share of those who belong there. */
+  private fullAt(walk: number, at: number): number {
+    const own = this.ways.walks[walk];
+    let near = 0;
+    for (const { out, step, s, friends, with: other } of this.people) if (!out && !other && step.walk === walk && Math.abs((step.forward ? s : own.length - s) - at) < AROUND) near += 1 + friends.length;
+    const long = Math.min(own.length, at + AROUND) - Math.max(0, at - AROUND);
+    return (near * 10) / (long * this.busyOn(own) * this.packed);
   }
 
   private rest(one: Walker): void {

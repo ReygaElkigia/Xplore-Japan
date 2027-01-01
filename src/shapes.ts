@@ -89,24 +89,26 @@ export function withinHouses(crossings: Crossing[], open: boolean): [from: numbe
     if (list) list.push(one);
     else houses.set(one[2], [one]);
   }
+  return [...houses.values()].flatMap((list) => withinHouse(list, open));
+}
+/** The same, for a line that only goes through the walls of one house. */
+export function withinHouse(crossings: Crossing[], open: boolean): [from: number, to: number][] {
   const parts: [number, number][] = [];
-  for (const list of houses.values()) {
-    list.sort((a, b) => a[0] - b[0]);
-    let [deep, least, most] = [0, 0, 0];
-    for (const [, enters] of list) {
-      deep += enters ? 1 : -1;
-      [least, most] = [Math.min(least, deep), Math.max(most, deep)];
-    }
-    // In some files, all walls of a house face inwards.
-    const sign = !open && !deep && least < 0 && !most ? -1 : 1;
-    const whole = !deep && (sign > 0 ? !least : true);
-    let now = open ? -least : 0;
-    if (now > 0) parts.push([-Infinity, list[0][0]]);
-    list.forEach(([at, enters], i) => {
-      now += enters ? sign : -sign;
-      const next = list[i + 1];
-      if (open || whole ? now > 0 : enters && next && !next[1]) parts.push([at, next?.[0] ?? Infinity]);
-    });
+  crossings.sort((a, b) => a[0] - b[0]);
+  let [deep, least, most] = [0, 0, 0];
+  for (const [, enters] of crossings) {
+    deep += enters ? 1 : -1;
+    [least, most] = [Math.min(least, deep), Math.max(most, deep)];
   }
+  // In some files, all walls of a house face inwards.
+  const sign = !open && !deep && least < 0 && !most ? -1 : 1;
+  const whole = !deep && (sign > 0 ? !least : true);
+  let now = open ? -least : 0;
+  if (now > 0) parts.push([-Infinity, crossings[0][0]]);
+  crossings.forEach(([at, enters], i) => {
+    now += enters ? sign : -sign;
+    const next = crossings[i + 1];
+    if (open || whole ? now > 0 : enters && next && !next[1]) parts.push([at, next?.[0] ?? Infinity]);
+  });
   return parts;
 }

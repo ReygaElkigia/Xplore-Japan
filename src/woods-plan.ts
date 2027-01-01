@@ -5,6 +5,7 @@ import { Footprints, MARGIN } from "./footprints";
 import { kiosksNear } from "./kiosks";
 import { castleAt, crowdOn, GSI, isUnpaved, latOf, lonOf, MAP, mapTile, metresPerDegree, onLot, PARTS, pavementOf, type Point, raisedAt, remember, xOf, yOf } from "./map-data";
 import { Mesh, type P2, type Parted } from "./mesh";
+import { fileFrom } from "./patience";
 import { bush, tree, type Tree, TREES } from "./plants";
 import { groundAt } from "./relief";
 import { inside, nearestOn } from "./shapes";
@@ -48,9 +49,9 @@ interface Planted {
 }
 
 async function photoAt(x: number, y: number): Promise<Crown[]> {
-  const res = await fetch(`${GSI}/seamlessphoto/${MAP + Math.log2(PARTS)}/${x}/${y}.jpg`);
-  if (!res.ok) return [];
-  const image = await createImageBitmap(await res.blob());
+  const file = await fileFrom(`${GSI}/seamlessphoto/${MAP + Math.log2(PARTS)}/${x}/${y}.jpg`);
+  if (!file) return [];
+  const image = await createImageBitmap(file);
   const n = image.width;
   const c = new OffscreenCanvas(n, n).getContext("2d", { willReadFrequently: true })!;
   c.drawImage(image, 0, 0);

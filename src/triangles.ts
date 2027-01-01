@@ -1,32 +1,37 @@
 import { BoundingSphere, Cartesian3, ComponentDatatype, type Model, type ModelAttribute, type ModelPrimitive, ModelReader, ModelUtility } from "cesium";
 import { HousesInView, type Sight } from "./houses-in-view";
+import type { Triangles } from "./mesh";
 import { drawOnly } from "./parts";
 import { fitter } from "./wall-fitter";
 
-/** The numbers of an attribute, with so many for each point. How many points there are is wrong in some of the packed files. */
-export function numbers(attribute: ModelAttribute, each: number, points: number): ArrayLike<number> {
+/** The numbers of an attribute as the graphics chip has them, with so many for each point. How many points there are is wrong in some of the packed files. */
+function numbers(attribute: ModelAttribute, each: number, points: number): ArrayLike<number> {
   const { buffer, byteOffset = 0, byteStride, componentDatatype, quantization } = attribute;
   const size = byteStride ?? each * ComponentDatatype.getSizeInBytes(quantization?.componentDatatype ?? componentDatatype);
   const count = buffer ? Math.min(points, Math.floor((buffer.sizeInBytes - byteOffset) / size)) : attribute.count;
   return ModelReader.readAttributeAsTypedArray({ ...attribute, count });
 }
 
-/** The triangles of a part of a model: x, y and z of each point, the points at their corners, and how many points there are. */
-export function trianglesOf(primitive: ModelPrimitive): { points: ArrayLike<number>; corners: ArrayLike<number>; count: number } | undefined {
+/** The triangles of models that were made here, each of which has a single part. */
+export const ownTriangles = new WeakMap<Model, Triangles>();
+
+/**
+ * The triangles of a part of a model, and the building that each point belongs to, if the file says so. Only when
+ * nobody here knows them, the graphics chip is asked. To answer, it first finishes everything it was told to draw,
+ * which can stop the page for a third of a second.
+ */
+export function trianglesOf(primitive: ModelPrimitive, model: Model): Triangles | undefined {
   const position = ModelUtility.getAttributeBySemantic(primitive, "POSITION");
   // Neither lines nor single points.
   if (!position || !primitive.indices || primitive.primitiveType !== 4) return;
+  const known = ownTriangles.get(model) ?? fitter.of(primitive)?.whole;
+  if (known) return known;
   const corners = ModelReader.readIndicesAsTypedArray(primitive.indices);
   let count = 0;
   for (const corner of corners) if (corner >= count) count = corner + 1;
-  return { points: numbers(position, 3, count), corners, count };
-}
-
-/** The building that each point of a part belongs to, if the file says so. */
-export function ownersOf(primitive: ModelPrimitive, model: Model, count: number): ArrayLike<number> | undefined {
   const set = ModelUtility.getFeatureIdsByLabel(primitive.featureIds, model.featureIdLabel)?.setIndex;
   const owner = set === undefined ? undefined : ModelUtility.getAttributeBySemantic(primitive, "_FEATURE_ID", set);
-  return owner && numbers(owner, 1, count);
+  return { points: numbers(position, 3, count), corners, owners: owner && numbers(owner, 1, count) };
 }
 
 const measured = new WeakSet<object>();

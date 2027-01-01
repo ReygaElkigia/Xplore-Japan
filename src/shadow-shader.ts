@@ -20,6 +20,7 @@ const HOLES = /* glsl */ `
 in vec2 v_texCoord_0;
 in vec2 v_texCoord_1;
 in vec3 v_own;
+uniform sampler2D u_sheet;
 ${CLOUDY}
 ${IN_LEAF}
 void main() {
@@ -30,7 +31,7 @@ void main() {
     if (stuff == 25.0 ? leaves < 0.99 && fract(extra) * 0.7 + 0.3 * noise(v_own * 3.1) >= leaves : twigHidden(extra, v_texCoord_0)) discard;
     // Where the map is too coarse for a leaf, a share of the light gets through.
     float share = 0.26 + 0.40 * hash3(floor(v_own * 60.0));
-    if (texture(czm_xSigns, v_texCoord_0).a < mix(0.45, share, smoothstep(0.0012, 0.0050, max(fwidth(v_texCoord_0.x), fwidth(v_texCoord_0.y))))) discard;
+    if (texture(u_sheet, v_texCoord_0).a < mix(0.45, share, smoothstep(0.0012, 0.0050, max(fwidth(v_texCoord_0.x), fwidth(v_texCoord_0.y))))) discard;
   }
   out_FragColor = vec4(1.0);
 }

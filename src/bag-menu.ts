@@ -2,7 +2,8 @@ import { album, type Photo } from "./album";
 import { type Bag, yenText } from "./bag";
 import { card } from "./cards";
 import { type Food, type Item, TOOLS } from "./items";
-import { type Place, PLACES } from "./places";
+import { LINE, numberOf } from "./line";
+import type { Place } from "./places";
 import { putAway } from "./portraits";
 import { stampOf } from "./stamps";
 
@@ -86,7 +87,7 @@ export class BagMenu {
   }
 
   private turnTo(place: Place, pressed: boolean): void {
-    const slot = part("stamp-slots").children[PLACES.indexOf(place)] as HTMLButtonElement;
+    const slot = part("stamp-slots").children[LINE.findIndex((stop) => stop.place === place)] as HTMLButtonElement;
     slot.click();
     slot.scrollIntoView({ block: "center" });
     slot.focus({ preventScroll: true });
@@ -95,14 +96,15 @@ export class BagMenu {
 
   private showStamps(): void {
     const { bag } = this;
-    const got = PLACES.filter(({ id }) => bag.stamped(id)).length;
-    part("stamps-note").textContent = got === PLACES.length ? "The book is full. You have been everywhere!" : got ? `${got} of ${PLACES.length} stamps.` : "Every place has a stand with its own stamp, close to where you arrive.";
+    const got = LINE.filter(({ place }) => bag.stamped(place.id)).length;
+    part("stamps-note").textContent = got === LINE.length ? "The book is full. You have been everywhere!" : got ? `${got} of ${LINE.length} stamps` : "Every stop has a stand with its own stamp, close to where you arrive.";
     const info = part("stamp-info");
     info.hidden = true;
     info.classList.remove("pressed");
-    const slots = PLACES.map((place) => {
+    const slots = LINE.map((stop) => {
+      const { place } = stop;
       const day = bag.stamped(place.id);
-      const round = el("span", { className: "round" });
+      const round = el("span", { className: "round", textContent: numberOf(stop) });
       if (day) {
         const key = place.id + day;
         const stamp = this.stamps.get(key) ?? stampOf(place, day);

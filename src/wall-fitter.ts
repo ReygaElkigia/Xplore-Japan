@@ -1,6 +1,6 @@
 import { Buffer, BufferUsage, Cartesian3, ComponentDatatype, Matrix4, type Model, type ModelAttribute, type ModelPrimitive, ModelReader, ModelUtility, Transforms, type VertexBuffer } from "cesium";
 import type { Front, Kind } from "./bays";
-import type { P3 } from "./mesh";
+import type { P3, Triangles } from "./mesh";
 import type { Part } from "./wall-fit";
 import type { FitReply, FitRequest } from "./wall-fit.worker";
 
@@ -11,7 +11,7 @@ export interface Unpacked {
   attributeData: Record<string, { array: Numbers } | undefined>;
 }
 /** A part of a city file whose walls are measured, see wall-fit.ts. */
-export interface Measured extends Pick<Part, "low" | "uprights" | "whose" | "box" | "stretches" | "sizes"> {
+export interface Measured extends Pick<Part, "low" | "uprights" | "whose" | "plots" | "box" | "stretches" | "sizes"> {
   id: number;
   /** The numbers for the shader: here, and once they are on the graphics chip. */
   along: Uint16Array<ArrayBuffer>;
@@ -22,6 +22,8 @@ export interface Measured extends Pick<Part, "low" | "uprights" | "whose" | "box
   at?: P3;
   /** It holds houses, whose neighbours matter. */
   houses?: boolean;
+  /** All of its shape, as it was unpacked. Of houses, what lies near the ground is enough. */
+  whole?: Triangles;
 }
 
 /** The ways east, north and up at some spot. */
@@ -38,8 +40,8 @@ class WallFitter {
   private readonly worker = new Worker(new URL("./wall-fit.worker.ts", import.meta.url), { type: "module" });
   private readonly waiting = new Map<number, (reply: FitReply) => void>();
   private readonly parts = new Map<number, Measured>();
-  /** Parts by the numbers of their points, and by the buffer that those went into. */
-  private readonly byPoints = new WeakMap<object, Measured>();
+  /** Parts and their shapes by the numbers of their points, and parts by the buffer that those went into. */
+  private readonly byPoints = new WeakMap<object, [Measured, Triangles]>();
   private readonly byBuffer = new WeakMap<object, Measured>();
   private next = 0;
   private handed = 0;
@@ -66,8 +68,8 @@ class WallFitter {
     const { createVertexBuffer } = Buffer;
     Buffer.createVertexBuffer = (options) => {
       const buffer = createVertexBuffer.call(Buffer, options);
-      const part = options.typedArray && this.byPoints.get(options.typedArray.buffer);
-      if (part) this.follow(part, buffer);
+      const known = options.typedArray && this.byPoints.get(options.typedArray.buffer);
+      if (known) this.follow(...known, buffer);
       return buffer;
     };
   }
@@ -104,15 +106,16 @@ class WallFitter {
     if (normal && reply.normals) normal.array = reply.normals;
     if (owner) owner.array = reply.owners as Numbers;
     if (reply.what === "failed") return unpacked;
-    const { along, around, low, uprights, whose, box, stretches, sizes } = reply;
-    const part: Measured = { id, along, around, low, uprights, whose, box, stretches, sizes };
+    const { along, around, low, uprights, whose, plots, box, stretches, sizes } = reply;
+    const part: Measured = { id, along, around, low, uprights, whose, plots, box, stretches, sizes };
     this.parts.set(id, part);
-    this.byPoints.set(reply.points.buffer, part);
+    this.byPoints.set(reply.points.buffer, [part, reply]);
     return unpacked;
   }
 
   /** Forgets a part together with its shape. */
-  private follow(part: Measured, buffer: VertexBuffer): void {
+  private follow(part: Measured, { points, corners, owners }: Triangles, buffer: VertexBuffer): void {
+    part.whole = { points, corners, owners };
     this.byBuffer.set(buffer, part);
     const { destroy } = buffer;
     buffer.destroy = () => {
@@ -192,6 +195,7 @@ class WallFitter {
     for (const part of parts) {
       if (part.houses) continue;
       part.houses = true;
+      part.whole = undefined;
       this.handed++;
       this.post({ what: "place", id: part.id, file: parts[0].id, at: part.at, names, kinds, worth });
     }

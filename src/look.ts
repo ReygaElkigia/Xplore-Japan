@@ -2,6 +2,14 @@ import { NOISE } from "./ground-light";
 import { LAMPLIGHT, SKY } from "./shaders";
 import { ROOM } from "./shared";
 
+/** The grain of the film. It also hides the steps in smooth gradients such as the sky. Needs `NOISE`. */
+export const GRAIN = /* glsl */ `
+vec3 grainy(vec3 color) {
+  color = clamp(color, 0.0, 1.0);
+  return color + (hash2(gl_FragCoord.xy + 7.0 + 61.0 * mod(czm_frameNumber, 16.0)) - 0.5) * mix(0.022, 0.008, dot(color, vec3(0.333)));
+}
+`;
+
 /** What the picture holds, as light. See `ROOM`. */
 const KEPT = /* glsl */ `
 vec3 kept(vec3 seen) { return pow(seen, vec3(2.2)) * ${ROOM.toFixed(1)}; }
@@ -173,6 +181,7 @@ in vec2 v_textureCoordinates;
 ${SKY}
 ${LAMPLIGHT}
 ${NOISE}
+${GRAIN}
 ${KEPT}
 ${METRES}
 // How long the camera exposes. What the picture holds has gone through that already.
@@ -261,15 +270,17 @@ vec2 lostAt(float away, vec3 ray) {
 }
 
 // The sky with what covers some of a pixel: the edge of a thing that goes on next to it, or else glass or steam.
+// Here and wherever else only some pixels need an answer, textures are read with textureLod. On Windows, the other way
+// makes the driver work out the whole branch for every pixel, and in this case that was the sky with all its clouds.
 vec3 covered(vec3 sky, vec3 color, vec2 uv, vec2 pixel, vec3 ray, float ahead) {
   vec3 more = color - behind.rgb, whole = vec3(0.0);
   if (dot(more, more) < 3e-5) return sky;
   float most = 0.002, away = 0.0;
   for (int i = 0; i < 4; i++) {
     vec2 at = uv + pixel * (i < 2 ? vec2(float(i) * 2.0 - 1.0, 0.0) : vec2(0.0, float(i) * 2.0 - 5.0));
-    float depth = texture(depthTexture, at).r;
+    float depth = textureLod(depthTexture, at, 0.0).r;
     if (depth == 1.0) continue;
-    vec3 next = texture(colorTexture, at).rgb - behind.rgb;
+    vec3 next = textureLod(colorTexture, at, 0.0).rgb - behind.rgb;
     if (dot(next, next) < most) continue;
     most = dot(next, next);
     whole = next;
@@ -481,6 +492,8 @@ void main() {
   vec2 off = (uv - 0.5) * vec2(1.0, 0.8);
   light *= 1.0 - 0.45 * dot(off, off);
 
-  out_FragColor = vec4(developed(light), 1.0);
+  // At full resolution this is the last step, see screen.ts.
+  vec3 picture = developed(light);
+  out_FragColor = vec4(czm_xFine < 1.0 ? picture : grainy(picture), 1.0);
 }
 `;

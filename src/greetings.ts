@@ -1,22 +1,33 @@
 import type { Folk } from "./people";
+import type { Take } from "./recordings";
 import { shared } from "./shared";
+import type { Voice } from "./sound";
 
 /** What somebody says: in their language, how that sounds, and what it means. */
-export type Saying = [text: string, sounds?: string, means?: string];
+type Saying = [text: string, sounds?: string, means?: string];
+/** What was recorded, and the same words to read. */
+type Spoken = [voice: Take, ...saying: Saying];
+/** What a woman and what a man says. */
+type Pair = [hers: Spoken, his: Spoken];
+const both = (hers: Take, his: Take, ...saying: Saying): Pair => [[hers, ...saying], [his, ...saying]];
 
-const MORNING: Saying = ["おはようございます", "Ohayō gozaimasu", "Good morning"];
-const DAY: Saying = ["こんにちは", "Konnichiwa", "Hello"];
-const EVENING: Saying = ["こんばんは", "Konbanwa", "Good evening"];
+const MORNING = both("morningW", "morningM", "おはようございます", "Ohayō gozaimasu", "Good morning");
+const DAY = both("dayW", "dayM", "こんにちは", "Konnichiwa", "Hello");
+const EVENING = both("eveningW", "eveningM", "こんばんは", "Konbanwa", "Good evening");
+/** To those who were greeted before. */
+const AGAIN: Pair[] = [
+  [["laterW", "じゃあ、また", "Jā, mata", "See you"], ["laterM", "では、また", "Dewa mata", "See you"]],
+  [["domoW", "どうも", "Dōmo", "Hi again"], ["laterM", "では、また", "Dewa mata", "See you"]],
+];
+const ENGLISH: Pair[] = [both("helloW", "helloM", "Hello!"), [["heyW", "Hey!"], ["hiM", "Hi!"]]];
 
-/** What else some of them like to say. */
+/** What some of them like to say after that. Nobody recorded these words, so they are only to be read. */
 const OWN: Partial<Record<Folk, Saying[]>> = {
-  child: [["バイバイ！", "Baibai!", "Bye-bye!"], ["こんにちは！", "Konnichiwa!", "Hello!"]],
   old: [["お気をつけて", "Oki o tsukete", "Take care on your way"], ["ようこそ", "Yōkoso", "Welcome"]],
   kimono: [["ようこそ", "Yōkoso", "Welcome"], ["ごゆっくりどうぞ", "Goyukkuri dōzo", "Take your time"]],
   worker: [["お疲れさまです", "Otsukaresama desu", "Thank you for your hard work"]],
-  tourist: [["Hello! Is it your first time here, too?"], ["Hi! Lovely place, isn't it?"], ["Hello there! Enjoy your walk."]],
+  tourist: [["Is it your first time here, too?"], ["Lovely place, isn't it?"], ["Enjoy your walk."]],
 };
-
 /** What the weather makes them say. */
 function weather(): Saying[] {
   const { rain, flakes, cold, night, cloud } = shared;
@@ -27,10 +38,21 @@ function weather(): Saying[] {
   return night < 0.2 && cloud < 0.45 ? [["いいお天気ですね", "Ii otenki desu ne", "Lovely weather, isn't it?"]] : [];
 }
 
-/** How somebody answers a greeting: mostly by the time of day. `again` is for those who were greeted before. */
-export function answerOf(folk: Folk, again: boolean): Saying {
-  const usual = shared.hour < 4 || shared.hour >= 17.5 ? EVENING : shared.hour < 10.5 ? MORNING : DAY;
-  const others = folk === "tourist" ? OWN.tourist! : [...(OWN[folk] ?? []), ...weather()];
-  if (folk !== "tourist" && ((!again && Math.random() < 0.6) || !others.length)) return usual;
-  return others[Math.floor(Math.random() * others.length)];
+const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
+
+/** How somebody answers a greeting: what one hears, and what one reads. `again` is for those who were greeted before. */
+export function answerOf({ folk, woman, again }: Pick<Voice, "woman"> & { folk: Folk; again: boolean }): { voice: Take; saying: Saying } {
+  const { hour } = shared;
+  const own = (pair: Pair) => pair[woman ? 0 : 1];
+  const english = folk === "tourist";
+  if (again && !english) {
+    const [voice, ...saying] = own(pick(AGAIN));
+    return { voice, saying };
+  }
+  const [voice, text, sounds, means] = own(english ? pick(ENGLISH) : hour < 4 || hour >= 17.5 ? EVENING : hour < 10.5 ? MORNING : DAY);
+  const more = english ? OWN.tourist! : [...(OWN[folk] ?? []), ...weather()];
+  // Children are shy.
+  if (!more.length || folk === "child" || Math.random() < 0.4) return { voice, saying: [text, sounds, means] };
+  const [further, its, meant] = pick(more);
+  return { voice, saying: english ? [`${text} ${further}`] : [`${text}。${further}`, `${sounds}. ${its}`, `${means}. ${meant}`] };
 }

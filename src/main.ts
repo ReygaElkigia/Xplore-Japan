@@ -1,6 +1,9 @@
 import "@fontsource-variable/overpass";
 import "./style.css";
+import { Board } from "./board";
+import { Compass } from "./compass";
 import { Hands } from "./hands";
+import { further, numberOf, stopOf } from "./line";
 import { TravelMap } from "./map";
 import { type Place, PLACES } from "./places";
 import { detectDevice, SettingsMenu } from "./settings";
@@ -16,6 +19,7 @@ const each = (selector: string, todo: () => void) => {
 const SPOT = "xplore-spot";
 /** Metres between two spots, roughly. */
 const between = (a: Destination | Place, b: Destination | Place) => Math.hypot(a.lat - b.lat, (a.lon - b.lon) * 0.82) * 111_000;
+const nearest = (to: Destination) => to.place ?? PLACES.reduce((a, b) => (between(b, to) < between(a, to) ? b : a));
 
 /** A spot written as "lat,lon,heading", if it is one in Japan. */
 function parse(text: string | null): Destination | undefined {
@@ -34,13 +38,16 @@ function firstStop(): Destination {
   }
   return parse(location.hash.slice(1)) ?? parse(last) ?? { ...PLACES[0], place: PLACES[0] };
 }
-/** Such as "Ginza, Tokyo", or "3 km from Ginza". */
-function nameOf(to: Destination): string {
-  if (to.place) return to.place.name === to.place.city ? to.place.name : `${to.place.name}, ${to.place.city}`;
-  const near = PLACES.reduce((a, b) => (between(b, to) < between(a, to) ? b : a));
-  return `${Math.max(1, Math.round(between(near, to) / 1000))} km from ${near.name}`;
+/** What a sign says about a spot: "Ginza", or "3 km from Ginza"; and whether it is at that place. */
+function signOf(to: Destination): [name: string, near: Place, exact: boolean] {
+  const near = nearest(to);
+  return to.place ? [near.name, near, true] : [`${Math.max(1, Math.round(between(near, to) / 1000))} km from ${near.name}`, near, false];
 }
-const pictureOf = ({ place }: Destination) => (place ? `url("./places/${place.id}.webp")` : "none");
+/** The same in one line, such as "Ginza, Tokyo". */
+function nameOf(to: Destination): string {
+  const [name, { city }, exact] = signOf(to);
+  return exact && name !== city ? `${name}, ${city}` : name;
+}
 
 async function start(): Promise<void> {
   const settings = new SettingsMenu(detectDevice());
@@ -50,8 +57,9 @@ async function start(): Promise<void> {
   const mode = () => body.dataset.mode as "title" | "travel" | "walk";
   /** Where one starts to walk, or goes on. */
   let next = firstStop();
-  /** Where the world is on its way to. */
+  /** Where the world is on its way to, and where it got to. */
   let coming: Destination | undefined;
+  let there: Destination | undefined;
   let since = 0;
   let stage: Stage | undefined;
   let hands: Hands | undefined;
@@ -68,27 +76,47 @@ async function start(): Promise<void> {
 
   // ---- On the way
   const report = (share: number, note: string) => {
+    titleBoard.done = share;
+    $("display").style.setProperty("--done", String(share));
+    $("loading-bar").ariaValueNow = String(Math.round(share * 100));
     $("loading-note").textContent = note;
-    $<HTMLProgressElement>("loading-bar").value = share;
+    const soon = share > 0.85;
+    $("loading-when").textContent = soon ? "Arriving at" : "Next stop";
+    $("loading-when-ja").textContent = soon ? "まもなく" : "つぎは";
     $("loading-start").hidden = performance.now() - since < 15_000;
-    $("title-note").textContent = `Loading ${nameOf(next)}, ${Math.round(share * 100)}%`;
+    $("title-note").textContent = `Getting this place ready, ${Math.round(share * 100)}%`;
+  };
+  /** Shows on the title and the loading screen where one will be next. */
+  const announce = (from?: Place) => {
+    const [name, near, exact] = signOf(next);
+    const stop = stopOf(near);
+    titleBoard.show(name, near, exact);
+    const picture = exact ? `url("./places/${near.id}.webp")` : "none";
+    $("backdrop").style.backgroundImage = $("passing").style.backgroundImage = picture;
+    $("display").style.setProperty("--stop", stop.region.color);
+    $("loading-badge").hidden = !exact;
+    $("loading-badge").lastElementChild!.textContent = numberOf(stop);
+    $("loading-title").textContent = name;
+    $("loading-ja").textContent = exact ? near.ja : "";
+    $("loading-from").textContent = (from && from !== near ? from : further(stop, -1).place).name;
+    $("loading-to").textContent = name;
+    $("loading-about").textContent = exact ? near.about : "";
   };
 
   /** Gets a place ready, behind the title or the loading screen. */
-  async function load(to: Destination): Promise<void> {
+  async function load(to: Destination, from?: Place): Promise<void> {
+    clearTimeout(chosen);
     coming = next = to;
     since = performance.now();
     delete body.dataset.live;
-    const { place } = to;
-    $("play-where").textContent = nameOf(to);
-    $("backdrop").style.backgroundImage = $("loading").style.backgroundImage = pictureOf(to);
-    $("loading-title").textContent = place ? `On the way to ${place.name}` : "On the way";
-    $("loading-ja").textContent = place?.ja ?? "";
+    announce(from);
     $("title-note").removeAttribute("role");
     report(0, "Starting");
     try {
       const world = await ready;
-      if (coming !== to || !(await world.travel(to, report))) return;
+      const arrived = coming === to && (await world.travel(to, (share, note) => coming === to && report(share, note)));
+      if (arrived) there = to;
+      if (!arrived || coming !== to) return;
       coming = undefined;
       if (mode() === "travel") walk(true);
       else show();
@@ -99,26 +127,44 @@ async function start(): Promise<void> {
       setMode("title");
       $("play").focus({ preventScroll: true });
       $("title-note").setAttribute("role", "alert");
-      $("title-note").textContent = `Could not load ${nameOf(to)}. Check your connection, then press Play again.`;
+      $("title-note").textContent = `Could not load ${nameOf(to)}. Check your connection, then press Start walking again.`;
     }
   }
 
   const travel = (to: Destination) => {
+    const from = mode() === "walk" ? nearest(here()) : undefined;
     hands?.rest();
     setMode("travel");
     pauseMenu.close();
     map.close();
-    void load(to);
+    void load(to, from);
     $("loading-back").focus();
   };
 
   // ---- The title
+  /** Picks another start, from the arrows on the sign. It loads once one rests on it, unless every megabyte counts. */
+  let chosen = 0;
+  const { connection } = navigator as Navigator & { connection?: { saveData?: boolean } };
+  const titleBoard = new Board($("title-board"), (place) => {
+    clearTimeout(chosen);
+    next = { ...place, place };
+    coming = undefined;
+    delete body.dataset.live;
+    announce();
+    titleBoard.done = 0;
+    $("title-note").textContent = "";
+    if (!connection?.saveData) chosen = window.setTimeout(() => void load(next), 900);
+  });
+  const arrivalBoard = new Board($("arrival-board"));
+  const pauseBoard = new Board($("pause-board"));
+
   /** Lets the menu look out on the place where the walk starts. */
   const show = () => {
-    if (!stage?.arrived) return;
+    if (!stage?.arrived || there !== next) return;
     stage.doing = "show";
     body.dataset.live = "";
-    $("title-note").textContent = `${nameOf(next)}. ${stage.now}`;
+    titleBoard.done = 1;
+    $("title-note").textContent = "";
   };
   const showTitle = () => {
     setMode("title");
@@ -126,13 +172,25 @@ async function start(): Promise<void> {
     $("play").focus({ preventScroll: true });
   };
   $("play").onclick = () => {
-    if (stage?.arrived) return walk(true);
+    if (stage?.arrived && there === next) return walk(true);
     setMode("travel");
     $("loading-back").focus();
-    if (!coming) void load(next);
+    if (coming !== next) void load(next);
   };
   $("loading-back").onclick = showTitle;
   $("loading-start").onclick = () => stage?.startNow();
+
+  /** The time in the city, such as 18:42, and how the weather is once one is there. */
+  const tell = () => {
+    if (!stage) return;
+    const now = stage.arrived ? stage.now : stage.now.slice(0, 5);
+    if ($("clock").textContent === now) return;
+    $("clock").textContent = $("title-clock").textContent = now;
+    const [hour, minute] = now.slice(0, 5).split(":").map(Number);
+    $("hour-hand").setAttribute("transform", `rotate(${hour * 30 + minute / 2})`);
+    $("minute-hand").setAttribute("transform", `rotate(${minute * 6})`);
+    $("station-clock").hidden = false;
+  };
 
   // ---- On foot
   const walk = (fresh = false) => {
@@ -142,8 +200,7 @@ async function start(): Promise<void> {
     if (fresh) {
       hands?.arrive();
       const { place, lon, lat } = next;
-      $("place-name").textContent = place?.name ?? "Your own route";
-      $("place-ja").textContent = place?.ja ?? "";
+      arrivalBoard.show(...signOf(next));
       $("place-about").textContent = place?.about ?? (stage.city.hasBuildings(lon, lat) ? "This area has 3D buildings." : "Terrain only. There are no 3D buildings here.");
       $("notice").hidden = stage.city.failures === 0;
       $("notice").textContent = "Some 3D data did not load. Travel here once more to try again.";
@@ -155,7 +212,7 @@ async function start(): Promise<void> {
     stage.canvas.focus({ preventScroll: true });
     void grab();
   };
-  $("place-sign").onanimationend = () => $("hud").classList.remove("fresh");
+  $("arrival").onanimationend = () => $("hud").classList.remove("fresh");
 
   let hinted = 0;
   const hint = (text: string) => {
@@ -190,7 +247,7 @@ async function start(): Promise<void> {
   const pause = () => {
     if (mode() !== "walk" || document.querySelector("dialog[open]")) return;
     hold();
-    $("pause-where").textContent = nameOf(here());
+    pauseBoard.show(...signOf(here()));
     pauseMenu.showModal();
   };
   const goOn = () => {
@@ -200,8 +257,8 @@ async function start(): Promise<void> {
   $("resume").onclick = () => pauseMenu.close();
   $("open-pause").onclick = pause;
   $("leave").onclick = () => {
-    next = here();
-    $("play-where").textContent = nameOf(next);
+    next = there = here();
+    announce();
     hands?.rest();
     showTitle();
     pauseMenu.close();
@@ -215,7 +272,10 @@ async function start(): Promise<void> {
   const openMap = () => {
     const walking = mode() === "walk";
     if (walking) hold();
-    if (stage) stage.covered = true;
+    if (stage) {
+      stage.covered = true;
+      stage.sound.play("unfold", { loud: 0.25 });
+    }
     map.open(walking ? stage?.walker : undefined);
   };
   map.onClose = () => {
@@ -230,14 +290,16 @@ async function start(): Promise<void> {
   each(".open-sources", () => $<HTMLDialogElement>("sources").showModal());
   // A click beside a window closes it, too.
   for (const window of document.querySelectorAll<HTMLDialogElement>("dialog.window")) window.addEventListener("click", (e) => e.target === window && window.close());
+  // Whatever one presses on a sign or in a window can be heard.
+  addEventListener("click", ({ target }) => (target as Element).closest("#title button, #pause button, #loading button, .window :is(button, input), #map button") && stage?.sound.play("click", { loud: 0.12 }));
 
   addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
-    const menu = (e.target as HTMLElement).closest?.(".menu");
-    if (menu && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-      // From one button to the next, and around at the end.
-      const buttons = [...menu.querySelectorAll("button")];
-      const at = buttons.indexOf(e.target as HTMLButtonElement) + (e.key === "ArrowDown" ? 1 : -1);
+    const signs = (e.target as HTMLElement).closest?.(".signs");
+    if (signs && e.key.startsWith("Arrow")) {
+      // From one sign to the next, and around at the end.
+      const buttons = [...signs.querySelectorAll("button")];
+      const at = buttons.indexOf(e.target as HTMLButtonElement) + (e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : -1);
       buttons.at(at % buttons.length)!.focus();
       return e.preventDefault();
     }
@@ -258,8 +320,8 @@ async function start(): Promise<void> {
   // ---- And off it goes
   const ready = createStage({ view: $("view"), credits: $("credits"), stick: $("stick") }, settings, fail);
   ready.catch(fail);
-  $("play-where").textContent = nameOf(next);
-  $("backdrop").style.backgroundImage = pictureOf(next);
+  announce();
+  report(0, "Starting");
   $("play").focus({ preventScroll: true });
   stage = await ready;
   const world = stage;
@@ -272,17 +334,19 @@ async function start(): Promise<void> {
     // Esc, or another window: the player let go of the mouse.
     else pause();
   };
+  const compass = new Compass();
   world.onTick = () => {
-    if (mode() === "walk") hands?.update();
-    const { now } = world;
-    if ($("clock").textContent === now) return;
-    $("clock").textContent = now;
-    if (mode() === "title") $("title-note").textContent = `${nameOf(next)}. ${now}`;
-  };
-
-  // The address remembers where you are, so a spot can be reloaded or shared.
-  setInterval(() => {
+    tell();
     if (mode() !== "walk") return;
+    hands?.update();
+    compass.show(world.walker.heading, hands?.goal);
+  };
+  tell();
+
+  setInterval(() => {
+    tell();
+    if (mode() !== "walk") return;
+    // The address remembers where you are, so a spot can be reloaded or shared.
     const { lat, lon, heading } = world.walker;
     const spot = `${lat.toFixed(6)},${lon.toFixed(6)},${Math.round(heading)}`;
     if (location.hash.slice(1) !== spot) history.replaceState(null, "", `#${spot}`);
@@ -294,10 +358,11 @@ async function start(): Promise<void> {
   }, 1500);
 
   if (coming) return;
-  // The place loads while one still looks at the menu, unless every megabyte counts.
-  const { connection } = navigator as Navigator & { connection?: { saveData?: boolean } };
-  if (connection?.saveData) await world.paint();
-  else void load(next);
+  // The place loads while one still looks at the menu.
+  if (!connection?.saveData) return void load(next);
+  titleBoard.done = 0;
+  $("title-note").textContent = "";
+  await world.paint();
 }
 
 function fail(err: unknown, message = "The 3D world stopped working. Check your connection, and that your browser has WebGL turned on."): void {

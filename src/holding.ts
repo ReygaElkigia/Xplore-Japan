@@ -10,7 +10,8 @@ import { OWN_LIGHT } from "./shaders";
 import { moves } from "./shadow-maps";
 import { shared } from "./shared";
 import { cross } from "./shell";
-import type { SoundName } from "./sound-makers";
+import type { SoundName } from "./sound";
+import { present } from "./swatches";
 
 /** Where a thing is, seen from the eyes: x ahead, y to the left and z up. */
 interface Spot {
@@ -149,12 +150,7 @@ export class Holding {
   private first?: Model[];
   /** Shows them in front of the camera, for as long as the loading screen covers that. */
   warm(on: boolean): void {
-    const { positionWC, directionWC } = this.scene.camera;
-    const at = Cartesian3.add(positionWC, Cartesian3.multiplyByScalar(directionWC, 1.5, this.way), this.way);
-    for (const model of this.first ?? []) {
-      Matrix4.fromTranslation(at, model.modelMatrix);
-      model.show = on;
-    }
+    present(this.scene, this.first ?? [], on);
   }
 
   // ---- What the player does

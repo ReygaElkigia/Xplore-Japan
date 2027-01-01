@@ -1,6 +1,6 @@
 import { Cartesian3, Matrix4, type Model, ModelReader, Transforms } from "cesium";
 import { lineAt } from "./shapes";
-import { ownersOf, trianglesOf } from "./triangles";
+import { trianglesOf } from "./triangles";
 import { fitter } from "./wall-fitter";
 
 /** Metres around the player for which it is known what stands there, and how far one walks before that is renewed. */
@@ -9,6 +9,8 @@ const RENEW = 14;
 /** What is near is kept in squares of so many metres. */
 const CELL = 2;
 const SIDE = (2 * REACH) / CELL;
+/** Milliseconds of each frame in which that is done. */
+const SLICE = 1.5;
 /** What stands between these heights over the feet is in the way. Lower things are steps. */
 const LOW = 0.75;
 const HIGH = 1.55;
@@ -29,9 +31,17 @@ export interface Block {
 interface Shape {
   points: Float32Array;
   corners: ArrayLike<number>;
-  /** The building that a triangle belongs to, by the place of its first corner in `corners`. */
-  ownerOf?(corner: number): number;
+  /** The building that each triangle belongs to, and all there are. */
+  whose?: ArrayLike<number>;
+  owners: number[];
 }
+/** What is near some spot, by the squares it is in: where its triangles begin in `corners`. */
+interface Sorted {
+  middle: [x: number, y: number];
+  cells: number[][];
+  corners: number[];
+}
+const NOTHING: Sorted = { middle: [Infinity, 0], cells: [], corners: [] };
 
 function read(model: Model, toLocal: Matrix4): Shape[] {
   const shapes: Shape[] = [];
@@ -46,13 +56,14 @@ function read(model: Model, toLocal: Matrix4): Shape[] {
         points[i + 1] = low[i + 1] + y;
         points[i + 2] = low[i + 2] + z;
       }
-      return { points, corners: Uint32Array.from({ length: low.length / 3 }, (_, i) => i), ownerOf: (corner) => whose[corner / 3] };
+      return { points, corners: Uint32Array.from({ length: low.length / 3 }, (_, i) => i), whose, owners: [...new Set(whose)] };
     });
   ModelReader.forEachPrimitive(model, {}, (_, primitive, instances) => {
-    const triangles = trianglesOf(primitive);
+    const triangles = trianglesOf(primitive, model);
     if (!triangles) return;
-    const { points: raw, corners, count } = triangles;
-    const owners = ownersOf(primitive, model, count);
+    const { points: raw, corners, owners } = triangles;
+    // Some files have one point more than they have owners.
+    const whose = owners?.length ? Uint32Array.from({ length: corners.length / 3 }, (_, i) => owners[Math.min(corners[i * 3], owners.length - 1)]) : undefined;
     for (const { transform } of instances) {
       const m = Matrix4.multiplyTransformation(toLocal, transform, new Matrix4()) as unknown as number[];
       const points = new Float32Array(raw.length);
@@ -60,8 +71,7 @@ function read(model: Model, toLocal: Matrix4): Shape[] {
         const [x, y, z] = [raw[i], raw[i + 1], raw[i + 2]];
         for (let k = 0; k < 3; k++) points[i + k] = m[k] * x + m[4 + k] * y + m[8 + k] * z + m[12 + k];
       }
-      // Some files have one point more than they have owners.
-      shapes.push({ points, corners, ownerOf: owners?.length ? (corner) => owners[Math.min(corners[corner], owners.length - 1)] : undefined });
+      shapes.push({ points, corners, whose, owners: [...new Set(whose)] });
     }
   });
   return shapes;
@@ -113,10 +123,8 @@ export class Solid {
   private looked = -Infinity;
   /** How many models nearby still have to be read. */
   private unread = 0;
-  /** Where the squares were made for, and the triangles in them, by their place in `corners`. */
-  private middle: [x: number, y: number] = [Infinity, 0];
-  private cells: number[][] = [];
-  private corners: number[] = [];
+  private sorted = NOTHING;
+  private sorting?: Generator<void, Sorted>;
 
   constructor(
     /** What stands within so many metres of a spot. */
@@ -134,9 +142,8 @@ export class Solid {
   leave(): void {
     this.shapes = new WeakMap();
     this.things = [];
-    this.cells = [];
-    this.corners = [];
-    this.middle = [Infinity, 0];
+    this.sorted = NOTHING;
+    this.sorting = undefined;
     this.looked = -Infinity;
   }
 
@@ -150,14 +157,15 @@ export class Solid {
 
   /** To be called for every frame. With `all`, everything is there afterwards. */
   update(at: Cartesian3, all = false): void {
+    if (all) this.sorting = undefined;
+    if (!this.sort()) return;
     const [x, y] = this.local(at);
     const now = performance.now();
-    const moved = Math.hypot(x - this.middle[0], y - this.middle[1]) > RENEW;
+    const moved = Math.hypot(x - this.sorted.middle[0], y - this.sorted.middle[1]) > RENEW;
     if (!all && !moved && now - this.looked < 250) return;
     this.looked = now;
     const things = this.around(at, REACH + RENEW);
     const missing = things.filter(({ model }) => !this.shapes.has(model));
-    // To read a shape is quick, but has to wait for the graphics chip.
     for (const { model } of all ? missing : missing.slice(0, 1)) {
       this.shapes.set(model, []);
       try {
@@ -175,17 +183,33 @@ export class Solid {
     if (!moved && !missing.length && version === this.version && things.length === this.things.length && things.every(({ model }, i) => model === this.things[i].model)) return;
     this.things = things;
     this.version = version;
-    this.build(x, y);
+    this.sorting = this.sortedAround(x, y);
+    this.sort(all);
+  }
+  /** Goes on with the sorting, for a moment or to its end, and says whether that is reached. */
+  private sort(all = false): boolean {
+    for (const until = performance.now() + SLICE; this.sorting; ) {
+      const { done, value } = this.sorting.next();
+      if (done) [this.sorted, this.sorting] = [value, undefined];
+      else if (!all && performance.now() > until) return false;
+    }
+    return true;
   }
 
-  private build(x: number, y: number): void {
+  /** A hundred thousand triangles go through here, most of which are too far away. That takes longer than a frame has time. */
+  private *sortedAround(x: number, y: number): Generator<void, Sorted> {
     const cells: number[][] = Array.from({ length: SIDE * SIDE }, () => []);
     const all: number[] = [];
     const [left, right, low, top] = [x - REACH, x + REACH, y - REACH, y + REACH];
-    // A hundred thousand triangles go through here, most of which are too far away.
-    for (const { model, hidden } of this.things)
-      for (const { points: p, corners, ownerOf } of this.shapes.get(model) ?? [])
+    let done = 0;
+    for (const { model, hidden } of this.things) {
+      // Since this began, it may have been unloaded.
+      if (model.isDestroyed()) continue;
+      const shapes = this.shapes.get(model) ?? [];
+      const gone = new Set(hidden && shapes.flatMap(({ owners }) => owners.filter(hidden)));
+      for (const { points: p, corners, whose } of shapes)
         for (let i = 0; i < corners.length; i += 3) {
+          if (!(++done % 1024)) yield;
           const a = corners[i] * 3;
           const b = corners[i + 1] * 3;
           const c = corners[i + 2] * 3;
@@ -196,15 +220,14 @@ export class Solid {
           const s = Math.min(p[a + 1], p[b + 1], p[c + 1]);
           if (s > top) continue;
           const n = Math.max(p[a + 1], p[b + 1], p[c + 1]);
-          if (n < low || (ownerOf && hidden?.(ownerOf(i)))) continue;
+          if (n < low || (whose && gone.has(whose[i / 3]))) continue;
           const at = all.length;
           all.push(p[a], p[a + 1], p[a + 2], p[b], p[b + 1], p[b + 2], p[c], p[c + 1], p[c + 2]);
           for (let u = Math.max(0, Math.floor((w - left) / CELL)); u <= Math.min(SIDE - 1, Math.floor((e - left) / CELL)); u++)
             for (let v = Math.max(0, Math.floor((s - low) / CELL)); v <= Math.min(SIDE - 1, Math.floor((n - low) / CELL)); v++) if (this.touches(all, at, left + (u + 0.5) * CELL, low + (v + 0.5) * CELL)) cells[v * SIDE + u].push(at);
         }
-    this.cells = cells;
-    this.corners = all;
-    this.middle = [x, y];
+    }
+    return { middle: [x, y], cells, corners: all };
   }
   /** Whether a triangle, seen from above, reaches into the square around a spot. */
   private touches(all: number[], at: number, x: number, y: number): boolean {
@@ -226,15 +249,16 @@ export class Solid {
   /** The triangles within some metres of a spot, by where they are in `corners`. */
   private near(x: number, y: number, metres: number): Set<number> {
     const found = new Set<number>();
-    const [u, v] = [(x - this.middle[0] + REACH) / CELL, (y - this.middle[1] + REACH) / CELL];
+    const { middle, cells } = this.sorted;
+    const [u, v] = [(x - middle[0] + REACH) / CELL, (y - middle[1] + REACH) / CELL];
     const reach = metres / CELL;
     for (let i = Math.max(0, Math.floor(u - reach)); i <= Math.min(SIDE - 1, Math.floor(u + reach)); i++)
-      for (let j = Math.max(0, Math.floor(v - reach)); j <= Math.min(SIDE - 1, Math.floor(v + reach)); j++) for (const at of this.cells[j * SIDE + i] ?? []) found.add(at);
+      for (let j = Math.max(0, Math.floor(v - reach)); j <= Math.min(SIDE - 1, Math.floor(v + reach)); j++) for (const at of cells[j * SIDE + i] ?? []) found.add(at);
     return found;
   }
   /** What would be in the way of somebody whose feet are at some height, seen from above. */
   private walls(near: Iterable<number>, z: number, low = LOW, high = HIGH): number[][] {
-    const { corners } = this;
+    const { corners } = this.sorted;
     const found: number[][] = [];
     for (const at of near) {
       const [a, b, c] = [corners[at + 2] - z, corners[at + 5] - z, corners[at + 8] - z];
@@ -290,7 +314,7 @@ export class Solid {
 
   /** Metres up to the highest floor under a spot that is not above `z`. */
   floor(x: number, y: number, z = Infinity): number | null {
-    const { corners: c } = this;
+    const { corners: c } = this.sorted;
     let best = -Infinity;
     for (const at of this.near(x, y, 0)) {
       const [ax, ay, bx, by, cx, cy] = [c[at] - x, c[at + 1] - y, c[at + 3] - x, c[at + 4] - y, c[at + 6] - x, c[at + 7] - y];
@@ -319,7 +343,8 @@ export class Solid {
    * number is the larger one when a house covers all of it.
    */
   gap([x, y, z]: P3, ux: number, uy: number, low: number, high: number, room: number): [low: number, high: number] | undefined {
-    if (this.unread || Math.max(Math.abs(x - this.middle[0]), Math.abs(y - this.middle[1])) > REACH - 6) return undefined;
+    const { middle } = this.sorted;
+    if (this.unread || this.sorting || Math.max(Math.abs(x - middle[0]), Math.abs(y - middle[1])) > REACH - 6) return undefined;
     const walls = this.walls(this.near(x, y, Math.max(-low, high) + 0.4), z);
     // In the middle of a large house, there are no walls either.
     if (!walls.length) return this.indoors(x, y, z, ux, uy) ? [1, -1] : [low, high];
@@ -358,7 +383,7 @@ export class Solid {
     let [far, side] = [REACH - RENEW, 0];
     for (let s = 0; s <= far; s += CELL / 2)
       for (const at of this.near(x + ux * s, y + uy * s, CELL / 2)) {
-        const line = lineAt(this.corners, at, z + 1.15);
+        const line = lineAt(this.sorted.corners, at, z + 1.15);
         if (!line) continue;
         const [ax, ay, dx, dy] = [line[0] - x, line[1] - y, line[2] - line[0], line[3] - line[1]];
         const across = ux * dy - uy * dx;

@@ -19,6 +19,7 @@ import { metresPerDegree, ownData } from "./map-data";
 import { cityStyle, OWN_LIGHT, shaderFor } from "./shaders";
 import type { Thing } from "./solid";
 import { kioskNames } from "./survey";
+import { AHEAD, REPLACE, TilePicker } from "./tile-picker";
 import { measureParts } from "./triangles";
 import { describeBuilding } from "./uses";
 import { fitter } from "./wall-fitter";
@@ -49,13 +50,10 @@ const PIXELS_PER_RADIAN = 620;
  */
 const CACHE: Record<TilesetKind, number> = { base: 192, bldg: 640, brid: 384, frn: 192 };
 
-/** `Cesium3DTile.refine` of tiles whose children take their place. */
-const REPLACE = 1;
-
 const UNLOAD_BEYOND = 1500;
 
 interface TilesetInternals {
-  _statistics: { numberOfPendingRequests: number; numberOfTilesProcessing: number; numberOfAttemptedRequests: number };
+  _statistics: { numberOfPendingRequests: number; numberOfTilesProcessing: number };
 }
 
 /** Metres from a point to a bounding box; 0 when the point is inside it. */
@@ -201,6 +199,7 @@ export class CityStreamer {
   private readonly active = new Map<string, { info: TilesetInfo; tileset: Cesium3DTileset | null }>();
   private readonly failed = new Set<string>();
   private readonly duplicates = new DuplicateFilter();
+  private readonly picker = new TilePicker(() => this.range);
   private readonly surroundings = new BoundingSphere();
   /** How far the player can see, in metres. */
   view = 240;
@@ -301,7 +300,7 @@ export class CityStreamer {
   update(lon: number, lat: number): void {
     for (const info of this.catalog) {
       const d = distanceTo(info.bbox, lon, lat);
-      if (d <= this.range && !this.active.has(info.id) && !this.failed.has(info.id)) void this.load(info);
+      if (d <= this.range + AHEAD && !this.active.has(info.id) && !this.failed.has(info.id)) void this.load(info);
       else if (d > UNLOAD_BEYOND && this.active.has(info.id)) this.unload(info.id);
     }
   }
@@ -325,12 +324,13 @@ export class CityStreamer {
     const { scene } = this;
     const { camera } = scene;
     // Once everything is there, a look now and then is enough. But what is on its way is dropped as soon as nobody looks for it.
-    this.looks = this.pending > 0 || scene.frameState.frameNumber % 12 === 0;
+    const jumped = Cartesian3.distance(this.surroundings.center, camera.positionWC) > 3;
+    this.looks = jumped || this.pending > 0 || scene.frameState.frameNumber % 12 === 0;
     // Cesium has a pass that loads tiles for where a camera flight will end. It
     // takes any volume, so it gets everything around the player.
     camera.canPreloadFlight = () => this.looks;
     scene.preloadFlightCamera = camera;
-    this.surroundings.center = camera.positionWC;
+    Cartesian3.clone(camera.positionWC, this.surroundings.center);
     this.surroundings.radius = this.range;
     this.near = CullingVolume.fromBoundingSphere(this.surroundings, this.near);
     scene.preloadFlightCullingVolume = this.near;
@@ -360,14 +360,14 @@ export class CityStreamer {
     let n = fitter.busy ? 1 : 0;
     for (const { tileset } of this.active.values()) {
       const s = (tileset as unknown as TilesetInternals | null)?._statistics;
-      n += s ? s.numberOfPendingRequests + s.numberOfTilesProcessing + s.numberOfAttemptedRequests : 5;
+      n += s ? Math.max(s.numberOfPendingRequests + s.numberOfTilesProcessing, this.picker.missing(tileset!)) : 5;
     }
     return n;
   }
 
   /** True once everything needed for the current view has arrived. */
   get ready(): boolean {
-    return [...this.active.values()].every(({ tileset }) => tileset?.tilesLoaded);
+    return [...this.active.values()].every(({ tileset }) => tileset?.tilesLoaded && !this.picker.missing(tileset));
   }
 
   get failures(): number {
@@ -435,30 +435,41 @@ export class CityStreamer {
     const { turn, placeOf } = fitter.from(lon, lat);
     const spot = new Float32Array(9);
     for (const { model, hidden, tile } of pieces) {
-      for (const { origin, low, uprights, whose, box } of fitter.within(model)) {
+      for (const { origin, low, whose, plots, box } of fitter.within(model)) {
         part++;
         const [x, y, z] = placeOf(origin);
         const reach = Math.hypot(...[0, 1, 2].map((k) => Math.max(-box[k], box[k + 3])));
         if (Math.abs(x) > metres + reach || Math.abs(y) > metres + reach) continue;
-        for (let i = 0; i < uprights * 9; i += 9) {
-          for (let k = 0; k < 9; k += 3) {
-            const [e, n, h] = [low[i + k], low[i + k + 1], low[i + k + 2]];
-            spot[k] = e * turn[0] + n * turn[1] + h * turn[2] + x;
-            spot[k + 1] = e * turn[3] + n * turn[4] + h * turn[5] + y;
-            spot[k + 2] = e * turn[6] + n * turn[7] + h * turn[8] + z;
-          }
-          const [a, b, , c, d, , e, f] = spot;
-          if (Math.min(a, c, e) > metres || Math.max(a, c, e) < -metres || Math.min(b, d, f) > metres || Math.max(b, d, f) < -metres) continue;
-          const owner = whose[i / 9];
+        for (let p = 0; p < plots.length; p += 6) {
+          const [first, many, e, n] = [plots[p], plots[p + 1], plots[p + 2], plots[p + 3]];
+          // East is nearly the same way there as here.
+          const far = metres + plots[p + 4] + plots[p + 5] + 1;
+          if (Math.abs(e * turn[0] + n * turn[1] + x) > far || Math.abs(e * turn[3] + n * turn[4] + y) > far) continue;
+          const owner = whose[first];
           if (hidden && (hidden(owner) || twice.has(tile.content.getFeature(owner)))) continue;
-          if (size + PER_WALL > found.length) {
-            const more = new Float32Array(found.length * 2);
-            more.set(found);
-            found = more;
+          for (let i = first * 9; i < (first + many) * 9; i += 9) {
+            for (let k = 0; k < 9; k += 3) {
+              const [e, n, h] = [low[i + k], low[i + k + 1], low[i + k + 2]];
+              spot[k] = e * turn[0] + n * turn[1] + h * turn[2] + x;
+              spot[k + 1] = e * turn[3] + n * turn[4] + h * turn[5] + y;
+              spot[k + 2] = e * turn[6] + n * turn[7] + h * turn[8] + z;
+            }
+            const [a, b, c, d, e, f] = [spot[0], spot[1], spot[3], spot[4], spot[6], spot[7]];
+            if (Math.min(a, c, e) > metres || Math.max(a, c, e) < -metres || Math.min(b, d, f) > metres || Math.max(b, d, f) < -metres) continue;
+            if (size + PER_WALL > found.length) {
+              const more = new Float32Array(found.length * 2);
+              more.set(found);
+              found = more;
+            }
+            for (let k = 0; k < 9; k += 3) {
+              found[size + k] = spot[k] + u;
+              found[size + k + 1] = spot[k + 1] + v;
+              found[size + k + 2] = spot[k + 2];
+            }
+            // No two buildings have the same number, as long as a tile has no more than four thousand.
+            found[size + 9] = (part % 4096) * 4096 + owner;
+            size += PER_WALL;
           }
-          // No two buildings have the same number, as long as a tile has no more than four thousand.
-          found.set([a + u, b + v, spot[2], c + u, d + v, spot[5], e + u, f + v, spot[8], (part % 4096) * 4096 + owner], size);
-          size += PER_WALL;
         }
       }
     }

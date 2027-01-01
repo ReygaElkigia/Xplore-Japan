@@ -4,6 +4,7 @@ import { Body } from "./body";
 import { Crowd } from "./crowd";
 import { Climate } from "./climate";
 import { DrawOrder } from "./draw-order";
+import { Use } from "./handles";
 import { Holding } from "./holding";
 import { WalkInput } from "./input";
 import { itemOf } from "./items";
@@ -11,7 +12,7 @@ import { Lamps } from "./lamps";
 import { Landmarks } from "./landmarks";
 import { Lens } from "./lens";
 import { Life } from "./life";
-import { metresPerDegree } from "./map-data";
+import { isUnpaved, metresPerDegree } from "./map-data";
 import { chooseParts } from "./parts";
 import { sharePictures } from "./pictures";
 import { Nearby } from "./nearby";
@@ -31,10 +32,12 @@ import { Sound } from "./sound";
 import { StampStand } from "./stamp-stand";
 import { CityStreamer } from "./streaming";
 import { Street } from "./street";
+import { Swatches } from "./swatches";
 import { prepareTextures } from "./textures";
 import { prepareUnpacking } from "./unpacking";
 import { Walker } from "./walker";
 import { fitter } from "./wall-fitter";
+import { nearestWater } from "./waters";
 import { Woods } from "./woods";
 import { createWorld } from "./world";
 
@@ -99,6 +102,8 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
   new DrawOrder(scene, city);
   const shaders = new ShaderQueue(scene);
   chooseParts(scene);
+  const swatches = new Swatches(scene);
+  swatches.lay().catch((err: unknown) => console.warn("Could not prepare the shaders early", err));
   const lamps = new Lamps(scene, (lon, lat) => atmosphere.place(lon, lat));
   const street = new Street(scene, land, lamps, city);
   const woods = new Woods(scene, land, city);
@@ -165,7 +170,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
   const apply = () => {
     input.speed = settings.value.look;
     input.captures = settings.value.mouse === "move";
-    sound.volume = settings.value.volume;
+    sound.set(settings.value.volume, settings.value.sounds);
     quality.apply();
     see();
     furnish();
@@ -179,6 +184,11 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
   };
 
   // ---- On the way
+  /** Shows what gets the shaders ready, as long as nobody sees it. */
+  const warm = (on: boolean) => {
+    swatches.show(on);
+    holding.warm(on);
+  };
   let trip = 0; // Goes up with every trip, so that the one before knows to stop.
   let hurry = false;
   /** Something still has to load, and that goes on with every frame. */
@@ -203,7 +213,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
   }
 
   const lookAfter = () => {
-    street.update(walker.lon, walker.lat);
+    street.update(walker.lon, walker.lat, !arrived);
     woods.update(walker.lon, walker.lat);
     riverside.update(walker.lon, walker.lat);
   };
@@ -334,9 +344,30 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
     await settled(detail, 1, 1, 4_000, stop);
     if (cancelled()) return false;
     shaders.unseen = maps.restless = false;
-    holding.warm(false);
+    warm(false);
     arrived = true;
     return true;
+  }
+
+  // ---- What one hears
+  let water: Awaited<ReturnType<typeof nearestWater>>;
+  let looked = 0;
+  function listen(now: number): void {
+    const { lon, lat, heading } = walker;
+    const [perLon, perLat] = metresPerDegree(lat);
+    const from = (one: { lon: number; lat: number }) => ({ x: (one.lon - lon) * perLon, y: (one.lat - lat) * perLat });
+    if (now - looked > 700) {
+      looked = now;
+      nearestWater(lon, lat, 60).then((found) => (water = found), () => {});
+    }
+    const { climate, day } = atmosphere.daylight;
+    sound.listen(life.listen(), {
+      heading, day, climate,
+      covered: holding.covered,
+      gravel: isUnpaved(lon, lat) && !life.onRoad,
+      water: water && { ...from(water), wide: water.wide },
+      shops: () => nearby.around(lon, lat, 30).filter(({ use, extra }) => use === Use.shop && extra % 1 <= shared.shops).map(from),
+    });
   }
 
   // ---- One loop for everything that follows the camera
@@ -363,7 +394,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
       walker.near = holding.near;
       Object.assign(walker.nod, body.nod);
     } else if (doing === "show") walker.sway(dt);
-    else if (doing === "travel" && !arrived) holding.warm(true);
+    else if (doing === "travel" && !arrived) warm(true);
     // The light follows the camera, so the camera moves first.
     atmosphere.update(dt);
     lamps.update();
@@ -380,8 +411,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
     city.update(walker.lon, walker.lat);
     if (Math.hypot((walker.lon - known.lon) * 0.82, walker.lat - known.lat) * 111_000 > 90) void learnGround(walker.lon, walker.lat);
     lookAfter();
-    const { climate, day } = atmosphere.daylight;
-    sound.listen(life.noise, { heading: walker.heading, covered: holding.covered, day, climate });
+    listen(now);
     onTick();
   };
   // The picture can still be drawn when this goes wrong.

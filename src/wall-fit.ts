@@ -1,7 +1,7 @@
 import { type Front, inSteps, type Kind, STEP, type Wall } from "./bays";
 import { mixed, type Order, sortHouses } from "./house-order";
 import type { P3 } from "./mesh";
-import { type Crossing, withinHouses } from "./shapes";
+import { type Crossing, withinHouse } from "./shapes";
 
 /**
  * Finds out how long and high each wall of the city is, and how much of it one can see between the houses
@@ -67,52 +67,101 @@ export interface Part extends Order {
   uprights: number;
   /** The house that each of them belongs to. */
   whose: Uint32Array<ArrayBuffer>;
+  /** Where the walls among them stand. Six numbers for each house: its first wall, how many it has, where the middle of them is, and half their extent, east and north. */
+  plots: Float32Array<ArrayBuffer>;
   /** The smallest and largest x, y and z, in the axes of the file. */
   box: number[];
 }
 
-/** Reads the walls out of the triangles of a file, and sorts those by the houses that they belong to. */
-export function measure(points: Float32Array, corners: Uint16Array | Uint32Array, owners: ArrayLike<number> | undefined, normals: ArrayLike<number> | undefined, { east, north, up }: Axes): Part {
-  const count = points.length / 3;
-  const [x, y, z] = [new Float32Array(count), new Float32Array(count), new Float32Array(count)];
-  const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < count; i++) {
-    const [a, b, c] = [points[i * 3], points[i * 3 + 1], points[i * 3 + 2]];
-    x[i] = a * east[0] + b * east[1] + c * east[2];
-    y[i] = a * north[0] + b * north[1] + c * north[2];
-    z[i] = a * up[0] + b * up[1] + c * up[2];
-    if (a < box[0]) box[0] = a;
-    if (b < box[1]) box[1] = b;
-    if (c < box[2]) box[2] = c;
-    if (a > box[3]) box[3] = a;
-    if (b > box[4]) box[4] = b;
-    if (c > box[5]) box[5] = c;
-  }
-  // Some files have one point more than they have owners.
-  const last = (owners?.length ?? 0) - 1;
-  const ownerOf = (corner: number) => (last < 0 ? 0 : owners![corner < last ? corner : last]);
+/** A file of the city, in metres east, north and up of its origin. */
+interface Shape {
+  x: Float32Array;
+  y: Float32Array;
+  z: Float32Array;
+  corners: Uint32Array;
+  /** The house that each point belongs to, and how many of them there are. */
+  whose: Uint32Array;
+  houses: number;
+  /** The first so many triangles are neither floors nor there twice. */
+  many: number;
+  /** The lowest point of each house. */
+  deepest: Int32Array;
+}
+/** Which triangles stand upright, and the way that each of them faces. */
+interface Upright {
+  wall: Uint8Array;
+  nx: Float32Array;
+  ny: Float32Array;
+  /** How much space there is in each house. Less than none when its sides face inwards, as they do in some files. */
+  volume: Float64Array;
+}
+const UPRIGHT = 1;
+const THIN = 2;
 
-  // ---- The houses: their lowest point, and whether their sides face outwards. In some files they do not.
-  let houses = 1;
-  for (let i = 0; i <= last; i++) if (owners![i] >= houses) houses = owners![i] + 1;
-  const { walls: many, once, stretches, sizes } = sortHouses(points, [x, y, z], corners, ownerOf, houses);
+/** Reads the walls out of the triangles of a file, and sorts those by the houses that they belong to. */
+export function measure(points: Float32Array, corners: Uint16Array | Uint32Array, owners: ArrayLike<number> | undefined, normals: Float32Array | undefined, axes: Axes): Part {
+  const [x, y, z] = [axes.east, axes.north, axes.up].map((axis) => along(points, axis));
+  // All files go through the same kinds of lists. For each other kind, the browser would make this code anew.
+  const list = new Uint32Array(corners);
+  const whose = ownersOf(owners, x.length);
+  const houses = whose.reduce((most, owner) => (owner > most ? owner : most), 0) + 1;
+  const { walls: many, once, stretches, sizes } = sortHouses(points, [x, y, z], list, whose, houses);
+  corners.set(list);
+  const shape: Shape = { x, y, z, corners: list, whose, houses, many, deepest: lowestOf(z, list, whose, houses, once) };
+  const upright = uprightOf(shape, normals, axes, once);
+  const walls = wallsOf(shape, upright, neighboursOf(points, shape, upright.wall));
+  return { runs: walls.runs, ...numbersOf(shape, walls), ...nearGround(shape, upright.wall), box: boxAround(points), stretches, sizes };
+}
+
+/** How far all points are along an axis. */
+function along(points: Float32Array, [a, b, c]: P3): Float32Array {
+  const out = new Float32Array(points.length / 3);
+  for (let i = 0; i < out.length; i++) out[i] = points[i * 3] * a + points[i * 3 + 1] * b + points[i * 3 + 2] * c;
+  return out;
+}
+
+/** The smallest and largest x, y and z. */
+function boxAround(points: Float32Array): number[] {
+  const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (let k = 0; k < 3; k++) {
+    let [least, most] = [Infinity, -Infinity];
+    for (let i = k; i < points.length; i += 3) {
+      const at = points[i];
+      if (at < least) least = at;
+      if (at > most) most = at;
+    }
+    [box[k], box[k + 3]] = [least, most];
+  }
+  return box;
+}
+
+/** Some files have one point more than they have owners, and some have none. */
+function ownersOf(owners: ArrayLike<number> | undefined, count: number): Uint32Array {
+  const out = new Uint32Array(count);
+  const last = (owners?.length ?? 0) - 1;
+  if (last >= 0) for (let i = 0; i < count; i++) out[i] = owners![i < last ? i : last];
+  return out;
+}
+
+function lowestOf(z: Float32Array, corners: Uint32Array, whose: Uint32Array, houses: number, once: number): Int32Array {
   const deepest = new Int32Array(houses).fill(-1);
   for (let i = 0; i < once * 3; i++) {
-    const [corner, owner] = [corners[i], ownerOf(corners[i])];
+    const corner = corners[i];
+    const owner = whose[corner];
     if (deepest[owner] < 0 || z[corner] < z[deepest[owner]]) deepest[owner] = corner;
   }
-  const volume = new Float64Array(houses);
+  return deepest;
+}
 
-  // ---- The triangles that stand upright, and the way that each of them faces
+function uprightOf({ x, y, z, corners, whose, houses, many, deepest }: Shape, normals: Float32Array | undefined, { east, north, up }: Axes, once: number): Upright {
   const wall = new Uint8Array(once);
   const [nx, ny] = [new Float32Array(many), new Float32Array(many)];
-  const UPRIGHT = 1;
-  const THIN = 2;
+  const volume = new Float64Array(houses);
   for (let t = 0; t < many; t++) {
     const [a, b, c] = [corners[t * 3], corners[t * 3 + 1], corners[t * 3 + 2]];
     const [ux, uy, uz, vx, vy, vz] = [x[b] - x[a], y[b] - y[a], z[b] - z[a], x[c] - x[a], y[c] - y[a], z[c] - z[a]];
     const [px, py, pz] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
-    const owner = ownerOf(a);
+    const owner = whose[a];
     const base = deepest[owner];
     volume[owner] += (x[a] - x[base]) * px + (y[a] - y[base]) * py + (z[a] - z[base]) * pz;
     const twice = Math.hypot(px, py, pz);
@@ -133,83 +182,100 @@ export function measure(points: Float32Array, corners: Uint16Array | Uint32Array
     nx[t] = ox / flat;
     ny[t] = oy / flat;
   }
+  return { wall, nx, ny, volume };
+}
 
-  // ---- Which of them share an edge. Most files give each triangle points of its own.
+/** Which of them share an edge. Most files give each triangle points of its own. */
+interface Neighbours {
+  /** The first point at the same spot of the same house. */
+  same: Int32Array;
+  /** The edge on the other side of each edge. */
+  across: Int32Array;
+}
+function neighboursOf(points: Float32Array, { x, corners, whose, many }: Shape, wall: Uint8Array): Neighbours {
   let size = 16;
   while (size < many * 6) size *= 2;
-  const bits = new Uint32Array(points.buffer, points.byteOffset, points.length);
-  const table = new Int32Array(size).fill(-1);
-  /** The first point at the same spot of the same house. */
-  const same = new Int32Array(count).fill(-1);
+  const same = samePoints(new Uint32Array(points.buffer, points.byteOffset, points.length), new Int32Array(x.length).fill(-1), new Int32Array(size).fill(-1), corners, whose, wall, many);
+  return { same, across: sharedEdges(same, new Int32Array(many * 3).fill(-1), new Int32Array(size).fill(-1), corners, wall) };
+}
+function samePoints(bits: Uint32Array, same: Int32Array, table: Int32Array, corners: Uint32Array, whose: Uint32Array, wall: Uint8Array, many: number): Int32Array {
+  const last = table.length - 1;
   for (let i = 0; i < many * 3; i++) {
     const p = corners[i];
     if (!wall[(i / 3) | 0] || same[p] >= 0) continue;
-    const [a, b, c, owner] = [bits[p * 3], bits[p * 3 + 1], bits[p * 3 + 2], ownerOf(p)];
-    let at = mixed(a, b, c + owner) & (size - 1);
-    for (;;) {
+    const [a, b, c, owner] = [bits[p * 3], bits[p * 3 + 1], bits[p * 3 + 2], whose[p]];
+    for (let at = mixed(a, b, c + owner) & last; ; at = (at + 1) & last) {
       const q = table[at];
       if (q < 0) {
         table[at] = same[p] = p;
         break;
       }
-      if (bits[q * 3] === a && bits[q * 3 + 1] === b && bits[q * 3 + 2] === c && ownerOf(q) === owner) {
+      if (bits[q * 3] === a && bits[q * 3 + 1] === b && bits[q * 3 + 2] === c && whose[q] === owner) {
         same[p] = q;
         break;
       }
-      at = (at + 1) & (size - 1);
     }
   }
-  table.fill(-1);
-  /** The edge on the other side of each edge. */
-  const across = new Int32Array(many * 3).fill(-1);
-  const endOf = (edge: number) => same[corners[edge % 3 === 2 ? edge - 2 : edge + 1]];
-  for (let i = 0; i < many * 3; i++) {
+  return same;
+}
+/** The corner at the end of the edge that begins at this one. */
+const after = (corner: number) => (corner % 3 === 2 ? corner - 2 : corner + 1);
+function sharedEdges(same: Int32Array, across: Int32Array, table: Int32Array, corners: Uint32Array, wall: Uint8Array): Int32Array {
+  const last = table.length - 1;
+  for (let i = 0; i < across.length; i++) {
     if (!wall[(i / 3) | 0]) continue;
-    const [p, q] = [same[corners[i]], endOf(i)];
+    const [p, q] = [same[corners[i]], same[corners[after(i)]]];
     if (p === q) continue;
-    let at = mixed(Math.min(p, q), Math.max(p, q), 7) & (size - 1);
-    for (;;) {
+    for (let at = mixed(Math.min(p, q), Math.max(p, q), 7) & last; ; at = (at + 1) & last) {
       const j = table[at];
       if (j < 0) {
         table[at] = i;
         break;
       }
-      const [r, s] = [same[corners[j]], endOf(j)];
+      const [r, s] = [same[corners[j]], same[corners[after(j)]]];
       if ((r === p && s === q) || (r === q && s === p)) {
         if (across[j] < 0) [across[i], across[j]] = [j, i];
         else table[at] = i;
         break;
       }
-      at = (at + 1) & (size - 1);
     }
   }
+  return across;
+}
 
-  // ---- Walls: from triangle to triangle, as long as they face about the same way
+/** The walls of a file, and its triangles in their order. */
+interface Walls {
+  runs: Run[];
+  order: Uint32Array;
+  filled: number;
+  /** Metres along the wall, for each corner of each triangle. */
+  s: Float32Array;
+}
+/** Goes from triangle to triangle, as long as they face about the same way. */
+function wallsOf(shape: Shape, { wall, nx, ny, volume }: Upright, { same, across }: Neighbours): Walls {
+  const { x, y, z, corners, whose, many, deepest } = shape;
   const order = new Uint32Array(many);
   const seen = new Uint8Array(many);
-  /** Metres along the wall, for each corner of each triangle. */
   const s = new Float32Array(many * 3);
-  const runs: Run[] = [];
-  let filled = 0;
-  for (let start = 0; start < many; start++) {
-    if (seen[start] || wall[start] !== UPRIGHT) continue;
-    const first = filled;
+  const walls: Walls = { runs: [], order, filled: 0, s };
+  /** Puts a triangle next to the last one: edge `o` of it lies on edge `e` of that. */
+  const lay = (o: number, e: number) => {
+    const other = (o / 3) | 0;
+    const third = other * 3 + ((o + 2) % 3);
+    const turned = same[corners[o]] !== same[corners[e]];
+    s[o] = s[turned ? after(e) : e];
+    s[after(o)] = s[turned ? e : after(e)];
+    const [p, q] = [corners[third], corners[o]];
+    s[third] = s[o] + (x[p] - x[q]) * -ny[other] + (y[p] - y[q]) * nx[other];
+  };
+  /** All triangles that go on from one, which are put behind it in the order. */
+  const follow = (start: number): number => {
+    let filled = walls.filled;
     order[filled++] = start;
     seen[start] = 1;
-    const origin = corners[start * 3];
-    for (let k = 0; k < 3; k++) {
-      const c = corners[start * 3 + k];
-      s[start * 3 + k] = (x[c] - x[origin]) * -ny[start] + (y[c] - y[origin]) * nx[start];
-    }
-    let [least, most, low, high] = [Infinity, -Infinity, Infinity, -Infinity];
-    for (let i = first; i < filled; i++) {
+    for (let i = filled - 1; i < filled; i++) {
       const t = order[i];
       for (let e = t * 3; e < t * 3 + 3; e++) {
-        const c = corners[e];
-        if (s[e] < least) least = s[e];
-        if (s[e] > most) most = s[e];
-        if (z[c] < low) low = z[c];
-        if (z[c] > high) high = z[c];
         const o = across[e];
         if (o < 0) continue;
         const other = (o / 3) | 0;
@@ -219,27 +285,46 @@ export function measure(points: Float32Array, corners: Uint16Array | Uint32Array
         else if (nx[other] * nx[t] + ny[other] * ny[t] < BEND) continue;
         seen[other] = 1;
         order[filled++] = other;
-        const next = e % 3 === 2 ? e - 2 : e + 1;
-        const beyond = o % 3 === 2 ? o - 2 : o + 1;
-        const third = other * 3 + ((o + 2) % 3);
-        const turned = same[corners[o]] !== same[c];
-        s[o] = turned ? s[next] : s[e];
-        s[beyond] = turned ? s[e] : s[next];
-        const [p, q] = [corners[third], corners[o]];
-        s[third] = s[o] + (x[p] - x[q]) * -ny[other] + (y[p] - y[q]) * nx[other];
+        lay(o, e);
       }
     }
-    const owner = ownerOf(origin);
+    return filled;
+  };
+  for (let start = 0; start < many; start++) {
+    if (seen[start] || wall[start] !== UPRIGHT) continue;
+    const first = walls.filled;
+    const origin = corners[start * 3];
+    for (let k = 0; k < 3; k++) {
+      const c = corners[start * 3 + k];
+      s[start * 3 + k] = (x[c] - x[origin]) * -ny[start] + (y[c] - y[origin]) * nx[start];
+    }
+    const filled = (walls.filled = follow(start));
+    let [least, most, low, high] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (let i = first; i < filled; i++)
+      for (let e = order[i] * 3, end = e + 3; e < end; e++) {
+        const up = z[corners[e]];
+        if (s[e] < least) least = s[e];
+        if (s[e] > most) most = s[e];
+        if (up < low) low = up;
+        if (up > high) high = up;
+      }
+    const owner = whose[origin];
     const long = most - least;
     const turned = volume[owner] < 0;
-    for (let i = first; i < filled; i++) for (let e = order[i] * 3; e < order[i] * 3 + 3; e++) s[e] = turned ? most - s[e] : s[e] - least;
+    for (let i = first; i < filled; i++) for (let e = order[i] * 3, end = e + 3; e < end; e++) s[e] = turned ? most - s[e] : s[e] - least;
     const way = Math.abs(ny[start]) > Math.abs(nx[start]) ? 1 : 0;
     const run: Run = { owner, long, way, low, top: high, foot: [], first, count: filled - first, from: 0, to: long, shop: false, before: false, after: false };
-    if (long > 0.8 && high - low > 2) run.top = eavesOf(run, order, corners, s, z);
-    runs.push(run);
+    if (long > 0.8 && high - low > 2) run.top = eavesOf(run, walls, shape);
+    // Of what is higher, nobody has to know where it stands.
+    const ground = z[deepest[owner]];
+    if (low < ground + RAISED) footOf(run, ground + LEVEL, walls, shape);
+    walls.runs.push(run);
   }
+  return walls;
+}
 
-  // ---- What the walls of a house have in common: how high most of it is, and where its front stands
+/** What the shader has to know: about each wall, and what the walls of a house have in common, which is how high most of it is and where its front stands. */
+function numbersOf({ x, y, z, corners, houses, deepest }: Shape, { runs, order, filled, s }: Walls): Pick<Part, "members" | "along" | "around"> {
   const tops = new Float32Array(houses);
   const largest = new Float32Array(houses);
   const front: (Run | undefined)[] = new Array(houses);
@@ -247,46 +332,43 @@ export function measure(points: Float32Array, corners: Uint16Array | Uint32Array
     const { owner, long, low, top } = run;
     const area = long * (top - low);
     if (area > largest[owner]) [largest[owner], tops[owner]] = [area, top];
-    const ground = z[deepest[owner]];
-    if (low < ground + 1.5 && long > (front[owner]?.long ?? 0)) front[owner] = run;
-    if (low >= ground + RAISED) continue;
-    footOf(run, ground + LEVEL, order, corners, s, x, y, z);
-    const { foot } = run;
-    if (foot.length) run.way = Math.abs(foot.at(-4)! - foot[0]) > Math.abs(foot.at(-3)! - foot[1]) ? 1 : 0;
+    if (low < z[deepest[owner]] + 1.5 && long > (front[owner]?.long ?? 0)) front[owner] = run;
   }
-  const along = new Uint16Array(count * 4);
-  const around = new Int16Array(count * 4);
+  const along = new Uint16Array(x.length * 4);
+  const around = new Int16Array(x.length * 4);
+  const members = new Uint32Array(filled * 3);
   for (const run of runs) {
     const { owner, long, way, top, first, foot } = run;
     const [ax, ay, bx, by] = front[owner]?.foot ?? foot;
     // A step out of the house, where the street should be.
     const wide = Math.hypot(bx - ax, by - ay) || 1;
-    const [east_, north_] = ax === undefined ? [x[corners[order[first] * 3]], y[corners[order[first] * 3]]] : [(ax + bx) / 2 + (by - ay) / wide, (ay + by) / 2 - (bx - ax) / wide];
+    const [east, north] = ax === undefined ? [x[corners[order[first] * 3]], y[corners[order[first] * 3]]] : [(ax + bx) / 2 + (by - ay) / wide, (ay + by) / 2 - (bx - ax) / wide];
+    const most = inSteps(long);
     for (let i = first; i < first + run.count; i++)
-      for (let e = order[i] * 3; e < order[i] * 3 + 3; e++) {
+      for (let k = 0; k < 3; k++) {
+        const e = order[i] * 3 + k;
         const c = corners[e];
+        members[i * 3 + k] = c;
         along[c * 4] = Math.min(LONGEST, inSteps(s[e])) + way * EAST;
-        along[c * 4 + 1] = along[c * 4 + 3] = inSteps(long);
+        along[c * 4 + 1] = along[c * 4 + 3] = most;
         around[c * 4] = (tops[owner] - z[c]) / STEP;
         around[c * 4 + 1] = (top - z[c]) / STEP;
-        around[c * 4 + 2] = (east_ - x[c]) / STEP;
-        around[c * 4 + 3] = (north_ - y[c]) / STEP;
+        around[c * 4 + 2] = (east - x[c]) / STEP;
+        around[c * 4 + 3] = (north - y[c]) / STEP;
       }
   }
-  const members = new Uint32Array(filled * 3);
-  for (let i = 0; i < filled; i++) for (let k = 0; k < 3; k++) members[i * 3 + k] = corners[order[i] * 3 + k];
   for (const run of runs) [run.first, run.count] = [run.first * 3, run.count * 3];
-  return { runs, members, along, around, ...nearGround(x, y, z, corners, wall, ownerOf), box, stretches, sizes };
+  return { members, along, around };
 }
 
 /** The height up to which a wall goes over nearly all of its length. Of one with steps, that of the highest part. */
-function eavesOf({ long, first, count, top }: Run, order: Uint32Array, corners: ArrayLike<number>, s: Float32Array, z: Float32Array): number {
-  const parts = Math.min(32, Math.ceil(long / 0.6));
-  const tops = new Float64Array(parts).fill(-Infinity);
+function eavesOf({ long, first, count, top }: Run, { order, s }: Walls, { z, corners }: Shape): number {
+  const parts = Math.min(tops.length, Math.ceil(long / 0.6));
+  tops.fill(-Infinity, 0, parts);
   for (let i = first; i < first + count; i++) {
     const t = order[i] * 3;
-    for (let k = 0; k < 3; k++) {
-      const [a, b] = [t + k, t + ((k + 1) % 3)];
+    for (let a = t; a < t + 3; a++) {
+      const b = after(a);
       const [from, to] = s[a] < s[b] ? [a, b] : [b, a];
       const [p, q, zp, zq] = [s[from], s[to], z[corners[from]], z[corners[to]]];
       for (let n = Math.max(0, Math.ceil((p / long) * parts - 0.5)); n < parts && (n + 0.5) * (long / parts) <= q; n++) {
@@ -295,26 +377,40 @@ function eavesOf({ long, first, count, top }: Run, order: Uint32Array, corners: 
       }
     }
   }
-  const sorted = tops.filter((h) => h > -Infinity).sort();
-  if (!sorted.length) return top;
-  const eaves = sorted[Math.floor(sorted.length * 0.12)];
+  const known = sorted(parts);
+  if (!known) return top;
+  const eaves = tops[Math.floor(known * 0.12)];
   let [below, above] = [0, 0];
-  const low = sorted[0] - 2;
-  for (const h of sorted) {
-    below += Math.min(h, eaves) - low;
-    above += Math.max(0, h - eaves);
+  const low = tops[0] - 2;
+  for (let i = 0; i < known; i++) {
+    below += Math.min(tops[i], eaves) - low;
+    above += Math.max(0, tops[i] - eaves);
   }
   return above < 0.28 * below ? eaves : top;
 }
+/** How high a wall is at some places along it. There are a hundred thousand walls, so this list is used again for each. */
+const tops = new Float64Array(32);
+/** Sorts the first so many of them that are known, the lowest first, and gives how many that are. */
+function sorted(parts: number): number {
+  let known = 0;
+  for (let i = 0; i < parts; i++) {
+    const high = tops[i];
+    if (high === -Infinity) continue;
+    let at = known++;
+    for (; at > 0 && tops[at - 1] > high; at--) tops[at] = tops[at - 1];
+    tops[at] = high;
+  }
+  return known;
+}
 
 /** Finds where a wall stands: the line where it goes through some height. */
-function footOf(run: Run, level: number, order: Uint32Array, corners: ArrayLike<number>, s: Float32Array, x: Float32Array, y: Float32Array, z: Float32Array): void {
+function footOf(run: Run, level: number, { order, s }: Walls, { x, y, z, corners }: Shape): void {
   const pieces: number[][] = [];
   for (let i = run.first; i < run.first + run.count; i++) {
     const t = order[i] * 3;
     const ends: number[] = [];
-    for (let k = 0; k < 3 && ends.length < 6; k++) {
-      const [e, f] = [t + k, t + ((k + 1) % 3)];
+    for (let e = t; e < t + 3 && ends.length < 6; e++) {
+      const f = after(e);
       const [a, b] = [corners[e], corners[f]];
       if (z[a] >= level === z[b] >= level) continue;
       const share = (level - z[a]) / (z[b] - z[a]);
@@ -338,10 +434,12 @@ function footOf(run: Run, level: number, order: Uint32Array, corners: ArrayLike<
     }
     foot.push(...piece);
   }
+  const { foot } = run;
+  if (foot.length) run.way = Math.abs(foot.at(-4)! - foot[0]) > Math.abs(foot.at(-3)! - foot[1]) ? 1 : 0;
 }
 
 /** All that is near the ground, for those who walk there and for what stands along the walls. And the roofs over their heads. */
-function nearGround(x: Float32Array, y: Float32Array, z: Float32Array, corners: ArrayLike<number>, wall: Uint8Array, ownerOf: (corner: number) => number): Pick<Part, "low" | "uprights" | "whose"> {
+function nearGround({ x, y, z, corners, whose: owners }: Shape, wall: Uint8Array): Pick<Part, "low" | "uprights" | "whose" | "plots"> {
   let [west, south, east, north] = [Infinity, Infinity, -Infinity, -Infinity];
   for (let i = 0; i < x.length; i++) {
     west = Math.min(west, x[i]);
@@ -374,9 +472,26 @@ function nearGround(x: Float32Array, y: Float32Array, z: Float32Array, corners: 
       low[i * 9 + k * 3 + 1] = y[c];
       low[i * 9 + k * 3 + 2] = z[c];
     }
-    whose[i] = ownerOf(corners[t * 3]);
+    whose[i] = owners[corners[t * 3]];
   });
-  return { low, uprights: uprights.length, whose };
+  return { low, uprights: uprights.length, whose, plots: plotsOf(low, uprights.length, whose) };
+}
+
+/** See `Part.plots`. */
+function plotsOf(low: Float32Array, uprights: number, whose: Uint32Array): Float32Array<ArrayBuffer> {
+  const plots: number[] = [];
+  for (let first = 0, end = 0; first < uprights; first = end) {
+    let [west, south, east, north] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (; end < uprights && whose[end] === whose[first]; end++)
+      for (let i = end * 9; i < (end + 1) * 9; i += 3) {
+        west = Math.min(west, low[i]);
+        east = Math.max(east, low[i]);
+        south = Math.min(south, low[i + 1]);
+        north = Math.max(north, low[i + 1]);
+      }
+    plots.push(first, end - first, (west + east) / 2, (south + north) / 2, (east - west) / 2, (north - south) / 2);
+  }
+  return new Float32Array(plots);
 }
 
 /** A house as its neighbours see it, or a piece of it: its walls, roof and what stands on that may be separate parts of a file. */
@@ -396,6 +511,8 @@ interface House {
   east: number;
   north: number;
   runs: Run[];
+  /** The last search that came by. */
+  found: number;
 }
 interface Placed {
   part: Part;
@@ -422,7 +539,7 @@ export class Town {
       const name = names[owner] ?? `${id}/${owner}`;
       if (!name) continue;
       let house = placed.houses.get(name);
-      if (!house) placed.houses.set(name, (house = { name, part: placed, file, kind: kinds[owner] ?? { id: owner, use: 0, large: false, shops: true }, worth, sides: [], low: Infinity, top: -Infinity, west: Infinity, south: Infinity, east: -Infinity, north: -Infinity, runs: [] }));
+      if (!house) placed.houses.set(name, (house = { name, part: placed, file, kind: kinds[owner] ?? { id: owner, use: 0, large: false, shops: true }, worth, sides: [], low: Infinity, top: -Infinity, west: Infinity, south: Infinity, east: -Infinity, north: -Infinity, runs: [], found: 0 }));
       house.runs.push(run);
       house.low = Math.min(house.low, low + at[2]);
       house.top = Math.max(house.top, top + at[2]);
@@ -470,7 +587,10 @@ export class Town {
   /** Fits the walls of all houses that got new neighbours. Gives the parts in which something changed. */
   settle(): Set<number> {
     const changed = new Set<Placed>();
-    for (const house of this.stale) if (house.runs.map((run) => this.fit(house, run)).some(Boolean)) changed.add(house.part);
+    for (const house of this.stale) {
+      const around = this.near(house, FREE.at(-1)!).filter((other) => other === house || other.name !== house.name || other.file === house.file);
+      for (const run of house.runs) if (this.fit(house, run, around)) changed.add(house.part);
+    }
     this.stale.clear();
     return new Set([...this.parts].filter(([, placed]) => changed.has(placed)).map(([id]) => id));
   }
@@ -497,15 +617,19 @@ export class Town {
     return found;
   }
 
-  private *near({ west, south, east, north }: Pick<House, "west" | "south" | "east" | "north">, metres: number): Generator<House> {
-    const found = new Set<House>();
+  private searches = 0;
+  private near({ west, south, east, north }: Pick<House, "west" | "south" | "east" | "north">, metres: number): House[] {
+    const found: House[] = [];
+    const search = ++this.searches;
     for (let i = Math.floor((west - metres) / CELL); i <= Math.floor((east + metres) / CELL); i++)
       for (let j = Math.floor((south - metres) / CELL); j <= Math.floor((north + metres) / CELL); j++)
         for (const house of this.cells.get(i * 65_536 + j) ?? []) {
-          if (found.has(house) || house.west > east + metres || house.east < west - metres || house.south > north + metres || house.north < south - metres) continue;
-          found.add(house);
-          yield house;
+          // A large one is in many squares.
+          if (house.found === search || house.west > east + metres || house.east < west - metres || house.south > north + metres || house.north < south - metres) continue;
+          house.found = search;
+          found.push(house);
         }
+    return found;
   }
   private index(house: House, there: boolean): void {
     for (let i = Math.floor(house.west / CELL); i <= Math.floor(house.east / CELL); i++)
@@ -523,39 +647,69 @@ export class Town {
     }
   }
 
-  private fit(house: House, run: Run): boolean {
+  private fit(house: House, run: Run, around: House[]): boolean {
     const { foot, low } = run;
     const [ox, oy, oz] = house.part.at;
-    const others = [...this.near(house, FREE.at(-1)!)].filter((other) => other === house || ((other.name !== house.name || other.file === house.file) && other.low < low + oz + 4 && other.top > low + oz + 1));
+    const others = around.filter((other) => other === house || (other.low < low + oz + 4 && other.top > low + oz + 1));
+    const pieces: Piece[] = [];
+    for (let i = 0; i < foot.length; i += 6) {
+      const [ax, ay, bx, by] = [foot[i], foot[i + 1], foot[i + 2], foot[i + 3]];
+      const wide = Math.hypot(bx - ax, by - ay);
+      const piece = { x: ax + ox, y: ay + oy, ux: (bx - ax) / wide, uy: (by - ay) / wide, wide, from: foot[i + 4], to: foot[i + 5], facing: others };
+      piece.facing = others.filter((other) => faces(piece, other));
+      pieces.push(piece);
+    }
     /** Where other houses are, so many metres in front of the wall. */
     const covered = (distances: number[]): [number, number][] => {
       const found: [number, number][] = [];
-      for (let i = 0; i < foot.length; i += 6) {
-        const [ax, ay, bx, by, from, to] = foot.slice(i, i + 6);
-        const wide = Math.hypot(bx - ax, by - ay);
-        const [ux, uy] = [(bx - ax) / wide, (by - ay) / wide];
-        for (const out of distances) {
-          const [px, py] = [ax + ox + uy * out, ay + oy - ux * out];
-          const crossings: Crossing[] = [];
-          others.forEach(({ sides }, k) => {
-            for (let n = 0; n < sides.length; n += 6) {
-              const [cx, cy, dx, dy] = [sides[n] - px, sides[n + 1] - py, sides[n + 2] - px, sides[n + 3] - py];
-              const [g, h] = [cx * uy - cy * ux, dx * uy - dy * ux];
-              if (g >= 0 === h >= 0) continue;
-              const share = g / (g - h);
-              crossings.push([(cx + (dx - cx) * share) * ux + (cy + (dy - cy) * share) * uy, sides[n + 4] * ux + sides[n + 5] * uy < 0, k]);
+      for (const piece of pieces)
+        for (const out of distances)
+          for (const { sides } of piece.facing) {
+            const crossings = crossed(piece, out, sides);
+            if (!crossings.length) continue;
+            for (const [start, end] of withinHouse(crossings, false)) {
+              const [a, b] = [Math.max(piece.from, piece.from + start), Math.min(piece.to, piece.from + end)];
+              if (b > a + 0.03) found.push([a, b]);
             }
-          });
-          for (const [start, end] of withinHouses(crossings, false)) {
-            const [a, b] = [Math.max(from, from + start), Math.min(to, from + end)];
-            if (b > a + 0.03) found.push([a, b]);
           }
-        }
-      }
       return found;
     };
     return fitRun(house.part.part, run, covered);
   }
+}
+
+/** A straight piece of a wall at the street: where it begins, the way that it runs, and the houses that may stand in front. */
+interface Piece {
+  x: number;
+  y: number;
+  ux: number;
+  uy: number;
+  wide: number;
+  /** Metres along the whole wall. */
+  from: number;
+  to: number;
+  facing: House[];
+}
+/** Whether a house reaches into the strip in front of a wall. Most of those around do not. */
+function faces({ x, y, ux, uy, wide }: Piece, { west, south, east, north }: House): boolean {
+  const [mx, my] = [(west + east) / 2 - x, (south + north) / 2 - y];
+  const [hx, hy] = [(east - west) / 2, (north - south) / 2];
+  const [along, long] = [mx * ux + my * uy, Math.abs(ux) * hx + Math.abs(uy) * hy];
+  const [out, deep] = [mx * uy - my * ux, Math.abs(uy) * hx + Math.abs(ux) * hy];
+  return along + long >= 0 && along - long <= wide && out + deep >= CLOSE[0] && out - deep <= FREE.at(-1)!;
+}
+/** Where the sides of a house cross the line that runs so many metres in front of a wall. */
+function crossed({ x, y, ux, uy }: Piece, out: number, sides: number[]): Crossing[] {
+  const found: Crossing[] = [];
+  const [px, py] = [x + uy * out, y - ux * out];
+  for (let n = 0; n < sides.length; n += 6) {
+    const [cx, cy, dx, dy] = [sides[n] - px, sides[n + 1] - py, sides[n + 2] - px, sides[n + 3] - py];
+    const [g, h] = [cx * uy - cy * ux, dx * uy - dy * ux];
+    if (g >= 0 === h >= 0) continue;
+    const share = g / (g - h);
+    found.push([(cx + (dx - cx) * share) * ux + (cy + (dy - cy) * share) * uy, sides[n + 4] * ux + sides[n + 5] * uy < 0, 0]);
+  }
+  return found;
 }
 
 /**

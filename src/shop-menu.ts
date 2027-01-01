@@ -33,8 +33,10 @@ export class ShopMenu {
       ...goods.map((item) =>
         card({
           item,
-          note: yenText(item.yen) + (item.hot ? ", hot" : ""),
-          refused: item.yen > bag.yen ? `${yenText(item.yen)}, too much` : undefined,
+          note: item.ja,
+          yen: item.yen,
+          warm: machine ? !!item.hot : undefined,
+          refused: item.yen > bag.yen ? "Too much for your purse" : undefined,
           onPick: () => {
             if (!bag.buy(item)) return;
             dialog.close();

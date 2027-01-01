@@ -1,6 +1,6 @@
-import { BoundingSphere, Cartesian3, type CullingVolume, type DrawCommand, Intersect, Matrix4, type Model, type Scene } from "cesium";
+import { BoundingSphere, Cartesian3, type CullingVolume, type DrawCommand, Matrix4, type Model, type Scene } from "cesium";
 import type { Part, Span } from "./mesh";
-import { drawn } from "./shadow-maps";
+import { ballsIn, drawn } from "./shadow-maps";
 
 /** What is being drawn: the street, or one of the four maps that shadows come from, with the nearest one first. */
 export interface View {
@@ -58,7 +58,7 @@ export function chooseParts(scene: Scene): void {
     const choose = choices.get(command.vertexArray) ?? (command.owner && choices.get(command.owner));
     if (choose) {
       const { cullingVolume, frameNumber: frame } = scene.frameState;
-      const { map, volume = cullingVolume, shows = (ball) => volume.computeVisibility(ball) !== Intersect.OUTSIDE } = drawn;
+      const { map, volume = cullingVolume, shows = ballsIn(volume) } = drawn;
       spans = choose({ map, volume, shows, eye: scene.camera.positionWC, frame });
     }
     // A shader gets ready as soon as something asks for it, so that it is there when a part comes into view.

@@ -1,6 +1,7 @@
 import { canopy, hazeOf } from "./crowns";
 import { walkOf } from "./avenue";
 import { castleAt, GSI, isUnpaved, isWild, latOf, lengthOf, lonOf, lots, MAP, mapTile, metresPerUnit, NO_GRASS, NO_SAND, pavementOf, piece, type Point, remember, type Road, stones, stoneStreets, xOf, yOf } from "./map-data";
+import { fileFrom } from "./patience";
 import { isDeep, isDrain, LEDGE, SLOPE, watersOf } from "./waters";
 
 /**
@@ -21,6 +22,8 @@ export interface GroundReply {
 
 const SIZE = 512;
 const PHOTO = 18;
+/** The finest level, where a pixel of a material is one of the picture. */
+const SHARPEST = 20;
 
 // ---- Materials ------------------------------------------------------------
 
@@ -172,14 +175,19 @@ type Material = keyof typeof swatches;
 
 // ---- Greens and sand from aerial photos -----------------------------------
 
+/** What lies over the plain ground, in this order. Each has one colour of `Photo.open`. */
+const OPEN = ["sand", "grass", "soil"] as const;
+
 interface Photo {
   image: ImageBitmap;
-  /** Alpha above one half where the material lies. Null when there is none. */
-  masks: { grass: OffscreenCanvas | null; sand: OffscreenCanvas | null; soil: OffscreenCanvas | null };
+  /** How much each spot looks like sand, as red, like grass, as green, and like the earth under trees, as blue: above one half where it is that. */
+  open: OffscreenCanvas;
+  /** Which of these there are at all. */
+  has: boolean[];
 }
 
-/** Where trees stand. Works on the sharp photo, because leaves are uneven. */
-function woodsOn(image: ImageBitmap, n: number): OffscreenCanvas | null {
+/** Where trees stand, as alpha. Works on the sharp photo, because leaves are uneven. */
+function woodsOn(image: ImageBitmap, n: number): Uint8ClampedArray | null {
   const canvas = new OffscreenCanvas(n, n);
   const c = canvas.getContext("2d", QUICK)!;
   c.drawImage(image, 0, 0, n, n);
@@ -193,42 +201,34 @@ function woodsOn(image: ImageBitmap, n: number): OffscreenCanvas | null {
   }
   if (!some) return null;
   c.putImageData(out, 0, 0);
-  const soft = new OffscreenCanvas(n, n);
-  drawSoft(soft.getContext("2d", QUICK)!, canvas, 2.5);
-  return soft;
+  const soft = new OffscreenCanvas(n, n).getContext("2d", QUICK)!;
+  drawSoft(soft, canvas, 2.5);
+  return soft.getImageData(0, 0, n, n).data;
 }
 
 async function readPhoto(z: number, x: number, y: number): Promise<Photo | null> {
-  const res = await fetch(`${GSI}/seamlessphoto/${z}/${x}/${y}.jpg`);
-  if (!res.ok) return null;
-  const image = await createImageBitmap(await res.blob());
+  const file = await fileFrom(`${GSI}/seamlessphoto/${z}/${x}/${y}.jpg`);
+  if (!file) return null;
+  const image = await createImageBitmap(file);
   const n = 256;
   const small = new OffscreenCanvas(n, n).getContext("2d", QUICK)!;
   // Blurred, so that single trees and cars don't become specks of their own.
   drawSoft(small, image, 2.5);
-  const { data } = small.getImageData(0, 0, n, n);
-  const haze = hazeOf(data);
-  const mask = (score: (r: number, g: number, b: number) => number) => {
-    const out = new ImageData(n, n);
-    let most = 0;
-    for (let i = 0; i < data.length; i += 4) {
-      const a = Math.max(0, Math.min(255, 128 + score(data[i] - haze[0], data[i + 1] - haze[1], data[i + 2] - haze[2])));
-      out.data[i + 3] = a;
-      if (a > most) most = a;
-    }
-    if (most < 132) return null;
-    const canvas = new OffscreenCanvas(n, n);
-    canvas.getContext("2d", QUICK)!.putImageData(out, 0, 0);
-    return canvas;
-  };
-  return {
-    image,
-    masks: {
-      grass: mask((r, g, b) => (g - Math.max(r, b) - 3) * 9 + (g - b - 6) * 2),
-      sand: mask((r, g, b) => (r - b - 26) * 5 + Math.min(0, r - g + 2) * 12 + Math.min(0, r - 85) * 2),
-      soil: z === PHOTO ? woodsOn(image, n) : null,
-    },
-  };
+  const seen = small.getImageData(0, 0, n, n);
+  const { data } = seen;
+  const [hr, hg, hb] = hazeOf(data);
+  const woods = z === PHOTO ? woodsOn(image, n) : null;
+  let [sand, grass] = [0, 0];
+  for (let i = 0; i < data.length; i += 4) {
+    const [r, g, b] = [data[i] - hr, data[i + 1] - hg, data[i + 2] - hb];
+    data[i] = 128 + (r - b - 26) * 5 + Math.min(0, r - g + 2) * 12 + Math.min(0, r - 85) * 2;
+    data[i + 1] = 128 + (g - Math.max(r, b) - 3) * 9 + (g - b - 6) * 2;
+    data[i + 2] = woods ? woods[i + 3] : 0;
+    if (data[i] > sand) sand = data[i];
+    if (data[i + 1] > grass) grass = data[i + 1];
+  }
+  small.putImageData(seen, 0, 0);
+  return { image, open: small.canvas, has: [sand >= 132, grass >= 132, !!woods] };
 }
 
 const photoTile = remember(40, readPhoto);
@@ -268,7 +268,9 @@ function clearUp(c: OffscreenCanvasRenderingContext2D): void {
   const seen = c.getImageData(0, 0, SIZE, SIZE);
   const { data } = seen;
   for (let i = 0; i < data.length; i += 4) {
-    const [r, g, b] = [(data[i] - 14) * 1.28, (data[i + 1] - 22) * 1.28, (data[i + 2] - 30) * 1.28];
+    const r = (data[i] - 14) * 1.28;
+    const g = (data[i + 1] - 22) * 1.28;
+    const b = (data[i + 2] - 30) * 1.28;
     const grey = 0.3 * r + 0.59 * g + 0.11 * b;
     // Nothing on the ground is blue but water, only the shade is.
     const most = Math.max(r, g) * 0.97;
@@ -277,6 +279,58 @@ function clearUp(c: OffscreenCanvasRenderingContext2D): void {
     data[i + 2] = grey + ((b > most ? most + (b - most) * 0.25 : b) - grey) * 1.35;
   }
   c.putImageData(seen, 0, 0);
+}
+
+/** The pixels of a material at some level, up to where they begin again. */
+interface Carpet {
+  size: number;
+  pixels: Uint8ClampedArray;
+}
+const carpets = new Map<string, Carpet>();
+function carpet(name: Material, level: number): Carpet {
+  const key = `${name} ${level}`;
+  const known = carpets.get(key);
+  if (known) return known;
+  const scale = 2 ** (level - SHARPEST);
+  const size = SIZE * scale;
+  const c = new OffscreenCanvas(size, size).getContext("2d", QUICK)!;
+  const pattern = c.createPattern(swatches[name], "repeat")!;
+  pattern.setTransform(new DOMMatrix().scale(scale));
+  c.fillStyle = pattern;
+  c.fillRect(0, 0, size, size);
+  const made = { size, pixels: c.getImageData(0, 0, size, size).data };
+  carpets.set(key, made);
+  return made;
+}
+
+/** Sand, grass and earth over the plain ground, where the photo has them. Gives the picture, and a second one of what everything is made of. */
+function coverGround(seen: Uint8ClampedArray, has: boolean[], plain: Material, level: number): [picture: ImageData, made: ImageData] {
+  const [picture, made] = [new ImageData(SIZE, SIZE), new ImageData(SIZE, SIZE)];
+  const [colors, surfaces] = [picture.data, made.data];
+  const { size, pixels } = carpet(plain, level);
+  const over = OPEN.map((name) => carpet(name, level).pixels);
+  const hard = SURFACE[MADE_OF[plain]];
+  // Most of a city is bare, and that goes much faster with all colours of a pixel in one number.
+  const [spots, whole, below, kinds] = [seen, colors, pixels, surfaces].map(({ buffer }) => new Uint32Array(buffer));
+  const open = has.reduce((bits, there, k) => bits | (there ? 128 << (8 * k) : 0), 0);
+  const kind = (255 << 24) | (hard * 0x010101);
+  const last = size - 1;
+  for (let y = 0, i = 0; y < SIZE; y++)
+    for (let x = 0; x < SIZE; x++, i++) {
+      const at = (y & last) * size + (x & last);
+      whole[i] = below[at];
+      kinds[i] = kind;
+      if (!(spots[i] & open)) continue;
+      for (let k = 0; k < 3; k++) {
+        const much = has[k] ? Math.min(1, (seen[i * 4 + k] - 128) * (14 / 255)) : 0;
+        if (much <= 0) continue;
+        for (let c = 0; c < 3; c++) {
+          colors[i * 4 + c] += (over[k][at * 4 + c] - colors[i * 4 + c]) * much;
+          surfaces[i * 4 + c] += (SURFACE.rough - surfaces[i * 4 + c]) * much;
+        }
+      }
+    }
+  return [picture, made];
 }
 
 async function paint({ x, y, level }: GroundRequest): Promise<ImageBitmap> {
@@ -309,45 +363,35 @@ async function paint({ x, y, level }: GroundRequest): Promise<ImageBitmap> {
   const px = (metres: number) => metres * metre * pixels;
   const pattern = (name: Material) => {
     const p = c.createPattern(swatches[name], "repeat")!;
-    p.setTransform(new DOMMatrix().scale(2 ** (level - 20)));
+    p.setTransform(new DOMMatrix().scale(2 ** (level - SHARPEST)));
     return p;
   };
   const fill = Object.fromEntries((Object.keys(swatches) as Material[]).map((name) => [name, pattern(name)])) as Record<Material, CanvasPattern>;
   const bare = isUnpaved(lonOf(left + units / 2), latOf(top + units / 2));
-  c.fillStyle = bare ? fill.path : fill.plaza;
-  c.fillRect(0, 0, SIZE, SIZE);
   // The second picture, of what everything is made of.
   const made = new OffscreenCanvas(SIZE, SIZE).getContext("2d", QUICK)!;
-  made.fillStyle = grey(bare ? "rough" : "hard");
-  made.fillRect(0, 0, SIZE, SIZE);
   const surfaceOf = (style: string | CanvasPattern): Surface | undefined => (Object.keys(fill) as Material[]).filter((name) => fill[name] === style).map((name) => MADE_OF[name])[0];
 
-  for (const name of ["sand", "grass", "soil"] as const) {
-    const mask = photo?.masks[name];
-    if (!mask) continue;
-    const layer = new OffscreenCanvas(SIZE, SIZE).getContext("2d", QUICK)!;
-    layer.imageSmoothingQuality = "high";
-    drawPhoto(layer, mask);
-    const pixelsOf = layer.getImageData(0, 0, SIZE, SIZE);
-    const { data } = pixelsOf;
-    for (let i = 3; i < data.length; i += 4) data[i] = Math.max(0, Math.min(255, (data[i] - 128) * 14));
-    layer.putImageData(pixelsOf, 0, 0);
-    layer.globalCompositeOperation = "source-in";
-    const p = layer.createPattern(swatches[name], "repeat")!;
-    p.setTransform(new DOMMatrix().scale(2 ** (level - 20)));
-    layer.fillStyle = p;
-    layer.fillRect(0, 0, SIZE, SIZE);
-    layer.globalCompositeOperation = "destination-out";
-    for (const [lon, lat, radius] of name === "sand" ? [...NO_GRASS, ...NO_SAND] : NO_GRASS) {
-      layer.beginPath();
-      layer.arc((xOf(lon) - left) * pixels, (yOf(lat) - top) * pixels, px(radius), 0, 7);
-      layer.fill();
-    }
-    c.drawImage(layer.canvas, 0, 0);
-    layer.globalCompositeOperation = "source-in";
-    layer.fillStyle = grey(MADE_OF[name]);
-    layer.fillRect(0, 0, SIZE, SIZE);
-    made.drawImage(layer.canvas, 0, 0);
+  if (!photo?.has.includes(true)) {
+    c.fillStyle = bare ? fill.path : fill.plaza;
+    made.fillStyle = grey(bare ? "rough" : "hard");
+    for (const on of [c, made]) on.fillRect(0, 0, SIZE, SIZE);
+  } else {
+    const open = new OffscreenCanvas(SIZE, SIZE).getContext("2d", QUICK)!;
+    open.imageSmoothingQuality = "high";
+    drawPhoto(open, photo.open);
+    // Black takes all of it away, and the other colour only the sand.
+    open.globalCompositeOperation = "multiply";
+    for (const [spots, color] of [[NO_GRASS, "#000"], [NO_SAND, "#0ff"]] as const)
+      for (const [lon, lat, radius] of spots) {
+        open.fillStyle = color;
+        open.beginPath();
+        open.arc((xOf(lon) - left) * pixels, (yOf(lat) - top) * pixels, px(radius), 0, 7);
+        open.fill();
+      }
+    const [picture, surfaces] = coverGround(open.getImageData(0, 0, SIZE, SIZE).data, photo.has, bare ? "path" : "plaza", level);
+    c.putImageData(picture, 0, 0);
+    made.putImageData(surfaces, 0, 0);
   }
   if (photo) {
     // The colours of the real place, over the brightness of the painted material.
@@ -596,8 +640,9 @@ async function paint({ x, y, level }: GroundRequest): Promise<ImageBitmap> {
   }
 
   const picture = c.getImageData(0, 0, SIZE, SIZE);
+  const { data } = picture;
   const surfaces = made.getImageData(0, 0, SIZE, SIZE).data;
-  for (let i = 0; i < surfaces.length; i += 4) picture.data[i + 3] = surfaces[i];
+  for (let i = 0; i < data.length; i += 4) data[i + 3] = surfaces[i];
   return createImageBitmap(picture, { imageOrientation: "flipY", premultiplyAlpha: "none" });
 }
 

@@ -1,8 +1,10 @@
-import { Axis, Cartesian3, Model, type Scene, Transforms } from "cesium";
+import { Axis, Cartesian3, type FrameState, Matrix4, Model, type Scene, Transforms } from "cesium";
 import { MARGIN, type Walls } from "./footprints";
 import { latOf, lonOf, PARTS, xOf, yOf } from "./map-data";
+import { trianglesIn } from "./mesh";
 import type { Paved } from "./road-plan";
 import { OWN_LIGHT } from "./shaders";
+import { ownTriangles } from "./triangles";
 
 /** The squares in which streets, trees and bushes are made and shown, about 125 metres wide. */
 export interface Near {
@@ -89,18 +91,38 @@ export async function shown(models: Model[], gone: () => boolean): Promise<void>
   for (let i = 0; i < 60 && !gone() && models.some(({ ready }) => !ready); i++) await new Promise((r) => setTimeout(r, 50));
 }
 
-type Options = Partial<Parameters<typeof Model.fromGltfAsync>[0]>;
-/** Opens a file made by a worker. `gone` says whether nobody waits for it any more. */
-export async function stand(scene: Scene, { file, lon, lat, height }: Paved, options: Options, gone: () => boolean): Promise<Model | undefined> {
+/** Frames after which nothing about a model changes any more, unless somebody moves it. */
+const SETTLED = 60;
+/** Cesium goes through everything about each model in every frame. Of a model that stands still, it only has to know what to draw. */
+export function rest(model: Model): void {
+  const { update } = model;
+  const place = new Matrix4();
+  let frames = 0;
+  const once = (frame: FrameState) => {
+    if (!Matrix4.equals(model.modelMatrix, place)) {
+      Matrix4.clone(model.modelMatrix, place);
+      frames = 0;
+    }
+    if (!model.ready || frames++ < SETTLED) return update.call(model, frame);
+    if (model.show && frame.passes.render) model.sceneGraph.pushDrawCommands(frame);
+  };
+  Object.assign(model, { update: once });
+}
+
+export type Look = Partial<Parameters<typeof Model.fromGltfAsync>[0]>;
+/** Opens a file made by a worker. `gone` says whether nobody waits for it any more, and `solid` that it stops or carries people. */
+export async function stand(scene: Scene, { file, lon, lat, height }: Paved, look: Look, gone: () => boolean, solid = false): Promise<Model | undefined> {
   const url = URL.createObjectURL(file);
   const release = () => URL.revokeObjectURL(url);
   const modelMatrix = Transforms.eastNorthUpToFixedFrame(Cartesian3.fromDegrees(lon, lat, height));
-  const model = await Model.fromGltfAsync({ url, modelMatrix, upAxis: Axis.Z, forwardAxis: Axis.X, ...OWN_LIGHT, ...options }).catch((err: unknown) => {
+  const [model, triangles] = await Promise.all([Model.fromGltfAsync({ url, modelMatrix, upAxis: Axis.Z, forwardAxis: Axis.X, allowPicking: false, ...OWN_LIGHT, ...look }), solid ? trianglesIn(file) : undefined]).catch((err: unknown) => {
     release();
     throw err;
   });
   model.readyEvent.addEventListener(release);
   model.errorEvent.addEventListener(release);
   if (gone()) return void model.destroy();
+  if (triangles) ownTriangles.set(model, triangles);
+  rest(model);
   return scene.primitives.add(model) as Model;
 }

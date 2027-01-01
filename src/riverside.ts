@@ -70,7 +70,7 @@ export class Riverside {
     try {
       const made = await this.land.shore(x, y, this.old);
       if (!made || gone()) return;
-      const model = await stand(this.scene, { ...made, file: made.model.file }, { customShader: thingShader() }, gone);
+      const model = await stand(this.scene, { ...made, file: made.model.file }, { customShader: thingShader() }, gone, true);
       if (!model) return;
       drawParts(model, made.model.parts);
       square.model = model;

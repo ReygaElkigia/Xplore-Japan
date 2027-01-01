@@ -33,6 +33,8 @@ export const LOW = 0.365;
 /** Metres in front of a bench from where one sits down, and seconds that this takes. */
 const BEFORE = 0.62;
 const SITS = 1.5;
+/** Whether the player asked their device for less movement. Kept, because asking anew takes time in each frame. */
+const still = matchMedia("(prefers-reduced-motion: reduce)");
 
 /** Where the player sits, or is about to. */
 interface Seat {
@@ -235,7 +237,7 @@ export class Walker {
   /** Looks around slowly from where one stands, behind a menu. */
   sway(dt: number): void {
     this.solid.update(this.feet);
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (still.matches) return;
     this.swayed += dt;
     this.yaw += Math.cos(this.swayed * 0.13) * 0.012 * dt;
     this.applyCamera();
@@ -356,7 +358,7 @@ export class Walker {
       Matrix4.multiplyByPointAsVector(enu, new Cartesian3(x, y, z), new Cartesian3());
     const direction = local(Math.sin(this.yaw) * cosPitch, Math.cos(this.yaw) * cosPitch, Math.sin(this.pitch));
     const up = local(-Math.sin(this.yaw) * Math.sin(this.pitch), -Math.cos(this.yaw) * Math.sin(this.pitch), cosPitch);
-    const { left, up: high } = matchMedia("(prefers-reduced-motion: reduce)").matches ? { left: 0, up: 0 } : this.nod;
+    const { left, up: high } = still.matches ? { left: 0, up: 0 } : this.nod;
     const eye = Matrix4.multiplyByPoint(enu, new Cartesian3(-Math.cos(this.yaw) * left, Math.sin(this.yaw) * left, EYE + high - this.low), new Cartesian3());
     this.scene.camera.setView({ destination: eye, orientation: { direction, up } });
   }

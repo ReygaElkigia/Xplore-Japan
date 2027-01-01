@@ -327,12 +327,16 @@ export async function furnish(px: number, py: number, style: StreetStyle, walls?
     const { at: [x, y], turn } = spotOn(front, s);
     const [c, d] = [Math.cos(turn), Math.sin(turn)];
     let free = 3;
-    for (const { line, thick, ...one } of aloft) {
+    for (const one of aloft) {
       if (one.low > high || one.high < low) continue;
-      // Along the wall and away from it. Of a line, only what lies in front of the thing counts.
-      const [[u, v], [p, q]] = line.map(([a, b]): P2 => [(a - x) * c + (b - y) * d, (a - x) * d - (b - y) * c]);
+      const { line: [a, b], thick } = one;
       const reach = wide / 2 + thick;
+      // Along the wall and away from it. Of a line, only what lies in front of the thing counts.
+      const u = (a[0] - x) * c + (a[1] - y) * d;
+      const p = (b[0] - x) * c + (b[1] - y) * d;
       if (Math.min(u, p) > reach || Math.max(u, p) < -reach) continue;
+      const v = (a[0] - x) * d - (a[1] - y) * c;
+      const q = (b[0] - x) * d - (b[1] - y) * c;
       const cut = (to: number) => (p === u ? v : v + ((q - v) * (Math.min(Math.max(u, p), Math.max(Math.min(u, p), to)) - u)) / (p - u));
       const near = Math.min(cut(-reach), cut(reach));
       if (Math.max(cut(-reach), cut(reach)) > -0.3) free = Math.min(free, near - thick);

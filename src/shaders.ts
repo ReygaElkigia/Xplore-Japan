@@ -302,39 +302,42 @@ export const sheet = (url: string) => ({
 });
 
 /**
- * A surface for models of our own. `sheet` is a picture of their own in place of the signs, `flood` is
- * light on them at night, `street` is for things that stand on the street.
+ * A surface for models of our own. `sheet` is a picture of their own in place of the signs, `flood` is light on them at
+ * night, and `share` says how much nearer they are drawn, see `NEARER`. All of them have the very same shader, as the
+ * graphics driver takes seconds for each one.
  */
-export function paintedShader(helpers: string, color: string, { sheet: own, flood = [0, 0, 0], street = false }: { sheet?: string; flood?: Light; street?: boolean } = {}): CustomShader {
-  const text = source({ helpers, color, smooth: true }).replaceAll("u_sheet", own ? "u_sheet" : "czm_xSigns");
-  return new CustomShader({
+export function paintedShader(helpers: string, color: string, { sheet: own, flood = [0, 0, 0], share = 0 }: { sheet?: string; flood?: Light; share?: number } = {}): CustomShader {
+  const shader = new CustomShader({
     lightingModel: LightingModel.UNLIT,
-    ...(street && {
-      varyings: { v_spot: VaryingType.VEC3, v_own: VaryingType.VEC3 },
-      vertexShaderText: /* glsl */ `
-        ${NEARER}
-        void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
-          v_own = vsInput.attributes.positionMC;
-          // Shops take their goods and flags in when they close.
-          float open = vsInput.attributes.color_0.a;
-          if (open < 0.99 && open > czm_xShops) v_own = vec3(0.0);
-          // Leaves and flags move in the wind.
-          vec2 stuff = vsInput.attributes.texCoord_1;
-          if (stuff.x == 25.0 || stuff.x == 31.0 || (stuff.x == 36.0 && stuff.y < 0.0)) {
-            float gust = czm_xTime * (1.1 + 1.6 * czm_xWind) + dot(v_own.xy, vec2(0.31, 0.23));
-            vec3 sway = vec3(sin(gust), cos(gust * 0.83 + 1.0), 0.5 * sin(gust * 2.1)) * 0.6 + vec3(sin(gust * 4.3 + v_own.z * 3.0), sin(gust * 3.7 + v_own.x * 5.0), 0.0) * 0.4;
-            v_own += sway * (stuff.x == 25.0 ? 0.03 + 0.16 * czm_xWind : abs(stuff.y) * (0.3 + czm_xWind));
-          }
-          v_spot = (czm_modelView * vec4(v_own, 1.0)).xyz;
-          vsOutput.positionMC = nearer(v_own, 0.04);
-        }`,
-    }),
+    varyings: { v_spot: VaryingType.VEC3, v_own: VaryingType.VEC3 },
+    vertexShaderText: /* glsl */ `
+      ${NEARER}
+      void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
+        v_own = vsInput.attributes.positionMC;
+        // Shops take their goods and flags in when they close.
+        float open = vsInput.attributes.color_0.a;
+        if (open < 0.99 && open > czm_xShops) v_own = vec3(0.0);
+        // Leaves and flags move in the wind.
+        vec2 stuff = vsInput.attributes.texCoord_1;
+        if (stuff.x == 25.0 || stuff.x == 31.0 || (stuff.x == 36.0 && stuff.y < 0.0)) {
+          float gust = czm_xTime * (1.1 + 1.6 * czm_xWind) + dot(v_own.xy, vec2(0.31, 0.23));
+          vec3 sway = vec3(sin(gust), cos(gust * 0.83 + 1.0), 0.5 * sin(gust * 2.1)) * 0.6 + vec3(sin(gust * 4.3 + v_own.z * 3.0), sin(gust * 3.7 + v_own.x * 5.0), 0.0) * 0.4;
+          v_own += sway * (stuff.x == 25.0 ? 0.03 + 0.16 * czm_xWind : abs(stuff.y) * (0.3 + czm_xWind));
+        }
+        v_spot = (czm_modelView * vec4(v_own, 1.0)).xyz;
+        vsOutput.positionMC = nearer(v_own, u_share);
+      }`,
     uniforms: {
       u_flood: { type: UniformType.VEC3, value: new Cartesian3(...flood) },
-      ...(own && { u_sheet: sheet(own) }),
+      u_share: { type: UniformType.FLOAT, value: share },
+      u_sheet: own ? sheet(own) : { type: UniformType.SAMPLER_2D, value: new TextureUniform({ typedArray: new Uint8Array(4), width: 1, height: 1 }) },
     },
-    fragmentShaderText: street ? text.replaceAll("fsInput.attributes.positionEC", "v_spot").replaceAll("fsInput.attributes.positionMC", "v_own") : text,
+    fragmentShaderText: source({ helpers, color, smooth: true }).replaceAll("fsInput.attributes.positionEC", "v_spot").replaceAll("fsInput.attributes.positionMC", "v_own"),
   });
+  // The picture that all others share is on the graphics chip already.
+  const { u_sheet: none } = shader.uniformMap;
+  if (!own) shader.uniformMap.u_sheet = () => shared.signs ?? none();
+  return shader;
 }
 
 /** For things that move and are seen from close by. */

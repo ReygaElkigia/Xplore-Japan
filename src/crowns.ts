@@ -18,20 +18,22 @@ export interface Crown {
 
 /** Averages over a square of `reach` pixels to all sides, with the edge repeated. */
 function soften(from: Float32Array, n: number, reach: number): Float32Array {
-  const [half, out] = [new Float32Array(n * n), new Float32Array(n * n)];
-  const pass = (source: Float32Array, target: Float32Array, step: number, line: number) => {
-    for (let j = 0; j < n; j++) {
-      const at = (i: number) => source[j * line + Math.min(n - 1, Math.max(0, i)) * step];
-      let sum = 0;
-      for (let i = -reach; i <= reach; i++) sum += at(i);
-      for (let i = 0; i < n; i++) {
-        target[j * line + i * step] = sum / (2 * reach + 1);
-        sum += at(i + reach + 1) - at(i - reach);
-      }
+  const across = averaged(from, n, reach, 1, n);
+  return averaged(across, n, reach, n, 1);
+}
+/** The same along each line of pixels, which are `step` apart, as the lines are `line`. */
+function averaged(from: Float32Array, n: number, reach: number, step: number, line: number): Float32Array {
+  const out = new Float32Array(n * n);
+  const last = (n - 1) * step;
+  for (let j = 0; j < n; j++) {
+    const first = j * line;
+    let sum = 0;
+    for (let i = -reach; i <= reach; i++) sum += from[first + Math.min(last, Math.max(0, i * step))];
+    for (let i = 0; i < n; i++) {
+      out[first + i * step] = sum / (2 * reach + 1);
+      sum += from[first + Math.min(last, (i + reach + 1) * step)] - from[first + Math.max(0, (i - reach) * step)];
     }
-  };
-  pass(from, half, 1, n);
-  pass(half, out, n, 1);
+  }
   return out;
 }
 const rise = (low: number, high: number, x: number) => Math.min(1, Math.max(0, (x - low) / (high - low)));

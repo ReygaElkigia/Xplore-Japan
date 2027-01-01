@@ -1,4 +1,5 @@
 import { castleAt, fromStation, latOf, lonOf, lots, MAP, mapTile, type Point, remember, stones, xOf, yOf } from "./map-data";
+import { fileFrom } from "./patience";
 import { inside, nearestOn } from "./shapes";
 import { isDeep, LEDGE, SLOPE, watersOf } from "./waters";
 
@@ -38,11 +39,9 @@ interface Heights {
 
 /** The heights of a tile at evenly spaced nodes, from the south-west corner. Null where there is no tile. */
 async function readTile(level: number, x: number, y: number): Promise<Float32Array | null> {
-  const res = await fetch(`${TERRAIN}/${level}/${x}/${2 ** level - 1 - y}.terrain`, {
-    headers: { Accept: "application/vnd.quantized-mesh,application/octet-stream;q=0.9" },
-  });
-  if (!res.ok) return null;
-  const file = new DataView(await res.arrayBuffer());
+  const found = await fileFrom(`${TERRAIN}/${level}/${x}/${2 ** level - 1 - y}.terrain`, "application/vnd.quantized-mesh,application/octet-stream;q=0.9");
+  if (!found) return null;
+  const file = new DataView(await found.arrayBuffer());
   const [low, high] = [file.getFloat32(24, true), file.getFloat32(28, true)];
   const count = file.getUint32(88, true);
   let at = 92;
@@ -98,30 +97,44 @@ const rawTile = remember(24, async (_, x, y) => {
   });
 });
 
-/** Weighted average of what lies around each node, first along the rows and then along the columns. */
+/** Weighted average of what lies around each node, and the sum of the weights. */
 function blur(values: Float32Array, weights: Float32Array, reachX: number, reachY: number): { mean: Float32Array; sum: Float32Array } {
-  let [v, w] = [new Float32Array(values.length), weights.slice()];
-  for (let i = 0; i < v.length; i++) v[i] = w[i] ? values[i] * w[i] : 0;
-  for (const [reach, stride, other] of [[reachX, 1, WIDE], [reachY, WIDE, 1]]) {
-    const radius = Math.min(EDGE / 2, Math.ceil(reach * 2.2));
-    const kernel = Array.from({ length: radius + 1 }, (_, k) => Math.exp((-k * k) / (2 * reach * reach)));
-    const [nv, nw] = [new Float32Array(v.length), new Float32Array(v.length)];
-    for (let line = 0; line < WIDE; line++)
-      for (let k = 0; k < WIDE; k++) {
-        const at = line * other + k * stride;
-        let [sv, sw] = [0, 0];
-        for (let d = Math.max(-radius, -k); d <= radius && k + d < WIDE; d++) {
-          const share = kernel[d < 0 ? -d : d];
-          sv += v[at + d * stride] * share;
-          sw += w[at + d * stride] * share;
-        }
-        nv[at] = sv;
-        nw[at] = sw;
-      }
-    [v, w] = [nv, nw];
+  const weighed = new Float32Array(values.length);
+  for (let i = 0; i < weighed.length; i++) weighed[i] = weights[i] ? values[i] * weights[i] : 0;
+  const [mean, sum] = [gather(weighed, reachX, reachY), gather(weights, reachX, reachY)];
+  for (let i = 0; i < mean.length; i++) mean[i] = sum[i] > 1e-6 ? mean[i] / sum[i] : NaN;
+  return { mean, sum };
+}
+/** How much something counts, by how many cells it is away. */
+const sharesFor = (reach: number) => Float64Array.from({ length: Math.min(EDGE / 2, Math.ceil(reach * 2.2)) + 1 }, (_, k) => Math.exp((-k * k) / (2 * reach * reach)));
+/** Adds up what lies around each node, the less the further away: along the rows, and then along the columns. */
+function gather(of: Float32Array, reachX: number, reachY: number): Float32Array {
+  const [across, out, row] = [new Float32Array(of.length), new Float32Array(of.length), new Float64Array(WIDE)];
+  let shares = sharesFor(reachX);
+  let most = shares.length - 1;
+  for (let j = 0; j < WIDE; j++) {
+    row.fill(0);
+    for (let i = 0; i < WIDE; i++) {
+      const value = of[j * WIDE + i];
+      // Most of a town is no road.
+      if (!value) continue;
+      const end = Math.min(WIDE - 1, i + most);
+      for (let k = Math.max(0, i - most); k <= end; k++) row[k] += value * shares[k < i ? i - k : k - i];
+    }
+    across.set(row, j * WIDE);
   }
-  for (let i = 0; i < v.length; i++) v[i] = w[i] > 1e-6 ? v[i] / w[i] : NaN;
-  return { mean: v, sum: w };
+  shares = sharesFor(reachY);
+  most = shares.length - 1;
+  for (let j = 0; j < WIDE; j++) {
+    row.fill(0);
+    // Row by row here too, as the numbers lie in the memory like that.
+    for (let from = Math.max(0, j - most); from <= Math.min(WIDE - 1, j + most); from++) {
+      const [start, share] = [from * WIDE, shares[Math.abs(from - j)]];
+      for (let i = 0; i < WIDE; i++) row[i] += across[start + i] * share;
+    }
+    out.set(row, j * WIDE);
+  }
+  return out;
 }
 
 const ramp = (low: number, high: number, x: number) => {
@@ -165,20 +178,33 @@ function even(values: Float32Array, marked: ArrayLike<number>, list: number[], s
 }
 /** Hands the values of marked nodes on to those next to them. */
 function reachOut(values: Float32Array, marked: Uint8Array, steps: number): void {
-  const has = marked.slice();
+  /** 1 for nodes with a value, and 2 for the others at the outer edge, which get none. */
+  const state = marked.slice();
+  for (let i = 0; i < WIDE; i++) for (const at of [i, (WIDE - 1) * WIDE + i, i * WIDE, i * WIDE + WIDE - 1]) state[at] ||= 2;
+  let last: number[] = [];
+  for (let at = 0; at < marked.length; at++) if (marked[at]) last.push(at);
   for (let step = 0; step < steps; step++) {
-    const found: [at: number, value: number][] = [];
-    for (let j = 1; j < WIDE - 1; j++)
-      for (let i = 1; i < WIDE - 1; i++) {
-        const at = j * WIDE + i;
-        if (has[at]) continue;
-        const from = AROUND.filter((side) => has[at + side]);
-        if (from.length) found.push([at, from.reduce((sum, side) => sum + values[at + side], 0) / from.length]);
-      }
-    for (const [at, value] of found) {
-      values[at] = value;
-      has[at] = 1;
-    }
+    const next: number[] = [];
+    for (const at of last)
+      for (const side of AROUND)
+        if (state[at + side] === 0) {
+          state[at + side] = 3;
+          next.push(at + side);
+        }
+    const means = next.map((at) => {
+      let [sum, count] = [0, 0];
+      for (const side of AROUND)
+        if (state[at + side] === 1) {
+          sum += values[at + side];
+          count++;
+        }
+      return sum / count;
+    });
+    next.forEach((at, i) => {
+      values[at] = means[i];
+      state[at] = 1;
+    });
+    last = next;
   }
 }
 
@@ -275,7 +301,7 @@ async function levelled(x: number, y: number): Promise<Heights | null> {
   tiles.forEach((tile, n) => {
     for (const water of watersOf(tile, ...names[n])) {
       if (!isDeep(water)) continue;
-      flood(water.rings.map((ring) => ring.map(place)), wet);
+      flood(water.rings.map((ring) => ring.map(place)), wet, 1);
       for (const line of water.shore) line.map(place).forEach((b, i, all) => i && beside(all[i - 1], b, 17, (at, far) => (shore[at] = Math.min(shore[at], far))));
     }
   });
@@ -310,9 +336,7 @@ async function levelled(x: number, y: number): Promise<Heights | null> {
         const spots = ring.map(place);
         if (!spots.some(([i, j]) => i > 0 && i < WIDE - 1 && j > 0 && j < WIDE - 1 && shore[Math.round(j) * WIDE + Math.round(i)] < 12)) continue;
         spots.forEach((a, k) => beside(a, spots[(k + 1) % spots.length], 2, (at, far) => (house[at] = Math.min(house[at], far))));
-        const below = new Uint8Array(WIDE * WIDE);
-        flood([spots], below);
-        below.forEach((yes, at) => yes && (house[at] = 0));
+        flood([spots], house, 0);
       }
   const top = new Float32Array(WIDE * WIDE);
   for (let at = 0; at < top.length; at++) {
@@ -357,8 +381,8 @@ async function levelled(x: number, y: number): Promise<Heights | null> {
   return { ground: trimmed(top), streets: trimmed(streets) };
 }
 
-/** Marks all nodes inside of some rings. */
-function flood(rings: Point[][], wet: Uint8Array): void {
+/** Gives all nodes inside of some rings the same value. */
+function flood(rings: Point[][], values: Uint8Array | Float32Array, value: number): void {
   const rows = rings.flatMap((ring) => ring.map(([, j]) => j));
   for (let j = Math.max(0, Math.ceil(Math.min(...rows))); j <= Math.min(WIDE - 1, Math.max(...rows)); j++) {
     const cuts: number[] = [];
@@ -368,7 +392,7 @@ function flood(rings: Point[][], wet: Uint8Array): void {
         if (ay > j !== by > j) cuts.push(ax + ((bx - ax) * (j - ay)) / (by - ay));
       });
     cuts.sort((a, b) => a - b);
-    for (let k = 1; k < cuts.length; k += 2) for (let i = Math.max(0, Math.ceil(cuts[k - 1])); i <= Math.min(WIDE - 1, cuts[k]); i++) wet[j * WIDE + i] = 1;
+    for (let k = 1; k < cuts.length; k += 2) for (let i = Math.max(0, Math.ceil(cuts[k - 1])); i <= Math.min(WIDE - 1, cuts[k]); i++) values[j * WIDE + i] = value;
   }
 }
 

@@ -139,7 +139,6 @@ export class Atmosphere {
   private readonly north = new Cartesian3(0, 1, 0);
   private readonly up = new Cartesian3(0, 0, 1);
   private readonly origin = new Cartesian3();
-  private readonly look: PostProcessStageComposite;
   private readonly ground: Material;
   private range = 240;
   private towers = false;
@@ -148,6 +147,8 @@ export class Atmosphere {
   private tries = 0;
   private sunShadows: Options["shadows"] = "soft";
   private coming = false;
+  /** Somebody sees the picture. On the way, only its effects are drawn already, so that their shaders get ready. */
+  private seen = false;
 
   constructor(
     private readonly scene: Scene,
@@ -175,7 +176,7 @@ export class Atmosphere {
         new PostProcessStage({ name: "xplore_corners_soft", fragmentShader: SOFTEN, ...middle }),
       ],
     });
-    this.look = new PostProcessStageComposite({
+    const look = new PostProcessStageComposite({
       name: "xplore_look",
       inputPreviousStageTexture: false,
       stages: [
@@ -196,8 +197,7 @@ export class Atmosphere {
         }),
       ],
     });
-    this.look.enabled = false;
-    scene.postProcessStages.add(this.look);
+    scene.postProcessStages.add(look);
     // The look paints its own sky.
     for (const part of [scene.skyBox, scene.skyAtmosphere, scene.sun, scene.moon]) if (part) part.show = false;
     this.ground = new Material({ fabric: { type: "XploreGround", source: GROUND }, translucent: false });
@@ -235,7 +235,7 @@ export class Atmosphere {
     Matrix4.multiplyByPointAsVector(frame, Cartesian3.UNIT_Y, north);
     Matrix4.multiplyByPointAsVector(frame, Cartesian3.UNIT_Z, up);
     Cartesian3.clone(at, this.origin);
-    this.look.enabled = true;
+    this.seen = true;
     this.maps.enter(at);
     this.shadows = this.sunShadows;
     this.weather.arrive(this.daylight);
@@ -250,7 +250,7 @@ export class Atmosphere {
 
   set shadows(kind: Options["shadows"]) {
     this.sunShadows = kind;
-    this.scene.shadowMap.enabled = this.look.enabled || this.coming;
+    this.scene.shadowMap.enabled = this.seen || this.coming;
     this.maps.quality = kind;
   }
 
@@ -271,7 +271,7 @@ export class Atmosphere {
 
   /** Nobody sees what is drawn on the way to another place. */
   leave(): void {
-    this.look.enabled = false;
+    this.seen = false;
   }
 
   /** The sky is painted last. Until then its colour has to be there already, or roofs and branches would have dark edges. */
@@ -292,7 +292,7 @@ export class Atmosphere {
   private readonly smooth = new Sampler({ minificationFilter: TextureMinificationFilter.LINEAR, magnificationFilter: TextureMagnificationFilter.LINEAR });
   /** To be called for every frame, after the camera has moved. */
   update(dt: number): void {
-    if (!this.look.enabled) return;
+    if (!this.seen) return;
     const { camera, postProcessStages } = this.scene;
     shared.time = (shared.time + dt) % 3600; // A whole number of rounds for the traffic lights.
     this.weather.update(dt);

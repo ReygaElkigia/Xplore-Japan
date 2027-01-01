@@ -11,7 +11,6 @@ export interface Order {
   /** The middle of each, and half its size, in metres east, north and up. */
   sizes: Float32Array<ArrayBuffer>;
 }
-type Corners = Uint16Array | Uint32Array;
 
 /** Numbers of the box around a house: the smallest x, y and z, and the largest. */
 const SIX = 6;
@@ -39,13 +38,13 @@ const spread = (n: number): number => {
  * above, and at the end what is there twice, as in all houses of one part of Tokyo. Also gives how many triangles there are
  * without floors, and how many with them.
  */
-export function sortHouses(points: Float32Array, [x, y, z]: Float32Array[], corners: Corners, ownerOf: (corner: number) => number, houses: number): Order & { walls: number; once: number } {
+export function sortHouses(points: Float32Array, [x, y, z]: Float32Array[], corners: Uint32Array, whose: Uint32Array, houses: number): Order & { walls: number; once: number } {
   const many = Math.floor(corners.length / 3);
   const box = new Float32Array(houses * SIX);
   for (let i = 0; i < box.length; i++) box[i] = i % SIX < 3 ? Infinity : -Infinity;
   for (let i = 0; i < many * 3; i++) {
     const c = corners[i];
-    const at = ownerOf(c) * SIX;
+    const at = whose[c] * SIX;
     box[at] = Math.min(box[at], x[c]);
     box[at + 1] = Math.min(box[at + 1], y[c]);
     box[at + 2] = Math.min(box[at + 2], z[c]);
@@ -58,10 +57,10 @@ export function sortHouses(points: Float32Array, [x, y, z]: Float32Array[], corn
   const [WALL, FLOOR, TWICE] = [0, 1, 2];
   const what = new Uint8Array(many);
   const counts = new Uint32Array(houses * 3);
-  const twice = findTwice(points, corners, ownerOf);
+  const twice = findTwice(points, corners, whose);
   for (let t = 0; t < many; t++) {
     const [a, b, c] = [corners[t * 3], corners[t * 3 + 1], corners[t * 3 + 2]];
-    const owner = ownerOf(a);
+    const owner = whose[a];
     const low = box[owner * SIX + 2];
     if (twice[t]) what[t] = TWICE;
     else if (Math.max(z[a], z[b], z[c]) < low + FLAT && box[owner * SIX + 5] > low + LOWEST) {
@@ -102,14 +101,14 @@ export function sortHouses(points: Float32Array, [x, y, z]: Float32Array[], corn
   }
   const old = corners.slice();
   for (let t = 0; t < many; t++) {
-    const to = next[what[t] * houses + ownerOf(old[t * 3])]++;
+    const to = next[what[t] * houses + whose[old[t * 3]]]++;
     for (let k = 0; k < 3; k++) corners[to * 3 + k] = old[t * 3 + k];
   }
   return { stretches: Uint32Array.from(stretches), sizes: Float32Array.from(sizes), walls: ends[WALL], once: ends[FLOOR] };
 }
 
 /** Finds the triangles that a house already has. */
-function findTwice(points: Float32Array, corners: Corners, ownerOf: (corner: number) => number): Uint8Array {
+function findTwice(points: Float32Array, corners: Uint32Array, whose: Uint32Array): Uint8Array {
   const many = Math.floor(corners.length / 3);
   const bits = new Uint32Array(points.buffer, points.byteOffset, points.length);
   const names = new Uint32Array(points.length / 3);
@@ -121,7 +120,7 @@ function findTwice(points: Float32Array, corners: Corners, ownerOf: (corner: num
   const twice = new Uint8Array(many);
   for (let t = 0; t < many; t++) {
     const [a, b, c] = [corners[t * 3], corners[t * 3 + 1], corners[t * 3 + 2]];
-    const owner = ownerOf(a);
+    const owner = whose[a];
     // Their sum does not depend on the corner that the file begins with.
     const sum = (names[a] + names[b] + names[c]) >>> 0;
     for (let at = mixed(sum, owner, 3) & (size - 1); ; at = (at + 1) & (size - 1)) {
@@ -131,7 +130,7 @@ function findTwice(points: Float32Array, corners: Corners, ownerOf: (corner: num
         break;
       }
       const other = [corners[s * 3], corners[s * 3 + 1], corners[s * 3 + 2]];
-      if (ownerOf(other[0]) === owner && [0, 1, 2].some((k) => same(a, other[k]) && same(b, other[(k + 1) % 3]) && same(c, other[(k + 2) % 3]))) {
+      if (whose[other[0]] === owner && [0, 1, 2].some((k) => same(a, other[k]) && same(b, other[(k + 1) % 3]) && same(c, other[(k + 2) % 3]))) {
         twice[t] = 1;
         break;
       }

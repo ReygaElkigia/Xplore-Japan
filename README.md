@@ -1,10 +1,14 @@
 # Xplore Japan
 
-Walk through a 3D copy of Japan in the browser, seen through your own eyes. Press Play to start where you were last, or open the map to travel to a famous place or to any other spot in the country.
+Walk through a 3D copy of Japan in the browser, seen through your own eyes. Press Start walking to begin where you were last, pick another stop with the arrows on the station sign, or open the map to travel to any spot in the country.
 
 The buildings come from [Project PLATEAU](https://www.mlit.go.jp/plateau/), the Japanese government's open 3D city data. The streets come from the national map, and the trees in parks and gardens from aerial photos. Everything is streamed live around the player, so nothing has to be downloaded first and no API key is needed.
 
 The clock follows Japan: it gets light and dark when it does there, lamps and shop signs go on in the evening, most shops take in their goods and pull down their shutters at night, and the weather changes while you walk. Cars drive on the left and stop at red lights, and people walk along the pavements, wait at crossings and step aside for each other. Cherries bloom in spring, ginkgos turn yellow in autumn, and snow stays on the ground where winters are cold enough.
+
+All famous places are stops of one long railway line from Hokkaido to Okinawa, and the menus look like its stations: a name board for each place, the display over the train doors while you travel, a route map, and a ticket for the trip. The line is made up.
+
+Most of what you hear was recorded on the streets of Japan: crowds, food stalls, roads, trains, birds and a temple bell. Sounds come from where things are, and change with the place, the hour, the weather and the season.
 
 You carry a backpack with a clear umbrella, a camera, a torch, and a phone that shows the streets around you. Buy drinks from the machines and snacks from the shops, collect the stamp of each famous place, draw a fortune slip at a temple, sit down on a bench, or greet people and see what they answer.
 
@@ -38,11 +42,11 @@ The map can be used with the keyboard, too: the arrow keys move it, plus and min
 
 ## Settings
 
-"Auto" picks the graphics from the graphics chip, memory and kind of device, and lowers the detail when frames come too slowly: first the resolution, then the shadows, and on a slow device also how far you can see and how many people there are. You can also choose Low to Ultra, or set the resolution, view distance, street objects, number of cars and people, shadows, shading in corners, reflections and smooth edges yourself. Frames per second can be left on Auto, limited to 30 or 60, or not limited.
+"Auto" picks the graphics from the graphics chip, memory and kind of device, and lowers the detail when frames come too slowly: first the resolution, then the shadows, and on a slow device also how far you can see and how many people there are. You can also choose Low to Ultra, or set the resolution, view distance, street objects, number of cars and people, shadows, shading in corners, reflections and smooth edges yourself. Frames per second can be left on Auto, limited to 30 or 60, or not limited. With the graphics on Auto, "Max" makes the picture a little less sharp where a fast screen gets more frames from that.
 
 To look around, the mouse is captured while you walk. If you would rather hold a button and drag, choose that under "Looking around", where you also set how fast the view turns.
 
-The time of day can follow the clock in Japan, run fast, or stand still at an hour you pick. Weather and season change by themselves unless you choose them. The volume of all sounds can be set, too. Choices are remembered in the browser, and so are your photos, your stamps and what is in your backpack.
+The time of day can follow the clock in Japan, run fast, or stand still at an hour you pick. Weather and season change by themselves unless you choose them. There is a volume for everything, and one each for the streets and the weather, for voices, and for steps and things. Choices are remembered in the browser, and so are your photos, your stamps and what is in your backpack.
 
 ## Good to know
 
@@ -53,7 +57,7 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 - Famous sights are models made for this app: Senso-ji, the castles of Osaka, Himeji and Matsue, Tokyo Tower, Skytree, the TV towers of Nagoya and Sapporo, Tokyo Station, the dome in Hiroshima, and the screens, gates and giant signs of Shibuya, Dotonbori, Kabukicho, Akihabara, Ginza, Gion and Kamakura. Position and size are close to the real ones, the details are simplified.
 - Signs, adverts, drinks and snacks use made-up names and drawings. The real ones are brands, logos and characters that belong to others.
 - The map and the 3D city were measured in different years, so some houses of the city stand in a street of the map. There the street gets narrower, or ends at a few posts.
-- None of the sounds is a recording. The app works them out: steps on different grounds, rain, cars, birds and cicadas of the season, crossing signals, temple bells.
+- Nearly all sounds are recordings that everybody may use, in the public domain or under CC0. [src/sounds/README.md](src/sounds/README.md) lists each of them. The app itself works out the wind, sparrows, the cicadas of high summer, and signals. There is no music, and no melody of a station, a shop or an advert.
 - The stamps are drawn by the app, not copies of the real ones. Neither are the fortune slips, which only follow the usual form.
 - Many subway entrances, lifts and bus shelters stand at their real places: those that the city data has as small buildings, and those that were surveyed around Shibuya Crossing, Kabukicho, Senso-ji and Minato Mirai. Which way the stairs lead is mostly a guess. Where no real ones are known, entrances are placed by rule beside the crossings near a platform. You can look down the stairs, but not go down.
 - Poles, wires, lamps, drains, vending machines and street trees are placed by rules along the real streets, not where the real ones stand. So are cars, people and traffic lights. Trees away from the streets stand where the aerial photos show them.
@@ -63,7 +67,8 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 - Some houses are on the map but missing in the city data. Those are built from their outlines, with a guess at their height.
 - You can see about 240 metres on "Medium", so that it runs on laptops without a graphics card. Some landmarks have a longer view. Set this per place with `view` in `src/places.ts`.
 - PLATEAU's streaming service is run as a trial, without a guarantee that it stays available.
-- To stay fast, the app only draws the houses that you can see, gives the ground no more points than its shape needs, and keeps the shadows of all that stands still for a while. Only what moves gets a new shadow in every frame. Below full resolution, the picture is stretched along its edges, so that signs and roofs stay sharp.
+- The first visit takes longer than later ones, because the browser has to prepare the graphics for your device.
+- To stay fast, the app only loads the city around you, only draws the houses that you can see, gives the ground no more points than its shape needs, and keeps the shadows of all that stands still for a while. Only what moves gets a new shadow in every frame. Below full resolution, the picture is stretched along its edges, so that signs and roofs stay sharp.
 - Most laptops with two graphics chips run browsers on the slower one. On Windows, set your browser to "High performance" under Settings > System > Display > Graphics for a sharper picture.
 
 ## Code
@@ -73,6 +78,7 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 | `src/places.ts` | The places in the list. Add new ones here |
 | `src/main.ts` | The way through the game: title, travel, walking, and the menu in between |
 | `src/map.ts`, `src/panel.ts` | The map for fast travel, and its search, filters and list |
+| `src/line.ts`, `src/board.ts`, `src/compass.ts`, `src/icons.ts` | The railway line that joins all places, its name boards, the compass at the top, and the pictograms |
 | `src/stage.ts` | Everything in 3D, put together around the player |
 | `src/input.ts` | Keyboard, mouse and touch |
 | `src/walker.ts`, `src/solid.ts` | Walking and gravity, and what stands in the way |
@@ -83,8 +89,11 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 | `src/phone.ts`, `src/viewfinder.ts`, `src/album.ts` | The map on the phone, the camera, and the photos |
 | `src/nearby.ts`, `src/handles.ts`, `src/counter.ts` | What one can use on the street, and the fronts of the machines |
 | `src/stamps.ts`, `src/stamp-stand.ts`, `src/fortunes.ts`, `src/greetings.ts` | The stamps and the stand they lie on, the fortune slips, and what people say |
-| `src/sound.ts`, `src/sound-makers.ts`, `src/sound.worker.ts` | All sounds, and when one hears them |
-| `src/streaming.ts` | Loads and unloads city data around the player |
+| `src/sound.ts`, `src/sound-desk.ts` | All sounds: when one hears them, how loud, and from where |
+| `src/recordings.ts`, `src/sounds/` | The recordings, and where they come from |
+| `src/sound-makers.ts`, `src/sound.worker.ts` | Make the few sounds that are not recorded |
+| `src/streaming.ts`, `src/tile-picker.ts` | Load and unload city data around the player, and choose what is needed |
+| `src/patience.ts` | Asks again for files that got lost on the way |
 | `src/map-data.ts`, `src/survey.ts` | Read the vector map and the surveyed road markings |
 | `src/land.ts`, `src/land.worker.ts`, `src/relief.ts` | The shape of the ground, with the roads made level |
 | `src/road-plan.ts`, `src/carpet.ts`, `src/road-paint.ts` | Tar, kerbs, gutters, drains, paving and markings of the streets |
@@ -119,7 +128,7 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 | `src/temple.ts`, `src/temple-paint.ts`, `src/billboards.ts`, `src/model-paint.ts` | Their shapes, patterns, lettering and screens |
 | `src/mesh.ts`, `src/shell.ts`, `src/movers.ts`, `src/parts.ts`, `src/sheet.ts`, `src/pen.ts` | Tools to build models, draw parts of them and paint pictures |
 | `src/shapes.ts`, `src/triangles.ts`, `src/random.ts` | Geometry: lines and areas on the map, and the triangles of a model. Random numbers that are the same every time |
-| `src/shared.ts`, `src/shader-queue.ts`, `src/draw-order.ts` | Values for all shaders, and what is prepared and drawn when |
+| `src/shared.ts`, `src/shader-queue.ts`, `src/swatches.ts`, `src/draw-order.ts` | Values for all shaders, and what is prepared and drawn when |
 | `src/settings.ts`, `src/quality.ts` | The settings window, the guess at what suits the device, and "Auto" |
 | `src/textures.ts`, `src/photo.worker.ts`, `src/unpacking.ts` | Take wall colours from photos, and spare the page needless work while city data loads |
 | `src/world.ts` | The scene, its terrain and imagery |
@@ -131,4 +140,4 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 
 ## Data credits
 
-3D city models, terrain and aerial photos: Project PLATEAU, Ministry of Land, Infrastructure, Transport and Tourism (CC BY 4.0). Maps, road data and aerial photos: [GSI tiles](https://maps.gsi.go.jp/development/ichiran.html), Geospatial Information Authority of Japan. The credits shown in the app are required and must stay visible.
+3D city models, terrain and aerial photos: Project PLATEAU, Ministry of Land, Infrastructure, Transport and Tourism (CC BY 4.0). Maps, road data and aerial photos: [GSI tiles](https://maps.gsi.go.jp/development/ichiran.html), Geospatial Information Authority of Japan. The credits shown in the app are required and must stay visible. Sounds: see [src/sounds/README.md](src/sounds/README.md).

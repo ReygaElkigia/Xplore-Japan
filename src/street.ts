@@ -9,17 +9,15 @@ import { drawParts } from "./parts";
 import { roadShader } from "./road-paint";
 import { paintedShader, shaderFor } from "./shaders";
 import type { Thing } from "./solid";
-import { type Between, distanceTo, extentOf, type Houses, type Near, nothingYet, shown, squaresNear, stand, wallsFor } from "./squares";
+import { type Between, distanceTo, extentOf, type Houses, type Near, type Look, nothingYet, shown, squaresNear, stand, wallsFor } from "./squares";
 import type { Furnished, StreetStyle } from "./street-plan";
 import { fitter } from "./wall-fitter";
 
-/** Squares that are being made at the same time. */
-const AT_ONCE = 2;
+/** Squares that are being made at the same time: while the player walks, and on the way to a place. */
+const AT_ONCE = { walking: 2, travelling: 4 };
 
 /** Metres to a square from which its small things show. */
 const FINE = 38;
-/** How a model is shown that lies on the ground. */
-const FLAT = { shadows: ShadowMode.RECEIVE_ONLY, allowPicking: false };
 
 interface Square extends Between {
   /** The road, and that it was looked for. */
@@ -38,9 +36,14 @@ interface Square extends Between {
 let shader: CustomShader | undefined;
 /** The paint for everything that stands on streets and in parks. */
 export function thingShader(): CustomShader {
-  if (!shader || shader.isDestroyed()) shader = paintedShader(MODEL, "model(fsInput, gloss)", { street: true });
+  if (!shader || shader.isDestroyed()) shader = paintedShader(MODEL, "model(fsInput, gloss)", { share: 0.04 });
   return shader;
 }
+
+/** What roads look like. */
+export const roadLook = (): Look => ({ customShader: roadShader(), shadows: ShadowMode.RECEIVE_ONLY });
+/** What houses of our own look like. With these settings, Cesium writes the very same shader for them as for those of the city. */
+export const houseLook = (): Look => ({ customShader: shaderFor("bldg"), backFaceCulling: false, allowPicking: true });
 
 /** Roads, pavements, poles, wires and signs around the player. */
 export class Street {
@@ -62,7 +65,8 @@ export class Street {
   ) {}
 
   /** Adds the squares that came near, nearest first, and takes away those far behind. */
-  update(lon: number, lat: number): void {
+  update(lon: number, lat: number, travelling: boolean): void {
+    const atOnce = travelling ? AT_ONCE.travelling : AT_ONCE.walking;
     for (const [key, { fine }] of this.squares) {
       const away = distanceTo(key, lon, lat);
       if (fine) fine.show = away < Math.min(FINE, this.reach * 0.4);
@@ -71,10 +75,10 @@ export class Street {
     const near = squaresNear(lon, lat, this.reach);
     const missing = near.filter(({ key }) => !this.squares.has(key));
     this.wanted = missing.length;
-    for (const square of missing.slice(0, AT_ONCE - this.making)) void this.make(square);
+    for (const square of missing.slice(0, Math.max(0, atOnce - this.making))) void this.make(square);
     // Where things stand along the road depends on the houses there.
     for (const one of near) {
-      if (this.making >= AT_ONCE) break;
+      if (this.making >= atOnce) break;
       const square = this.squares.get(one.key);
       const walls = square?.paved && !square.busy ? wallsFor(this.city, one, square) : undefined;
       if (walls) void this.furnish(one, square!, walls);
@@ -118,7 +122,7 @@ export class Street {
     try {
       const road = await this.land.pave(x, y);
       if (!road || gone()) return;
-      const model = await stand(this.scene, road, { customShader: roadShader(), ...FLAT }, gone);
+      const model = await stand(this.scene, road, roadLook(), gone, road.raised);
       if (!model) return;
       onGround.add(model);
       square.road = model;
@@ -144,17 +148,19 @@ export class Street {
       const made = await this.land.furnish(x, y, this.style, walls, await fitter.fronts(lon, lat, metres * 1.42));
       if (gone()) return;
       const old = square.things;
-      const put = async (file: Blob, customShader: CustomShader, parts?: Parted["parts"], flat?: object) => {
-        const model = gone() ? undefined : await stand(this.scene, { ...made!, file }, { customShader, ...flat }, gone);
+      const put = async (file: Blob | undefined, look: Look, parts?: Parted["parts"], solid = false) => {
+        const model = file && (await stand(this.scene, { ...made!, file }, look, gone, solid));
         if (!model) return;
         fresh.push(model);
         if (parts) drawParts(model, parts);
         return model;
       };
-      if (made?.whole) await put(made.whole.file, thingShader(), made.whole.parts);
-      const fine = made?.fine && (await put(made.fine.file, thingShader(), made.fine.parts));
-      const houses = made?.houses && (await put(made.houses, shaderFor("bldg")));
-      const steps = made?.steps && (await put(made.steps, roadShader(), undefined, FLAT));
+      const [, fine, houses, steps] = await Promise.all([
+        put(made?.whole?.file, { customShader: thingShader() }, made?.whole?.parts),
+        put(made?.fine?.file, { customShader: thingShader() }, made?.fine?.parts),
+        put(made?.houses, houseLook(), undefined, true),
+        put(made?.steps, roadLook()),
+      ]);
       if (steps) onGround.add(steps);
       if (old.length) await shown(fresh, gone);
       if (gone()) return;

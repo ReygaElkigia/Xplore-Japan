@@ -1,5 +1,6 @@
 import { type Scene, Sampler, Texture, TextureMagnificationFilter, TextureMinificationFilter } from "cesium";
 import { SCREEN } from "./held-shapes";
+import { stopOf } from "./line";
 import { type Place, PLACES } from "./places";
 import { shared } from "./shared";
 import { GOTHIC } from "./signs";
@@ -136,8 +137,10 @@ export class Phone {
     const metres = (place: Place) => Math.hypot(place.lat - lat, (place.lon - lon) * Math.cos((lat * Math.PI) / 180)) * 111_000;
     const near = PLACES.reduce((a, b) => (metres(b) < metres(a) ? b : a));
     const far = metres(near);
-    c.fillStyle = "#0a4a9e";
+    c.fillStyle = "#18222d";
     c.fillRect(0, 0, WIDE, 104);
+    c.fillStyle = stopOf(near).region.color;
+    c.fillRect(0, 104, WIDE, 8);
     c.fillStyle = "#fff";
     c.textAlign = "left";
     c.font = `650 19px ${FONT}`;

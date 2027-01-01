@@ -184,14 +184,17 @@ export class Mesh {
     // From the diagonals, so that it also works where two corners are the same.
     const flat = unit(cross(sub(q[2], q[0]), sub(q[3], q[1])));
     const first = this.points.length / 3;
-    this.points.push(...q[0], ...q[1], ...q[2], ...q[3]);
+    const { cos, sin } = this.frame;
+    const { stuff, color } = paint;
+    const open = this.open ? Math.round(this.open * 255) : 255;
     for (let i = 0; i < 4; i++) {
-      const n = normals?.[i];
-      const f = this.frame;
-      this.normals.push(...(n ? unit([n[0] * f.cos - n[1] * f.sin, n[0] * f.sin + n[1] * f.cos, n[2]]) : flat));
-      this.spots.push(...(spots?.[i] ?? [0, 0]));
-      this.stuffs.push(paint.stuff, extra);
-      this.colors.push(...paint.color, this.open ? Math.round(this.open * 255) : 255);
+      const [at, spot, own] = [q[i], spots?.[i], normals?.[i]];
+      const n = own ? unit([own[0] * cos - own[1] * sin, own[0] * sin + own[1] * cos, own[2]]) : flat;
+      this.points.push(at[0], at[1], at[2]);
+      this.normals.push(n[0], n[1], n[2]);
+      this.spots.push(spot ? spot[0] : 0, spot ? spot[1] : 0);
+      this.stuffs.push(stuff, extra);
+      this.colors.push(color[0], color[1], color[2], open);
     }
     this.corners.push(first, first + 1, first + 2, first, first + 2, first + 3);
     const [x, y] = this.home ?? q[0];
@@ -396,7 +399,8 @@ export class Mesh {
 
 /**
  * A glTF file with one shape: numbers per corner with how many belong together, and three corners per
- * triangle. `_FEATURE_ID_0` says which thing a corner belongs to, as in the files of the city.
+ * triangle. `_FEATURE_ID_0` says which house a corner belongs to. These get a table of houses, as in the files
+ * of the city, or Cesium would write another shader for them.
  */
 export function toGlb(attributes: Record<string, [size: 1 | 2 | 3 | 4, data: Float32Array<ArrayBuffer> | Uint8Array<ArrayBuffer>]>, corners: number[], reach?: { min: P3; max: P3 }): Blob {
   const names = Object.keys(attributes);
@@ -423,16 +427,17 @@ export function toGlb(attributes: Record<string, [size: 1 | 2 | 3 | 4, data: Flo
     // Things that move need more room than their shape at rest.
     ...(names[bufferView] === "POSITION" && { min, max, ...reach }),
   }));
-  const owned = names.includes("_FEATURE_ID_0");
-  const extensions = owned ? { EXT_mesh_features: { featureIds: [{ featureCount: attributes._FEATURE_ID_0[1].length, attribute: 0 }] } } : undefined;
+  const owners = attributes._FEATURE_ID_0?.[1];
+  let count = 1;
+  for (const owner of owners ?? []) count = Math.max(count, owner + 1);
   const json = JSON.stringify({
     asset: { version: "2.0" },
-    extensionsUsed: owned ? ["EXT_mesh_features"] : undefined,
+    ...(owners && { extensionsUsed: ["EXT_mesh_features", "EXT_structural_metadata"], extensions: { EXT_structural_metadata: { schema: { id: "city", classes: { house: {} } }, propertyTables: [{ class: "house", count }] } } }),
     scene: 0,
     scenes: [{ nodes: [0] }],
     nodes: [{ mesh: 0 }],
-    materials: [{ doubleSided: true }],
-    meshes: [{ primitives: [{ attributes: Object.fromEntries(names.map((name, i) => [name, i])), indices: names.length, material: 0, extensions }] }],
+    materials: [{ doubleSided: !owners }],
+    meshes: [{ primitives: [{ attributes: Object.fromEntries(names.map((name, i) => [name, i])), indices: names.length, material: 0, ...(owners && { extensions: { EXT_mesh_features: { featureIds: [{ featureCount: count, attribute: 0, propertyTable: 0 }] } } }) }] }],
     accessors,
     bufferViews,
     buffers: [{ byteLength: offset }],
@@ -440,4 +445,24 @@ export function toGlb(attributes: Record<string, [size: 1 | 2 | 3 | 4, data: Flo
   const text = new TextEncoder().encode(json.padEnd(Math.ceil(json.length / 4) * 4));
   const head = (...numbers: number[]) => new Uint32Array(numbers);
   return new Blob([head(0x46546c67, 2, 28 + text.length + offset, text.length, 0x4e4f534a), text, head(offset, 0x004e4942), ...parts.map((p) => p.data)]);
+}
+
+/** x, y and z of each point, the points at the corners of each triangle, and what each point belongs to, if that is known. */
+export interface Triangles {
+  points: ArrayLike<number>;
+  corners: ArrayLike<number>;
+  owners?: ArrayLike<number>;
+}
+/** The triangles in a file from `toGlb`. */
+export async function trianglesIn(file: Blob): Promise<Triangles> {
+  const long = new Uint32Array(await file.slice(12, 16).arrayBuffer())[0];
+  const { bufferViews, meshes } = JSON.parse(await file.slice(20, 20 + long).text());
+  const { attributes, indices } = meshes[0].primitives[0];
+  const [points, corners] = await Promise.all(
+    [attributes.POSITION, indices].map((view: number) => {
+      const start = 28 + long + bufferViews[view].byteOffset;
+      return file.slice(start, start + bufferViews[view].byteLength).arrayBuffer();
+    }),
+  );
+  return { points: new Float32Array(points), corners: new Uint32Array(corners) };
 }

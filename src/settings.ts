@@ -1,4 +1,5 @@
 import type { Pace, Season } from "./daylight";
+import { isPart, type Part } from "./sound-desk";
 import { type Kind, KINDS } from "./weather";
 
 export type Tier = "low" | "medium" | "high" | "ultra";
@@ -29,8 +30,9 @@ export interface Settings {
   mouse: "move" | "drag";
   /** Times the normal speed of looking around. */
   look: number;
-  /** How loud everything is, from 0 to 1. */
+  /** How loud everything is, and each part of it, from 0 to 1. */
   volume: number;
+  sounds: Record<Part, number>;
   pace: Pace;
   /** Hour of the day, for clocks that do not follow the one in Japan. */
   hour: number;
@@ -76,12 +78,12 @@ export function detectDevice(): Device {
 }
 
 const KEY = "xplore-settings";
-const START: Settings = { graphics: "auto", fps: "auto", custom: PRESETS.medium, showFps: false, mouse: "move", look: 1, volume: 0.7, pace: "japan", hour: 17, weather: "auto", season: "auto" };
+const START: Settings = { graphics: "auto", fps: "auto", custom: PRESETS.medium, showFps: false, mouse: "move", look: 1, volume: 0.7, sounds: { streets: 1, crowds: 1, own: 1 }, pace: "japan", hour: 17, weather: "auto", season: "auto" };
 
 function read(): Settings {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Settings>;
-    return { ...START, ...saved, custom: { ...START.custom, ...saved.custom } };
+    return { ...START, ...saved, custom: { ...START.custom, ...saved.custom }, sounds: { ...START.sounds, ...saved.sounds } };
   } catch {
     return { ...START };
   }
@@ -147,12 +149,14 @@ export class SettingsMenu {
 
   private take({ name, value, checked }: HTMLInputElement): void {
     const now = this.value;
-    if (name === "graphics") this.set({ ...now, graphics: value as Settings["graphics"], custom: this.options });
+    if (name === "page") for (const page of this.form.querySelectorAll("section")) page.hidden = page.dataset.page !== value;
+    else if (name === "graphics") this.set({ ...now, graphics: value as Settings["graphics"], custom: this.options });
     else if (name === "fps") this.set({ ...now, fps: value === "30" || value === "60" ? (Number(value) as 30 | 60) : (value as "auto" | "max") });
     else if (name === "showFps") this.set({ ...now, showFps: checked });
     else if (name === "mouse") this.set({ ...now, mouse: value as Settings["mouse"] });
     else if (name === "look") this.set({ ...now, look: Number(value) });
     else if (name === "volume") this.set({ ...now, volume: Number(value) / 100 });
+    else if (isPart(name)) this.set({ ...now, sounds: { ...now.sounds, [name]: Number(value) / 100 } });
     else if (name === "pace") this.set({ ...now, pace: value as Pace, hour: this.hourNow() });
     // Who picks an hour does not want the clock in Japan.
     else if (name === "hour") this.set({ ...now, hour: Number(value), pace: now.pace === "japan" ? "still" : now.pace });
@@ -206,10 +210,11 @@ export class SettingsMenu {
     fill("samples", options.samples);
     fill("corners", options.corners);
     fill("mirrors", options.mirrors);
-    fill("volume", Math.round(value.volume * 100), value.volume ? `${Math.round(value.volume * 100)}%` : "Off");
+    for (const [name, loud] of Object.entries({ volume: value.volume, ...value.sounds })) fill(name, Math.round(loud * 100), loud ? `${Math.round(loud * 100)}%` : "Off");
     fill("look", value.look, `${Math.round(value.look * 100)}%`);
     (form.elements.namedItem("showFps") as HTMLInputElement).checked = value.showFps;
     document.getElementById("settings-device")!.textContent = `Auto picks ${NAMES[device.tier]} for ${device.name}, and lowers the detail when it runs slowly.`;
+    document.getElementById("settings-chip")!.hidden = !/intel/i.test(device.name) || !navigator.userAgent.includes("Windows");
     document.getElementById("fps")!.hidden = !value.showFps;
   }
 }

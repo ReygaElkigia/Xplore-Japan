@@ -4,10 +4,13 @@ import { BagMenu } from "./bag-menu";
 import { Fortunes, SLIP } from "./fortunes";
 import { answerOf } from "./greetings";
 import { Use } from "./handles";
+import { icon, setIcon } from "./icons";
 import { drinksFor, type Food, isFood, type Item, itemOf, shopOf, TOOLS } from "./items";
+import { metresPerDegree } from "./map-data";
 import type { Usable } from "./nearby";
 import { type Mark, Phone } from "./phone";
 import { type Place, PLACES } from "./places";
+import type { Take } from "./recordings";
 import { shared } from "./shared";
 import { ShopMenu } from "./shop-menu";
 import type { Stage } from "./stage";
@@ -17,6 +20,10 @@ const part = <T extends HTMLElement>(id: string) => document.getElementById(id) 
 
 /** Milliseconds that one has to look at somebody before one can greet them. */
 const PATIENCE = 550;
+/** Metres from which on the compass shows the way to the stamp of a place. */
+const STAMP_SEEN = 500;
+/** The pictogram for each thing on the street that one can use. */
+const SIGNS: Record<number, string> = { [Use.drinks]: "drinks", [Use.bin]: "bin", [Use.bench]: "bench", [Use.shop]: "shop", [Use.stamp]: "stamp", [Use.fortune]: "fortune" };
 
 /** What the hands need from the walk around them. */
 interface Walk {
@@ -60,6 +67,10 @@ export class Hands {
     shop.onBuy = (item, machine) => {
       stage.sound.play("coins", { loud: 0.3 });
       if (machine) stage.sound.play("machine", { loud: 0.5, after: 0.75 });
+      else {
+        this.says("thanks", 0.6);
+        this.says("again", 2.7);
+      }
       this.take(item, true);
     };
     this.fortunes.onDraw = () => {
@@ -73,6 +84,14 @@ export class Hands {
     part("hand-use").onclick = () => this.use();
     part("hand-away").onclick = () => this.take();
     part("prompt").onclick = () => this.act();
+    part("slots").append(
+      ...TOOLS.map((tool, i) => {
+        const button = Object.assign(document.createElement("button"), { type: "button", title: tool.name, ariaLabel: tool.name, onclick: () => this.take(tool) });
+        const key = Object.assign(document.createElement("b"), { textContent: String(i + 1), ariaHidden: "true" });
+        button.append(icon(tool.id), key);
+        return button;
+      }),
+    );
     this.show();
   }
 
@@ -83,6 +102,15 @@ export class Hands {
   }
   get bagOpen(): boolean { return this.bagMenu.isOpen; }
   closeBag(): void { this.bagMenu.close(); }
+
+  /** How many metres to the east and the north the stamp of this place is, if it is not in the book yet. */
+  get goal(): { x: number; y: number } | undefined {
+    const { lon, lat } = this.stage.walker;
+    const stand = this.stage.nearby.around(lon, lat, STAMP_SEEN).find(({ use, extra }) => use === Use.stamp && !this.bag.stamped(PLACES[extra].id));
+    if (!stand) return;
+    const [perLon, perLat] = metresPerDegree(lat);
+    return { x: (stand.lon - lon) * perLon, y: (stand.lat - lat) * perLat };
+  }
 
   /** Something new for every trip. */
   arrive(): void {
@@ -151,6 +179,7 @@ export class Hands {
   /** The line about what is in the hand. */
   private show(): void {
     const { item } = this;
+    [...part("slots").children].forEach((slot, i) => (slot.ariaPressed = String(TOOLS[i].id === item?.id)));
     part("hand").hidden = !item;
     if (!item) return;
     part("hand-name").textContent = item.name;
@@ -202,13 +231,21 @@ export class Hands {
     } else {
       walk.hold();
       const shop = shopOf(Math.floor(near.extra));
-      if (shop) stage.sound.play("door", { loud: 0.2 });
+      if (shop) {
+        stage.sound.play(shop.slides ? "door" : "shopBell", { loud: 0.25 });
+        this.says("welcome", 0.7);
+      }
       this.shop.open(near.use === Use.drinks ? { name: "Drinks machine", ja: "自動販売機", goods: drinksFor(shared.cold), machine: true } : { ...shop!, goods: shop!.sells.map((id) => itemOf(id) as Food) });
     }
   }
+  /** Whoever works in the shop speaks to the player. */
+  private says(words: Take, after: number): void {
+    this.stage.sound.play(words, { loud: 0.9, side: 0.15, part: "crowds", after });
+  }
   private greet(who: number): void {
-    const { folk, again } = this.stage.life.greet(who);
-    const [text, sounds, means] = answerOf(folk, again);
+    const { life, sound } = this.stage;
+    const person = life.greet(who);
+    const { voice, saying: [text, sounds, means] } = answerOf(person);
     const speech = part("speech");
     const [own, other] = speech.children as unknown as HTMLElement[];
     own.textContent = text;
@@ -216,10 +253,12 @@ export class Hands {
     other.textContent = sounds ? `${sounds}. ${means}` : "";
     clearTimeout(this.heard);
     // It takes them a moment to turn round.
+    const turns = 0.42;
+    sound.play(voice, { loud: 0.7, near: life.wayTo(who), half: 5, part: "crowds", rate: person.high, who, after: turns });
     this.heard = window.setTimeout(() => {
       speech.hidden = false;
       this.heard = window.setTimeout(() => (speech.hidden = true), 3_600);
-    }, 420);
+    }, turns * 1000);
   }
   /** Finds what is near, and says what one can do with it. */
   private look(): void {
@@ -230,16 +269,18 @@ export class Hands {
     const who = near || Math.hypot(vx, vy) > 0.8 ? -1 : life.facing(walker);
     if (who !== this.who) [this.who, this.since] = [who, performance.now()];
     const greets = who >= 0 && performance.now() - this.since > PATIENCE;
-    let words = "";
+    let [words, sign] = ["", "hello"];
     this.offer = undefined;
     // Through the camera, one only takes photos.
     if (this.finder.isOpen) words = "";
-    else if (near) [words, this.offer] = [this.wordsFor(near), () => this.useThing(near)];
+    else if (near) [words, sign, this.offer] = [this.wordsFor(near), SIGNS[near.use], () => this.useThing(near)];
     else if (greets) [words, this.offer] = ["Say hello", () => this.greet(who)];
-    else if (walker.sits) [words, this.offer] = ["Stand up", () => walker.standUp()];
+    else if (walker.sits) [words, sign, this.offer] = ["Stand up", "up", () => walker.standUp()];
     const prompt = part("prompt");
     prompt.hidden = !words;
-    if (words) prompt.lastElementChild!.textContent = words;
+    if (!words || prompt.lastElementChild!.textContent === words) return;
+    prompt.lastElementChild!.textContent = words;
+    setIcon(prompt.querySelector("svg")!, sign);
   }
 
   /** About ten times a second. */

@@ -1,4 +1,4 @@
-import { MAP, type MapTile, mapTile, metresPerUnit, type Point, xOf, yOf } from "./map-data";
+import { latOf, lonOf, MAP, type MapTile, mapTile, metresPerUnit, type Point, xOf, yOf } from "./map-data";
 import { inside, widthOf } from "./shapes";
 
 /** A river, canal, moat, pond or drain on the map. */
@@ -19,11 +19,38 @@ export const isDeep = ({ wide }: Water) => wide > 8;
 export const LEDGE = 1.2;
 export const SLOPE = { least: 2.4, most: 5 };
 
+const covers = ({ rings }: Water, x: number, y: number) => rings.reduce((odd, ring) => (inside(ring, x, y) ? !odd : odd), false);
+
 /** Whether a place is out on a river, a moat or a pond. */
 export async function isWet(lon: number, lat: number): Promise<boolean> {
   const [x, y] = [xOf(lon), yOf(lat)];
   const [tx, ty] = [Math.floor(x), Math.floor(y)];
-  return watersOf(await mapTile(MAP, tx, ty), tx, ty).some((water) => !isDrain(water) && water.rings.reduce((odd, ring) => (inside(ring, x, y) ? !odd : odd), false));
+  return watersOf(await mapTile(MAP, tx, ty), tx, ty).some((water) => !isDrain(water) && covers(water, x, y));
+}
+
+/** The nearest water within so many metres: where it begins, and how wide it is. On a bridge, it is right below. */
+export async function nearestWater(lon: number, lat: number, reach: number): Promise<{ lon: number; lat: number; wide: number } | undefined> {
+  const [x, y] = [xOf(lon), yOf(lat)];
+  let least = reach / metresPerUnit(y);
+  const tiles = (v: number) => new Set([Math.floor(v - least), Math.floor(v + least)]);
+  const [across, down] = [tiles(x), tiles(y)];
+  let found: { lon: number; lat: number; wide: number } | undefined;
+  for (const ty of down)
+    for (const tx of across)
+      for (const water of watersOf(await mapTile(MAP, tx, ty), tx, ty)) {
+        if (isDrain(water)) continue;
+        if (covers(water, x, y)) return { lon, lat, wide: water.wide };
+        for (const line of water.shore)
+          for (let i = 1; i < line.length; i++) {
+            const [[ax, ay], [bx, by]] = [line[i - 1], line[i]];
+            const [dx, dy] = [bx - ax, by - ay];
+            const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+            const [u, v] = [ax + dx * t, ay + dy * t];
+            const far = Math.hypot(u - x, v - y);
+            if (far < least) [least, found] = [far, { lon: lonOf(u), lat: latOf(v), wide: water.wide }];
+          }
+      }
+  return found;
 }
 
 const known = new WeakMap<Point[][][], Water[]>();

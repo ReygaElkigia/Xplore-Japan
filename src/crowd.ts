@@ -38,6 +38,8 @@ const { hip, knee, ankle } = BONES;
 const BONE = hip - knee;
 const BALL = 0.115;
 const HEEL = 0.055;
+/** From how many metres away one hears steps. */
+const HEARD = 9;
 /** The share of a step in which the foot is on the ground. */
 const STANCE = 0.62;
 const TURN = 2 * Math.PI;
@@ -91,6 +93,8 @@ interface Body {
 /** The people around the player, all in one model. */
 export class Crowd {
   readonly people: Person[] = [];
+  /** Who close to the player put a foot down, and when, until somebody has listened. */
+  landed: { who: number; time: number }[] = [];
   private readonly movers: Movers;
   private readonly bodies: Body[] = [];
 
@@ -102,6 +106,7 @@ export class Crowd {
   static early(): void {
     sheet.early();
   }
+  static shader = () => peopleShader(sheet);
   private static painted?: Promise<void>;
   /** Faces, hair and clothes, which are the same in every place. */
   static paint(scene: Scene, rest: () => Promise<unknown>): Promise<void> {
@@ -127,7 +132,7 @@ export class Crowd {
       if (slot % 6 === 5) await rest();
     }
     // Room for an umbrella.
-    await crowd.movers.build(shell, peopleShader(sheet), crowd.people.map(() => [1.05, 1.4]));
+    await crowd.movers.build(shell, Crowd.shader(), crowd.people.map(() => [1.05, 1.4]));
     if (crowd.people.some(({ umbrella }) => umbrella.clear)) await crowd.movers.cover(film, plasticShader(), (slot) => crowd.bodies[slot].umbrella && crowd.people[slot].umbrella.clear);
     return crowd;
   }
@@ -157,8 +162,11 @@ export class Crowd {
         continue;
       }
       const at = movers.put(slot, ...place(one.x, one.y, one.z), one.heading);
-      this.move(dt, one, bodies[slot], at, slot);
-      values[at + 23] = one.share * clamp((Math.hypot(one.x - player.x, one.y - player.y) - 0.24) / 0.16, 0, 1);
+      const [body, away] = [bodies[slot], Math.hypot(one.x - player.x, one.y - player.y)];
+      const last = body.phase;
+      this.move(dt, one, body, at, slot);
+      if (away < HEARD && body.walks > 0.5 && Math.floor(2 * body.phase) !== Math.floor(2 * last) && this.landed.length < 40) this.landed.push({ who: slot, time: shared.time });
+      values[at + 23] = one.share * clamp((away - 0.24) / 0.16, 0, 1);
     }
     movers.send();
   }

@@ -1,5 +1,6 @@
+import { LINE, numberOf } from "./line";
 import { setupPanel } from "./panel";
-import { type Place, PLACES } from "./places";
+import type { Place } from "./places";
 import type { Destination } from "./stage";
 
 const TILE = 256;
@@ -8,6 +9,8 @@ const LEVELS = [5, 18];
 const [LEAST, MOST] = [4.4, 18];
 /** What one sees of Japan at once, as longitudes and latitudes. */
 const JAPAN = [127.2, 45.6, 146, 25.8];
+/** From this closeness on, the line between the stops fades: it is no street that one could follow. */
+const FADES = 10;
 /** Pictures of the map that are kept. */
 const KEPT = 420;
 const TAU = Math.PI * 2;
@@ -43,6 +46,8 @@ export class TravelMap {
   private readonly flag = this.part("flag");
   private readonly card = this.part("spot");
   private readonly pins: Pin[];
+  /** Marks a place in the list. */
+  private readonly mark: (place?: Place) => void;
   private readonly tiles = new Map<string, HTMLImageElement>();
   /** The middle of what one sees, and how close. */
   private at = { x: 0.88, y: 0.39, zoom: 5 };
@@ -50,21 +55,26 @@ export class TravelMap {
   private player?: { x: number; y: number; heading: number };
   private picked?: Destination;
   private size = { wide: 1, tall: 1 };
+  /** The buttons that lie over the map. */
+  private buttons: DOMRect[] = [];
   private asked = false;
 
   constructor() {
     const { dialog, canvas, chart } = this;
-    this.pins = PLACES.map((place) => {
+    this.pins = LINE.map((stop) => {
+      const { place, region } = stop;
       const el = document.createElement("button");
       el.type = "button";
+      el.style.setProperty("--stop", region.color);
+      const number = Object.assign(document.createElement("b"), { textContent: numberOf(stop), ariaHidden: "true" });
       const label = Object.assign(document.createElement("span"), { textContent: place.name });
-      el.append(label);
+      el.append(number, label);
       el.onclick = () => this.touch(place);
       el.ondblclick = () => this.onTravel({ ...place, place });
       return { place, at: toMap(place.lon, place.lat), el, wide: 0 };
     });
     this.part("pins").append(...this.pins.map(({ el }) => el));
-    setupPanel(
+    this.mark = setupPanel(
       (matches) => {
         for (const { place, el } of this.pins) el.hidden = !matches.includes(place);
         this.draw();
@@ -136,6 +146,7 @@ export class TravelMap {
     this.picked = to;
     const { place } = to ?? {};
     for (const pin of this.pins) pin.el.classList.toggle("picked", !!place && pin.place === place);
+    this.mark(place);
     this.card.hidden = !to;
     this.flag.hidden = !to || !!place;
     if (to) {
@@ -146,6 +157,9 @@ export class TravelMap {
       this.part("spot-ja").textContent = place?.ja ?? "";
       this.part("spot-about").textContent = place?.about ?? (this.hasBuildings(to.lon, to.lat) ? "This area has 3D buildings." : "Terrain only. There are no 3D buildings here.");
       this.part("spot-go").textContent = place ? "Travel here" : "Walk here";
+      const from = this.player && LINE.reduce((a, b) => (this.far(b.place) < this.far(a.place) ? b : a)).place;
+      this.part("ticket-from").textContent = from && from !== place ? `From ${from.name} to` : "";
+      this.part("ticket-day").textContent = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Tokyo" });
       if (come) {
         const [x, y] = toMap(to.lon, to.lat);
         const zoom = Math.max(this.at.zoom, 13.5);
@@ -155,6 +169,12 @@ export class TravelMap {
       }
     }
     this.draw();
+  }
+
+  /** How far a place is from the player, as a share of the whole map. */
+  private far({ lon, lat }: Place): number {
+    const [x, y] = toMap(lon, lat);
+    return Math.hypot(x - this.player!.x, y - this.player!.y);
   }
 
   // ---- Moving about
@@ -273,6 +293,11 @@ export class TravelMap {
     const { clientWidth: wide, clientHeight: tall } = this.chart;
     if (!wide || !tall) return;
     this.size = { wide, tall };
+    const { x, y } = this.chart.getBoundingClientRect();
+    this.buttons = [...this.chart.querySelectorAll("button:is(#chart-tools *, #map-close)")].map((button) => {
+      const box = button.getBoundingClientRect();
+      return new DOMRect(box.x - x, box.y - y, box.width, box.height);
+    });
     const fine = Math.min(2, devicePixelRatio);
     this.canvas.width = Math.round(wide * fine);
     this.canvas.height = Math.round(tall * fine);
@@ -304,6 +329,7 @@ export class TravelMap {
       else this.flight = undefined;
     }
     this.paintTiles(!!flight && this.flight === flight);
+    this.paintLine();
     this.placePins();
   }
 
@@ -335,6 +361,27 @@ export class TravelMap {
       }
   }
 
+  /** The line that all stops are on, in the colour of each part of the country. */
+  private paintLine(): void {
+    const { ctx, canvas, size, pins, at } = this;
+    const fine = canvas.width / size.wide;
+    const scale = TILE * 2 ** at.zoom * fine;
+    ctx.globalAlpha = clamp(FADES + 1 - at.zoom, 0, 1);
+    if (!ctx.globalAlpha) return void (ctx.globalAlpha = 1);
+    const on = (spot: [number, number]): [number, number] => [(spot[0] - at.x) * scale + canvas.width / 2, (spot[1] - at.y) * scale + canvas.height / 2];
+    ctx.lineCap = "round";
+    for (const wide of [10, 6])
+      for (let i = 1; i < pins.length; i++) {
+        ctx.beginPath();
+        ctx.moveTo(...on(pins[i - 1].at));
+        ctx.lineTo(...on(pins[i].at));
+        ctx.lineWidth = wide * fine;
+        ctx.strokeStyle = wide > 6 ? "#fff" : LINE[i - 1].region.color;
+        ctx.stroke();
+      }
+    ctx.globalAlpha = 1;
+  }
+
   private tile(z: number, x: number, y: number, ask: boolean): HTMLImageElement | undefined {
     const key = `${z}/${x}/${y}`;
     let picture = this.tiles.get(key);
@@ -356,7 +403,7 @@ export class TravelMap {
     return picture.complete && picture.naturalWidth ? picture : undefined;
   }
 
-  /** Puts the names of the places where they belong. Those that would lie over another become dots. */
+  /** Puts the names of the places where they belong. Those that would lie over another, or that the map cuts off, become dots. */
   private placePins(): void {
     const { size, at } = this;
     const scale = TILE * 2 ** at.zoom;
@@ -366,16 +413,24 @@ export class TravelMap {
       el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
     };
     const taken: [number, number, number][] = [];
-    const order = [...this.pins].sort((a, b) => Number(b.el.classList.contains("picked")) - Number(a.el.classList.contains("picked")));
-    for (const { at: spot, el, wide } of order) {
-      if (el.hidden) continue;
-      const [x, y] = onScreen(spot);
+    const order = this.pins.filter(({ el }) => !el.hidden).sort((a, b) => Number(b.el.classList.contains("picked")) - Number(a.el.classList.contains("picked")));
+    const numbers = order.map(({ at: spot }) => onScreen(spot));
+    for (const [i, { el, wide }] of order.entries()) {
+      const [x, y] = numbers[i];
       const seen = x > -20 && y > -20 && x < size.wide + 20 && y < size.tall + 20;
       el.style.visibility = seen ? "" : "hidden";
       if (!seen) continue;
-      const [left, top] = [x - 22, y - 22];
-      const clash = taken.some(([a, b, w]) => left < a + w && a < left + wide && Math.abs(b - top) < 28);
+      const top = y - 22;
+      let left = x - 22;
+      // Where the map ends, or below a button, the name goes to the other side of the number, unless others are there.
+      const other = x + 22 - wide;
+      const fits = (from: number) => from > 0 && from + wide < size.wide && !this.buttons.some((b) => from < b.right && b.left < from + wide && y - 14 < b.bottom && b.top < y + 14);
+      let turned = !fits(left) && fits(other) && !numbers.some(([a, b]) => a + 14 > other && a < x - 14 && Math.abs(b - y) < 26);
+      if (turned) left = other;
+      const clash = left + wide > size.wide || taken.some(([a, b, w]) => left < a + w && a < left + wide && Math.abs(b - top) < 28);
+      if (clash) [left, turned] = [x - 22, false];
       el.classList.toggle("dot", clash);
+      el.classList.toggle("turned", turned);
       taken.push([left, top, clash ? 30 : wide]);
       el.style.transform = `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px)`;
     }

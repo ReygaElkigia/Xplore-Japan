@@ -25,6 +25,7 @@ export class Fleet {
     this.movers = new Movers(scene, "cars", count, PER_CAR, [25, Infinity, Infinity], [1, 2, 2, 2]);
   }
 
+  static shader = () => carShader(sheet.height / sheet.width);
   private static painted?: Promise<void>;
   /** The paint of all cars, which is the same in every place. */
   static paint(scene: Scene, rest: () => Promise<unknown>): Promise<void> {
@@ -59,7 +60,7 @@ export class Fleet {
       fleet.movers.values.set([cabin.seat - 0.42, cabin.dark ?? 0.8, 0, 0, cabin.front, cabin.back, cabin.half, cabin.roof, cabin.belt, cabin.seat, 0.02 + 0.96 * random(), cabin.kind ?? 0], at + 12);
       if (slot % 8 === 7) await rest();
     }
-    await fleet.movers.build(shell, carShader(sheet.height / sheet.width), fleet.kinds.map(({ metal }) => [1, Math.max(metal.front, -metal.back) + 1]));
+    await fleet.movers.build(shell, Fleet.shader(), fleet.kinds.map(({ metal }) => [1, Math.max(metal.front, -metal.back) + 1]));
     return fleet;
   }
 

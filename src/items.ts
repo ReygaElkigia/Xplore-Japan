@@ -68,10 +68,10 @@ export const drinksFor = (cold: number): Food[] =>
 /** The sign of the open shops in old towns. */
 export const SWEETS = 31;
 /** Shops where one can get something to take along, by the number of their sign. See signs.ts. */
-const SHOPS: Partial<Record<number, { name: string; ja: string; sells: string[] }>> = {
+const SHOPS: Partial<Record<number, { name: string; ja: string; sells: string[]; slides?: boolean }>> = {
   2: { name: "Café", ja: "カフェ", sells: ["latte", "matcha-latte", "egg-sandwich", "soft-cream"] },
   6: { name: "Bakery", ja: "ベーカリー", sells: ["melon-bread", "bean-bun", "egg-sandwich", "latte"] },
-  14: { name: "Convenience store", ja: "コンビニ", sells: ["rice-ball", "egg-sandwich", "steamed-bun", "green-tea", "water", "melon-bread"] },
+  14: { name: "Convenience store", ja: "コンビニ", sells: ["rice-ball", "egg-sandwich", "steamed-bun", "green-tea", "water", "melon-bread"], slides: true },
   21: { name: "Takoyaki stand", ja: "たこ焼き", sells: ["takoyaki", "taiyaki", "cola", "green-tea"] },
   [SWEETS]: { name: "Sweet shop", ja: "甘味処", sells: ["dango", "taiyaki", "matcha-cream", "matcha-latte", "green-tea"] },
 };

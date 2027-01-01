@@ -3,6 +3,7 @@
  * Used by the workers that paint the ground, level the roads and furnish the streets.
  */
 import { knownBridge } from "./bridges";
+import { fileFrom } from "./patience";
 import { type Place, PLACES } from "./places";
 import { areaOf, inside } from "./shapes";
 import { CYCLE, type Signal } from "./signals";
@@ -170,9 +171,9 @@ function cornerOf(road: Road, other: Arm, angle: number, side: 1 | -1): number {
 export async function readMap(tx: number, ty: number, fitted = true): Promise<MapTile> {
   const tile: MapTile = { roads: [], water: [], rails: [], platforms: [], buildings: [], junctions: [] };
   const roofs: Point[][] = [];
-  const res = await fetch(`${GSI}/optimal_bvmap-v1/${MAP}/${tx}/${ty}.pbf`);
-  if (!res.ok) return tile; // Open sea and mountains have none.
-  for (const layer of all(fields(new Uint8Array(await res.arrayBuffer())), 3) as Uint8Array[]) {
+  const file = await fileFrom(`${GSI}/optimal_bvmap-v1/${MAP}/${tx}/${ty}.pbf`);
+  if (!file) return tile; // Open sea and mountains have none.
+  for (const layer of all(fields(new Uint8Array(await file.arrayBuffer())), 3) as Uint8Array[]) {
     const parts = fields(layer);
     const name = text.decode(all(parts, 1)[0] as Uint8Array);
     if (name !== "RdCL" && name !== "WA" && name !== "RailCL" && name !== "BldA") continue;

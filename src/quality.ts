@@ -32,6 +32,10 @@ export class Quality {
   private patience = 60;
   /** How many frames in a row took very long. */
   private stalls = 0;
+  /** What the screen can show in a second, as far as that is known, and the last gaps between frames in milliseconds. */
+  private rate = 60;
+  private gaps: number[] = [];
+  private last = 0;
   private arrived = false;
   private resting = false;
   private frames = 0;
@@ -50,7 +54,13 @@ export class Quality {
   /** Frames per second to aim for: worse than `low` is too slow, better than `high` leaves room. */
   private get aim(): { low: number; high: number } {
     const { fps } = this.menu.value;
-    return fps === 30 ? { low: 25, high: 28.5 } : fps === "auto" ? { low: 36, high: 54 } : { low: 48, high: 57 };
+    if (fps === 30) return { low: 25, high: 28.5 };
+    const usual = fps === "auto" ? { low: 36, high: 54 } : { low: 48, high: 57 };
+    if (fps === 60 || this.rate < 70) return usual;
+    // The screen can show more than sixty, so for "Max" the picture only gets sharper than "Medium" if about sixty are left then.
+    if (fps === "max") return this.level > FIRST.medium ? usual : { low: this.level < FIRST.medium ? 57 : usual.low, high: Math.min(76, this.rate * 0.94) };
+    // Otherwise only full resolution has to leave about fifty.
+    return { low: this.level < FIRST.medium - 1 ? 50 : usual.low, high: this.level < FIRST.medium ? 66 : usual.high };
   }
 
   update(dt: number): void {
@@ -75,11 +85,21 @@ export class Quality {
   /** Called for every frame that is drawn. */
   count(): void {
     this.frames++;
+    this.timeScreen(Number(document.timeline.currentTime));
     const now = performance.now();
     if (now - this.counted < 500) return;
     if (!this.counter.hidden) this.counter.textContent = `${Math.round((this.frames * 1000) / (now - this.counted))} FPS`;
     this.frames = 0;
     this.counted = now;
+  }
+
+  /** A frame is only made when the screen asks for one. So where some follow each other quickly, it can show at least that many. */
+  private timeScreen(now: number): void {
+    this.gaps.push(now - this.last);
+    this.last = now;
+    if (this.gaps.length < 90) return;
+    this.rate = Math.max(this.rate, 1000 / this.gaps.sort((a, b) => a - b)[15]);
+    this.gaps = [];
   }
 
   /** Behind a menu, fewer frames will do. */

@@ -47,6 +47,8 @@ export interface Watcher {
   reach: number;
   /** Whether something that appears there would be noticed. */
   seen(x: number, y: number): boolean;
+  /** Whether that is the way the player looks. */
+  ahead(x: number, y: number): boolean;
 }
 
 /** What else is on the street: people, and the player. */
@@ -214,7 +216,7 @@ export class Traffic {
   }
 
   /** Puts a car on the street, of a few places the one that brings it before the player soonest. */
-  private enter(car: Driver, { x: px, y: py, reach, seen }: Watcher): void {
+  private enter(car: Driver, { x: px, y: py, reach, seen }: Omit<Watcher, "ahead">): void {
     let best: { score: number; place: () => void } | undefined;
     for (let n = 0; n < 4; n++) {
       const found = this.placeFor(car, px, py);

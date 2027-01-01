@@ -1,4 +1,5 @@
 import type { DrawCommand, Scene, ShaderProgram } from "cesium";
+import { LEVEL } from "./relief";
 import { drawn } from "./shadow-maps";
 
 interface Work {
@@ -18,12 +19,13 @@ export class ShaderQueue {
   private readonly work = new Map<ShaderProgram, Work>();
   private readonly gl: WebGL2RenderingContext;
   private readonly done: number = 0;
-  /** The loading screen covers the picture, so anything may be missing in it. */
-  unseen = false;
+  /** Shaders of pieces of ground that stood in for others while nobody could see them. */
+  private readonly later = new Set<ShaderProgram>();
+  private covered = true;
   /** Something is drawn that Cesium does only once. */
   private once = false;
 
-  constructor(scene: Scene) {
+  constructor(private readonly scene: Scene) {
     const { context } = scene;
     this.gl = context._gl;
     const parallel = this.gl.getExtension("KHR_parallel_shader_compile");
@@ -32,7 +34,7 @@ export class ShaderQueue {
     this.done = parallel.COMPLETION_STATUS_KHR;
     const draw = context.draw;
     context.draw = (command: DrawCommand, pass?: object, program = command.shaderProgram, uniforms?: object) => {
-      if (program._program || !this.mayWait(program, command) || this.ready(program)) draw.call(context, command, pass, program, uniforms);
+      if (program._program || !this.mayWait(program, command) || this.ready(program, command)) draw.call(context, command, pass, program, uniforms);
     };
     const engine = scene._computeEngine;
     const { execute } = engine;
@@ -48,13 +50,31 @@ export class ShaderQueue {
 
   /**
    * Shaders with our own light in them are the slow ones. They, and the shadows, may come a moment later,
-   * as they are drawn again in the next frame. Not the ground nearby, where one would look through a hole, and
-   * not a view that looks for what is in the way of the player.
+   * as they are drawn again in the next frame. Not the ground nearby, where one would look through a hole for
+   * longer than what stands in for it is there, and not a view that looks for what is in the way of the player.
    */
   private mayWait({ _fragmentShaderText: text }: ShaderProgram, { owner }: DrawCommand): boolean {
     if (this.once || text.includes("czm_non_pick_main")) return false;
     if (this.unseen || drawn.map !== undefined) return true;
-    return text.includes("skyShare") && (!text.includes("walkedGround") || (owner?._distance ?? 0) > FAR);
+    return text.includes("skyShare") && (!text.includes("walkedGround") || (owner?._distance ?? 0) > FAR || this.standsIn(owner));
+  }
+
+  /** Whether a piece of ground is there for a few frames, until finer ones have arrived: it is a coarse one, or has no shape of its own yet. */
+  private standsIn(owner: DrawCommand["owner"]): boolean {
+    if (owner?.level === undefined || this.scene.globe.tilesLoaded) return false;
+    return owner.level <= LEVEL || !owner.data?.vertexArray;
+  }
+
+  /** The loading screen covers the picture, so anything may be missing in it. */
+  get unseen(): boolean {
+    return this.covered;
+  }
+
+  set unseen(covered: boolean) {
+    this.covered = covered;
+    if (covered) return;
+    for (const shader of this.later) if (!shader.isDestroyed() && !shader._program && !this.work.has(shader)) this.work.set(shader, this.begin(shader));
+    this.later.clear();
   }
 
   /** How many shaders are not ready yet. */
@@ -67,10 +87,17 @@ export class ShaderQueue {
     return left;
   }
 
-  private ready(shader: ShaderProgram): boolean {
+  private ready(shader: ShaderProgram, command: DrawCommand): boolean {
     const { gl } = this;
     let work = this.work.get(shader);
     if (!work) {
+      const { owner } = command;
+      if (this.unseen && this.standsIn(owner)) {
+        // Nobody sees it, and there are many kinds of them, each of which keeps the driver busy for a second. The
+        // player only ever gets to see those of fine ground, when looking around quickly. They come after the arrival.
+        if (owner!.level! > LEVEL) this.later.add(shader);
+        return false;
+      }
       this.work.set(shader, (work = this.begin(shader)));
       return false;
     }

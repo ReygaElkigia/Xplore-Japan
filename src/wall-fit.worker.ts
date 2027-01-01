@@ -45,8 +45,8 @@ self.onmessage = ({ data }: MessageEvent<FitRequest>) => {
     try {
       const part = measure(points, corners, owners, normals, axes!);
       waiting.set(id, part);
-      const { along, around, low, uprights, whose, box, stretches, sizes } = part;
-      post({ what: "measured", id, points, corners, owners, normals, along, around, low, uprights, whose, box, stretches, sizes }, buffersOf([points, corners, owners, normals, around, low, whose, stretches, sizes]));
+      const { along, around, low, uprights, whose, plots, box, stretches, sizes } = part;
+      post({ what: "measured", id, points, corners, owners, normals, along, around, low, uprights, whose, plots, box, stretches, sizes }, buffersOf([points, corners, owners, normals, around, low, whose, plots, stretches, sizes]));
     } catch (err) {
       // The walls are worth showing without that, too.
       console.error(err);

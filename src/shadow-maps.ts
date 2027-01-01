@@ -24,6 +24,14 @@ export function moves(model: object, maps = MAPS.length, close = false): void {
 /** What is drawn at the moment: one of the maps, where 0 is the finest, or else the street. */
 export const drawn: { map?: number; volume?: CullingVolume; shows?: (ball: BoundingSphere) => boolean } = {};
 
+/** Whether a ball is in what a camera sees. This is asked for thousands of them in each frame, and Cesium takes several times as long for it. */
+export function ballsIn({ planes }: CullingVolume): (ball: BoundingSphere) => boolean {
+  return ({ center: { x, y, z }, radius }) => {
+    for (const plane of planes) if (plane.x * x + plane.y * y + plane.z * z + plane.w < -radius) return false;
+    return true;
+  };
+}
+
 /** Everything in a volume that throws a shadow and that Cesium leaves out as long as nobody looks there. */
 export interface Casters {
   casters(volume: CullingVolume, into: DrawCommand[]): void;
@@ -236,7 +244,8 @@ export class ShadowMaps {
     const map = this.maps[i];
     const { volume } = map;
     context.uniformState.updateCamera(map);
-    Object.assign(drawn, { map: i, volume, shows: (ball: BoundingSphere) => falls(ball) && volume.computeVisibility(ball) !== Intersect.OUTSIDE });
+    const inside = ballsIn(volume);
+    Object.assign(drawn, { map: i, volume, shows: (ball: BoundingSphere) => inside(ball) && falls(ball) });
     for (const command of commands) {
       if (command.cull && volume.computeVisibility(command.boundingVolume as never) === Intersect.OUTSIDE) continue;
       scene.updateDerivedCommands(command);

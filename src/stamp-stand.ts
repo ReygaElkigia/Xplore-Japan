@@ -183,7 +183,7 @@ export class StampStand {
       const turn = Math.PI - faces;
       mesh.at(0, 0, 0, turn, () => stampStand(mesh, PLACES.indexOf(place), fortunes));
       const [lon, lat, height] = this.onMap([x, y, z]);
-      const model = await stand(this.scene, { file: mesh.toFile(), lon, lat, height }, { customShader: thingShader(), allowPicking: false }, gone);
+      const model = await stand(this.scene, { file: mesh.toFile(), lon, lat, height }, { customShader: thingShader() }, gone);
       if (!model) return;
       this.model = model;
       this.lamps.set("stand", lon, lat, mesh.lamps);
