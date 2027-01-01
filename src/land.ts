@@ -1,4 +1,4 @@
-import { Cartographic, type CesiumTerrainProvider, HeightmapTerrainData, Math as CesiumMath, sampleTerrainMostDetailed } from "cesium";
+import { Cartographic, type CesiumTerrainProvider, HeightmapTerrainData, Math as CesiumMath, RequestErrorEvent, sampleTerrainMostDetailed, type TerrainData } from "cesium";
 import type { Front } from "./bays";
 import type { Walls } from "./footprints";
 import type { LandReply, LandRequest } from "./land.worker";
@@ -69,6 +69,13 @@ HeightmapTerrainData.prototype.upsample = function (scheme, x, y, level, toX, to
   return Promise.resolve(heightmap(part, half + 1, 0, true));
 };
 
+/**
+ * For a tile that got lost on its way, as the line was down. When Cesium gets nothing, it asks again later. Otherwise
+ * it made such a tile out of a coarser one for good, with a worker whose own file did not come then either, and every
+ * place waited for that until the longest time was up.
+ */
+const askAgain = () => new Promise<TerrainData>((done) => setTimeout(done, 1_000));
+
 /** The ground with level roads, see relief.ts. */
 export class Land {
   private readonly worker = new Worker(new URL("./land.worker.ts", import.meta.url), { type: "module" });
@@ -94,12 +101,16 @@ export class Land {
     const error = terrain.getLevelMaximumGeometricError.bind(terrain);
     terrain.getLevelMaximumGeometricError = (level) => error(level) * (level < SHARPEST ? 1 : 0.001);
     terrain.requestTileGeometry = (x, y, level, throttle) => {
-      if (!ours(x, y, level)) return request(x, y, level, throttle);
+      if (!ours(x, y, level))
+        return request(x, y, level, throttle)?.catch((err: unknown) => {
+          if (err instanceof RequestErrorEvent && !err.statusCode) return askAgain();
+          throw err;
+        });
       if (this.waiting.size > 24) return undefined; // Cesium asks again later.
       return this.ask({ what: "tile", x, y, level, size: SIZE }).then((buffer) => {
         if (!buffer) throw new Error("No terrain here");
         return heightmap(buffer, SIZE, level < FINEST ? 15 : 0);
-      });
+      }, askAgain);
     };
   }
 

@@ -5,16 +5,37 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content="Walk through a 3D map of Japan in your browser." />
     <meta name="theme-color" content="#18222d" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
+    <link rel="manifest" href="./app.webmanifest" />
+    <link rel="stylesheet" href="/src/style.css" />
     <title>Xplore Japan</title>
     <script>
       window.CESIUM_BASE_URL = new URL("./cesium/", document.baseURI).href;
+      // The code takes some seconds to come, and nobody can tell how much of it is there. Until then the number just goes up slowly.
+      window.counting = setInterval(() => {
+        const text = document.getElementById("loading-share");
+        if (!text) return;
+        const percent = Math.round(15 * (1 - Math.exp(performance.now() / -3000)));
+        text.textContent = `Loading ${percent}%`;
+        text.setAttribute("aria-valuenow", percent);
+      }, 200);
+      // It may not come at all, or be too new for an old browser. Later on, the code looks after itself.
+      addEventListener("error", ({ target }) => {
+        if (!window.counting || (target !== window && target.tagName !== "SCRIPT")) return;
+        clearInterval(window.counting);
+        document.getElementById("loading").classList.add("stuck");
+        document.getElementById("loading-note").textContent = "Could not load the game. Check your connection, or try another browser.";
+        document.getElementById("loading-again").hidden = false;
+      }, true);
     </script>
   </head>
-  <body data-mode="title">
+  <body data-mode="opening">
     <!-- Pictograms, drawn for this game. They are used by their names below and in the code. -->
     <svg hidden aria-hidden="true">
-      <symbol id="i-walk" viewBox="0 0 24 24"><circle cx="12.6" cy="4" r="1.6" /><path d="M8 13V9.8l4-1.8 2.4 3.2 3.1 1M12 8l-1.4 5 3.2 2.8.9 5M10.3 14.5l-2.8 6" /></symbol>
+      <symbol id="i-walk" viewBox="0 0 24 24"><circle cx="12.6" cy="4" r="1.6" fill="currentColor" /><path d="M8 13V9.8l4-1.8 2.4 3.2 3.1 1M12 8l-1.4 5 3.2 2.8.9 5M10.3 14.5l-2.8 6" /></symbol>
       <symbol id="i-line" viewBox="0 0 24 24"><path d="M6 7.2v2.6M6 14.2v2.6M11 5h9M11 12h9M11 19h9" /><circle cx="6" cy="5" r="2.2" /><circle cx="6" cy="12" r="2.2" /><circle cx="6" cy="19" r="2.2" /></symbol>
       <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h8M18 7h2M4 17h2M12 17h8" /><circle cx="15" cy="7" r="2.6" /><circle cx="9" cy="17" r="2.6" /></symbol>
       <symbol id="i-keys" viewBox="0 0 24 24"><path d="M4 7h16a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM7 10.5h.01M11 10.5h.01M15 10.5h.01M8.5 14h7" /></symbol>
@@ -29,7 +50,6 @@
       <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
       <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
       <symbol id="i-me" viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /><circle cx="12" cy="12" r="6" /></symbol>
-      <symbol id="i-train" viewBox="0 0 24 24"><path d="M8 3h8a3 3 0 0 1 3 3v10H5V6a3 3 0 0 1 3-3zM5 11h14M8.5 13.7h.01M15.5 13.7h.01M8 16l-2 4.5M16 16l2 4.5" /></symbol>
       <symbol id="i-umbrella" viewBox="0 0 24 24"><path d="M12 2.5V4M3.5 12.5a8.5 8.5 0 0 1 17 0zM12 12.5V19a2 2 0 0 0 4 0" /></symbol>
       <symbol id="i-camera" viewBox="0 0 24 24"><path d="M3.5 8h3.8L9 5.3h6L16.7 8h3.8v11h-17z" /><circle cx="12" cy="13.3" r="3.4" /></symbol>
       <symbol id="i-torch" viewBox="0 0 24 24"><path d="M8 3h8v4l-2 3.5V21h-4V10.5L8 7zM8 7h8M12 13.5v2" /></symbol>
@@ -41,6 +61,8 @@
       <symbol id="i-stamp" viewBox="0 0 24 24"><path d="M10.3 13c0-2.6-1.8-3.5-1.8-6a3.5 3.5 0 0 1 7 0c0 2.5-1.8 3.4-1.8 6M5 13h14v4H5zM6 20.5h12" /></symbol>
       <symbol id="i-fortune" viewBox="0 0 24 24"><path d="M7 2.5h10v19l-5-3-5 3zM10 7h4M10 11h4" /></symbol>
       <symbol id="i-hello" viewBox="0 0 24 24"><path d="M3.5 4.5h17V16H11l-5 4.5V16H3.5zM8 10.3h.01M12 10.3h.01M16 10.3h.01" /></symbol>
+      <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /></symbol>
+      <symbol id="i-small" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" /></symbol>
       <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V5M6 11l6-6 6 6" /></symbol>
     </svg>
 
@@ -56,6 +78,18 @@
       <button type="button" class="before"><svg aria-hidden="true"><use href="#i-left" /></svg><b></b><span></span></button>
       <button type="button" class="after"><b></b><span></span><svg aria-hidden="true"><use href="#i-right" /></svg></button>
     </template>
+
+    <!-- The logo, which turns while things load. It belongs to the page itself, so it turns before the code is there. It has two sides. -->
+    <div id="loading">
+      <div id="logo" aria-hidden="true"><svg><use href="#i-walk" /></svg><svg><use href="#i-walk" /></svg></div>
+      <p id="loading-share" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">Loading 0%</p>
+      <div id="loading-late">
+        <p id="loading-note" role="status"></p>
+        <button type="button" id="loading-back" class="button dark" hidden>Main menu</button>
+        <button type="button" id="loading-start" class="button" hidden>Start now</button>
+        <button type="button" id="loading-again" class="button" onclick="location.reload()" hidden>Try again</button>
+      </div>
+    </div>
 
     <main id="view" aria-label="3D view of Japan"></main>
 
@@ -77,13 +111,14 @@
       <div id="platform">
         <section id="title-board" class="board" aria-label="Where your walk starts"></section>
         <nav class="signs" aria-label="Main menu">
-          <button type="button" id="play" class="first"><svg aria-hidden="true"><use href="#i-walk" /></svg><span>Start walking</span><span lang="ja" aria-hidden="true">出口</span></button>
+          <button type="button" id="play" class="first"><svg aria-hidden="true"><use href="#i-walk" /></svg><span>Start walking</span><span lang="ja" aria-hidden="true">出口</span><span id="play-note"></span></button>
           <button type="button" class="open-map"><svg aria-hidden="true"><use href="#i-line" /></svg><span>Fast travel</span><span lang="ja" aria-hidden="true">路線図</span></button>
           <button type="button" class="open-settings"><svg aria-hidden="true"><use href="#i-settings" /></svg><span>Settings</span><span lang="ja" aria-hidden="true">設定</span></button>
           <button type="button" class="open-controls"><svg aria-hidden="true"><use href="#i-keys" /></svg><span>Controls</span><span lang="ja" aria-hidden="true">操作</span></button>
+          <button type="button" class="full-screen" aria-pressed="false"><svg aria-hidden="true"><use href="#i-full" /></svg><span>Full screen</span><span lang="ja" aria-hidden="true">全画面</span></button>
           <button type="button" class="open-sources"><svg aria-hidden="true"><use href="#i-info" /></svg><span>Credits</span><span lang="ja" aria-hidden="true">出典</span></button>
         </nav>
-        <p id="title-note"></p>
+        <p id="title-note" role="alert"></p>
       </div>
     </section>
 
@@ -127,25 +162,6 @@
       <div id="stick" aria-hidden="true"><span></span></div>
     </div>
 
-    <div id="loading" hidden>
-      <div id="passing"></div>
-      <section id="display" aria-labelledby="loading-title">
-        <header><span id="loading-when-ja" lang="ja" aria-hidden="true"></span> <span id="loading-when"></span> <span id="loading-badge" class="badge" aria-hidden="true">XJ<b></b></span></header>
-        <h2 id="loading-title"></h2>
-        <p id="loading-ja" lang="ja"></p>
-        <div id="track">
-          <div id="loading-bar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"></div>
-          <svg id="train" aria-hidden="true"><use href="#i-train" /></svg>
-        </div>
-        <p id="loading-ends"><span id="loading-from"></span> <span id="loading-note" role="status"></span> <span id="loading-to"></span></p>
-      </section>
-      <p id="loading-about"></p>
-      <div class="actions">
-        <button type="button" id="loading-back" class="button dark">Back to menu</button>
-        <button type="button" id="loading-start" class="button" hidden>Start now</button>
-      </div>
-    </div>
-
     <dialog id="pause" aria-labelledby="pause-title">
       <h2 id="pause-title" class="hanging">Paused <span lang="ja" aria-hidden="true">一時停止</span></h2>
       <div id="pause-board" class="board"></div>
@@ -154,6 +170,7 @@
         <button type="button" class="open-map"><svg aria-hidden="true"><use href="#i-line" /></svg><span>Fast travel</span><span lang="ja" aria-hidden="true">路線図</span></button>
         <button type="button" class="open-settings"><svg aria-hidden="true"><use href="#i-settings" /></svg><span>Settings</span><span lang="ja" aria-hidden="true">設定</span></button>
         <button type="button" class="open-controls"><svg aria-hidden="true"><use href="#i-keys" /></svg><span>Controls</span><span lang="ja" aria-hidden="true">操作</span></button>
+        <button type="button" class="full-screen" aria-pressed="false"><svg aria-hidden="true"><use href="#i-full" /></svg><span>Full screen</span><span lang="ja" aria-hidden="true">全画面</span></button>
         <button type="button" id="leave"><svg aria-hidden="true"><use href="#i-exit" /></svg><span>Main menu</span><span lang="ja" aria-hidden="true">メニュー</span></button>
       </nav>
     </dialog>
@@ -313,8 +330,11 @@
               <label><input type="radio" name="fps" value="max" /><span>Max</span></label>
             </div>
             <p>With the quality on Auto, Max makes the picture a little less sharp where that gives more frames.</p>
-            <label class="tick"><input type="checkbox" name="showFps" /> Show frames per second</label>
           </fieldset>
+          <div class="ticks">
+            <label class="tick" id="settings-full"><input type="checkbox" name="full" /><span>Walk in full screen<span class="touch-only">, sideways</span></span></label>
+            <label class="tick"><input type="checkbox" name="showFps" /> Show frames per second</label>
+          </div>
           <fieldset class="rows">
             <legend>Details</legend>
             <label><span>Resolution</span><input type="range" name="scale" min="40" max="100" step="5" /><output></output></label>
@@ -421,6 +441,22 @@
           <div><dt>Zoom the camera</dt><dd>Two fingers</dd></div>
         </dl>
         <p>The red mark at the top of the screen leads to the stamp of each place.</p>
+      </form>
+    </dialog>
+
+    <dialog id="home-screen" class="window" aria-labelledby="home-screen-title">
+      <form method="dialog">
+        <header>
+          <h2 id="home-screen-title">Full screen <span lang="ja" aria-hidden="true">全画面</span></h2>
+          <button class="close" aria-label="Close"><svg aria-hidden="true"><use href="#i-close" /></svg></button>
+        </header>
+        <p>This browser does not let a website fill the screen. Opened from your home screen, it can:</p>
+        <ol>
+          <li>Tap <strong>Share</strong> in the bar of your browser.</li>
+          <li>Choose <strong>Add to Home Screen</strong>.</li>
+          <li>Open Xplore Japan from there, and turn your phone sideways.</li>
+        </ol>
+        <div class="actions"><button class="button">Done</button></div>
       </form>
     </dialog>
 

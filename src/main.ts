@@ -1,11 +1,13 @@
-import "@fontsource-variable/overpass";
-import "./style.css";
+// Before anything else, as some parts make their workers at once.
+import "./patient-worker";
 import { Board } from "./board";
 import { Compass } from "./compass";
+import { FullScreen } from "./full-screen";
 import { Hands } from "./hands";
-import { further, numberOf, stopOf } from "./line";
+import { setIcon } from "./icons";
 import { TravelMap } from "./map";
 import { type Place, PLACES } from "./places";
+import { Progress } from "./progress";
 import { detectDevice, SettingsMenu } from "./settings";
 import { createStage, type Destination, type Stage } from "./stage";
 
@@ -54,7 +56,7 @@ async function start(): Promise<void> {
   const map = new TravelMap();
   const pauseMenu = $<HTMLDialogElement>("pause");
   const { body } = document;
-  const mode = () => body.dataset.mode as "title" | "travel" | "walk";
+  const mode = () => body.dataset.mode as "opening" | "title" | "travel" | "walk";
   /** Where one starts to walk, or goes on. */
   let next = firstStop();
   /** Where the world is on its way to, and where it got to. */
@@ -66,7 +68,6 @@ async function start(): Promise<void> {
 
   const setMode = (to: "title" | "travel" | "walk") => {
     body.dataset.mode = to;
-    $("loading").hidden = to !== "travel";
     if (stage) {
       stage.input.reset();
       stage.input.enabled = to === "walk";
@@ -75,70 +76,83 @@ async function start(): Promise<void> {
   };
 
   // ---- On the way
-  const report = (share: number, note: string) => {
+  /** Says everywhere how far the place is. */
+  const progress = new Progress((share, stuck) => {
+    const percent = Math.round(share * 100);
     titleBoard.done = share;
-    $("display").style.setProperty("--done", String(share));
-    $("loading-bar").ariaValueNow = String(Math.round(share * 100));
-    $("loading-note").textContent = note;
-    const soon = share > 0.85;
-    $("loading-when").textContent = soon ? "Arriving at" : "Next stop";
-    $("loading-when-ja").textContent = soon ? "まもなく" : "つぎは";
-    $("loading-start").hidden = performance.now() - since < 15_000;
-    $("title-note").textContent = `Getting this place ready, ${Math.round(share * 100)}%`;
+    $("loading-share").textContent = $("play-note").textContent = `Loading ${percent}%`;
+    $("loading-share").setAttribute("aria-valuenow", String(percent));
+    // After a while, nobody has to wait any longer.
+    const early = performance.now() - since < 15_000;
+    $("loading-back").hidden = early;
+    $("loading-start").hidden = early || stuck || mode() === "opening";
+    $("loading-again").hidden = !stuck;
+    const note = stuck ? "This takes longer than usual. Check your connection." : "";
+    // Otherwise screen readers would say it over and over.
+    if ($("loading-note").textContent !== note) $("loading-note").textContent = note;
+  });
+  /** Puts the photo of a place behind the title, as soon as all of it is there. */
+  const hang = async (place?: Place) => {
+    const picture = new Image();
+    if (place) {
+      picture.src = `./places/${place.id}.webp`;
+      await picture.decode().catch(() => {});
+    }
+    if (next.place === place) $("backdrop").style.backgroundImage = place ? `url("${picture.src}")` : "none";
   };
-  /** Shows on the title and the loading screen where one will be next. */
-  const announce = (from?: Place) => {
+  /** Shows on the title where one will be next. */
+  const announce = () => {
     const [name, near, exact] = signOf(next);
-    const stop = stopOf(near);
     titleBoard.show(name, near, exact);
-    const picture = exact ? `url("./places/${near.id}.webp")` : "none";
-    $("backdrop").style.backgroundImage = $("passing").style.backgroundImage = picture;
-    $("display").style.setProperty("--stop", stop.region.color);
-    $("loading-badge").hidden = !exact;
-    $("loading-badge").lastElementChild!.textContent = numberOf(stop);
-    $("loading-title").textContent = name;
-    $("loading-ja").textContent = exact ? near.ja : "";
-    $("loading-from").textContent = (from && from !== near ? from : further(stop, -1).place).name;
-    $("loading-to").textContent = name;
-    $("loading-about").textContent = exact ? near.about : "";
+    void hang(exact ? near : undefined);
   };
 
   /** Gets a place ready, behind the title or the loading screen. */
-  async function load(to: Destination, from?: Place): Promise<void> {
+  async function load(to: Destination): Promise<void> {
     clearTimeout(chosen);
     coming = next = to;
-    since = performance.now();
     delete body.dataset.live;
-    announce(from);
-    $("title-note").removeAttribute("role");
-    report(0, "Starting");
+    announce();
+    $("title-note").textContent = "";
+    // At first, some of the way is already done: the code is there.
+    const from = mode() === "opening" ? 0.12 : 0;
+    if (from) progress.done = from;
+    else {
+      since = performance.now();
+      progress.start();
+    }
     try {
       const world = await ready;
-      const arrived = coming === to && (await world.travel(to, (share, note) => coming === to && report(share, note)));
+      const onWay = (share: number) => {
+        if (coming === to) progress.done = from + (1 - from) * share;
+      };
+      const arrived = coming === to && (await world.travel(to, onWay));
       if (arrived) there = to;
       if (!arrived || coming !== to) return;
       coming = undefined;
+      progress.finish();
       if (mode() === "travel") walk(true);
+      else if (mode() === "opening") showTitle();
       else show();
     } catch (err) {
       if (coming !== to) return;
       console.error(err);
       coming = undefined;
+      progress.stop();
+      $("play-note").textContent = "";
       setMode("title");
       $("play").focus({ preventScroll: true });
-      $("title-note").setAttribute("role", "alert");
       $("title-note").textContent = `Could not load ${nameOf(to)}. Check your connection, then press Start walking again.`;
     }
   }
 
   const travel = (to: Destination) => {
-    const from = mode() === "walk" ? nearest(here()) : undefined;
+    fill();
     hands?.rest();
     setMode("travel");
     pauseMenu.close();
     map.close();
-    void load(to, from);
-    $("loading-back").focus();
+    void load(to);
   };
 
   // ---- The title
@@ -151,9 +165,12 @@ async function start(): Promise<void> {
     coming = undefined;
     delete body.dataset.live;
     announce();
+    progress.stop();
     titleBoard.done = 0;
-    $("title-note").textContent = "";
-    if (!connection?.saveData) chosen = window.setTimeout(() => void load(next), 900);
+    $("title-note").textContent = $("play-note").textContent = "";
+    if (connection?.saveData) return;
+    $("play-note").textContent = "Loading 0%";
+    chosen = window.setTimeout(() => void load(next), 900);
   });
   const arrivalBoard = new Board($("arrival-board"));
   const pauseBoard = new Board($("pause-board"));
@@ -164,7 +181,7 @@ async function start(): Promise<void> {
     stage.doing = "show";
     body.dataset.live = "";
     titleBoard.done = 1;
-    $("title-note").textContent = "";
+    $("title-note").textContent = $("play-note").textContent = "";
   };
   const showTitle = () => {
     setMode("title");
@@ -172,9 +189,9 @@ async function start(): Promise<void> {
     $("play").focus({ preventScroll: true });
   };
   $("play").onclick = () => {
+    fill();
     if (stage?.arrived && there === next) return walk(true);
     setMode("travel");
-    $("loading-back").focus();
     if (coming !== next) void load(next);
   };
   $("loading-back").onclick = showTitle;
@@ -211,6 +228,8 @@ async function start(): Promise<void> {
     }
     stage.canvas.focus({ preventScroll: true });
     void grab();
+    // Some phones only turn by hand.
+    if (fresh && !full.possible && matchMedia("(pointer: coarse) and (orientation: portrait)").matches) hint("Turn your phone sideways to see more");
   };
   $("arrival").onanimationend = () => $("hud").classList.remove("fresh");
 
@@ -234,6 +253,27 @@ async function start(): Promise<void> {
     if (walking() && !input.held && (await input.capture())) hint("");
   };
 
+  // ---- Full screen
+  const full = new FullScreen();
+  /** Fills the screen with a walk that starts or goes on, for those who want that. */
+  const fill = () => {
+    if (settings.value.full) void full.enter();
+  };
+  full.onChange = (on, own) => {
+    for (const sign of document.querySelectorAll(".full-screen")) {
+      sign.ariaPressed = String(on);
+      setIcon(sign.querySelector("svg")!, on ? "small" : "full");
+    }
+    if (!on && !own) pause();
+  };
+  each(".full-screen", () => {
+    if (!full.possible) return $<HTMLDialogElement>("home-screen").showModal();
+    settings.set({ full: !full.on });
+    void (full.on ? full.leave() : full.enter());
+  });
+  for (const sign of document.querySelectorAll<HTMLElement>(".full-screen")) sign.hidden = full.given;
+  $("settings-full").hidden = full.given || !full.possible;
+
   // ---- Menus over the walk
   /** Stops the walk, without letting go of the place. */
   const hold = () => {
@@ -254,7 +294,10 @@ async function start(): Promise<void> {
     if (mode() === "walk" && !document.querySelector("dialog[open]")) walk();
   };
   pauseMenu.addEventListener("close", goOn);
-  $("resume").onclick = () => pauseMenu.close();
+  $("resume").onclick = () => {
+    fill();
+    pauseMenu.close();
+  };
   $("open-pause").onclick = pause;
   $("leave").onclick = () => {
     next = there = here();
@@ -306,12 +349,14 @@ async function start(): Promise<void> {
     const typing = (e.target as HTMLElement).closest?.("input, select");
     if (e.code === "KeyM" && map.isOpen && !typing) return map.close();
     if (e.code === "KeyB" && hands?.bagOpen) return hands.closeBag();
-    if (mode() === "travel" || document.querySelector("dialog[open]")) return;
-    if (e.key === "Escape" && mode() === "walk") {
+    if (document.querySelector("dialog[open]")) return;
+    if (e.key === "Escape") {
+      if (mode() !== "walk") return void full.leave();
       // The same key would close the menu again.
       e.preventDefault();
       pause();
-    } else if (e.code === "KeyM") openMap();
+    } else if (mode() === "opening" || mode() === "travel") return;
+    else if (e.code === "KeyM") openMap();
     else if (mode() !== "walk") return;
     else if (e.code === "KeyB") hands?.openBag();
     else hands?.key(e.code);
@@ -320,9 +365,12 @@ async function start(): Promise<void> {
   // ---- And off it goes
   const ready = createStage({ view: $("view"), credits: $("credits"), stick: $("stick") }, settings, fail);
   ready.catch(fail);
+  // From here on, the page no longer counts by itself.
+  const page = window as unknown as { counting: number };
+  clearInterval(page.counting);
+  page.counting = 0;
+  progress.start(Number($("loading-share").getAttribute("aria-valuenow")) / 100);
   announce();
-  report(0, "Starting");
-  $("play").focus({ preventScroll: true });
   stage = await ready;
   const world = stage;
   map.hasBuildings = (lon, lat) => world.city.hasBuildings(lon, lat);
@@ -358,10 +406,12 @@ async function start(): Promise<void> {
   }, 1500);
 
   if (coming) return;
-  // The place loads while one still looks at the menu.
+  // The menu comes once there is something to see behind it, unless every megabyte counts.
   if (!connection?.saveData) return void load(next);
+  progress.stop();
   titleBoard.done = 0;
-  $("title-note").textContent = "";
+  $("play-note").textContent = "";
+  showTitle();
   await world.paint();
 }
 

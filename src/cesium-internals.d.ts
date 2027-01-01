@@ -15,6 +15,10 @@ declare module "cesium" {
     _error?: unknown;
     _getDecoderTaskProcessor(): TaskProcessor;
   };
+  namespace TaskProcessor {
+    /** Whether workers can take over memory from the page. Unless it is known, Cesium tries that out first. */
+    let _canTransferArrayBuffer: boolean | undefined;
+  }
   interface TaskProcessor {
     readonly _activeTasks: number;
     readonly _maximumActiveTasks: number;

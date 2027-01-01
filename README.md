@@ -6,7 +6,7 @@ The buildings come from [Project PLATEAU](https://www.mlit.go.jp/plateau/), the 
 
 The clock follows Japan: it gets light and dark when it does there, lamps and shop signs go on in the evening, most shops take in their goods and pull down their shutters at night, and the weather changes while you walk. Cars drive on the left and stop at red lights, and people walk along the pavements, wait at crossings and step aside for each other. Cherries bloom in spring, ginkgos turn yellow in autumn, and snow stays on the ground where winters are cold enough.
 
-All famous places are stops of one long railway line from Hokkaido to Okinawa, and the menus look like its stations: a name board for each place, the display over the train doors while you travel, a route map, and a ticket for the trip. The line is made up.
+All famous places are stops of one long railway line from Hokkaido to Okinawa, and the menus look like its stations: a name board for each place, a route map, and a ticket for the trip. The line is made up.
 
 Most of what you hear was recorded on the streets of Japan: crowds, food stalls, roads, trains, birds and a temple bell. Sounds come from where things are, and change with the place, the hour, the weather and the season.
 
@@ -37,6 +37,7 @@ npm run dev
 | Use what is near: machines, shops, bins, benches, stamps and people | F | Button above the stick |
 | Map, for fast travel | M | Map button |
 | Menu, which also stops the walk | Esc | Menu button |
+| Full screen | Its sign in both menus | The same |
 
 The map can be used with the keyboard, too: the arrow keys move it, plus and minus zoom, and Enter picks the spot in the middle.
 
@@ -45,6 +46,8 @@ The map can be used with the keyboard, too: the arrow keys move it, plus and min
 "Auto" picks the graphics from the graphics chip, memory and kind of device, and lowers the detail when frames come too slowly: first the resolution, then the shadows, and on a slow device also how far you can see and how many people there are. You can also choose Low to Ultra, or set the resolution, view distance, street objects, number of cars and people, shadows, shading in corners, reflections and smooth edges yourself. Frames per second can be left on Auto, limited to 30 or 60, or not limited. With the graphics on Auto, "Max" makes the picture a little less sharp where a fast screen gets more frames from that.
 
 To look around, the mouse is captured while you walk. If you would rather hold a button and drag, choose that under "Looking around", where you also set how fast the view turns.
+
+On phones, a walk fills the screen and turns sideways. On computers it does when you ask for it with the sign in the menus, or under "Graphics". Chrome and Edge then still open the menu with Esc, and leave the full screen when you hold that key. Elsewhere, Esc does both at once. Browsers on the iPhone do not let a website fill the screen, so there the sign explains how to put the game on the home screen, from where it opens without the bars of the browser.
 
 The time of day can follow the clock in Japan, run fast, or stand still at an hour you pick. Weather and season change by themselves unless you choose them. There is a volume for everything, and one each for the streets and the weather, for voices, and for steps and things. Choices are remembered in the browser, and so are your photos, your stamps and what is in your backpack.
 
@@ -67,7 +70,9 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 - Some houses are on the map but missing in the city data. Those are built from their outlines, with a guess at their height.
 - You can see about 240 metres on "Medium", so that it runs on laptops without a graphics card. Some landmarks have a longer view. Set this per place with `view` in `src/places.ts`.
 - PLATEAU's streaming service is run as a trial, without a guarantee that it stays available.
+- The main menu only comes once the place behind it is there. After fifteen seconds you need not wait any longer, and a browser that asks websites to save data gets the menu with a photo at once.
 - The first visit takes longer than later ones, because the browser has to prepare the graphics for your device.
+- When the connection drops, everything that is missing is asked for again for half a minute, and the ground for as long as it takes.
 - To stay fast, the app only loads the city around you, only draws the houses that you can see, gives the ground no more points than its shape needs, and keeps the shadows of all that stands still for a while. Only what moves gets a new shadow in every frame. Below full resolution, the picture is stretched along its edges, so that signs and roofs stay sharp.
 - Most laptops with two graphics chips run browsers on the slower one. On Windows, set your browser to "High performance" under Settings > System > Display > Graphics for a sharper picture.
 
@@ -77,6 +82,10 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 |---|---|
 | `src/places.ts` | The places in the list. Add new ones here |
 | `src/main.ts` | The way through the game: title, travel, walking, and the menu in between |
+| `index.html`, `src/style.css` | All signs, menus and windows, and the logo that turns while things load, also before the code is there |
+| `src/progress.ts` | How far the next place has loaded |
+| `src/full-screen.ts` | Fills the screen, and turns it sideways on phones |
+| `public/app.webmanifest`, `public/icon-*.png` | What a phone needs to put the game on its home screen |
 | `src/map.ts`, `src/panel.ts` | The map for fast travel, and its search, filters and list |
 | `src/line.ts`, `src/board.ts`, `src/compass.ts`, `src/icons.ts` | The railway line that joins all places, its name boards, the compass at the top, and the pictograms |
 | `src/stage.ts` | Everything in 3D, put together around the player |
@@ -93,7 +102,7 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 | `src/recordings.ts`, `src/sounds/` | The recordings, and where they come from |
 | `src/sound-makers.ts`, `src/sound.worker.ts` | Make the few sounds that are not recorded |
 | `src/streaming.ts`, `src/tile-picker.ts` | Load and unload city data around the player, and choose what is needed |
-| `src/patience.ts` | Asks again for files that got lost on the way |
+| `src/patience.ts`, `src/patient-worker.ts` | Ask again for files that got lost on the way, or did not come because the connection dropped, and start workers anew when theirs did not |
 | `src/map-data.ts`, `src/survey.ts` | Read the vector map and the surveyed road markings |
 | `src/land.ts`, `src/land.worker.ts`, `src/relief.ts` | The shape of the ground, with the roads made level |
 | `src/road-plan.ts`, `src/carpet.ts`, `src/road-paint.ts` | Tar, kerbs, gutters, drains, paving and markings of the streets |

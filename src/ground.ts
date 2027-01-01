@@ -1,4 +1,4 @@
-import { type ImageryTypes, type Rectangle, type Request, UrlTemplateImageryProvider } from "cesium";
+import { type ImageryTypes, type Rectangle, type Request, type TileProviderError, UrlTemplateImageryProvider } from "cesium";
 import type { GroundReply, GroundRequest } from "./ground.worker";
 
 /** Finest level of the pictures of the ground. */
@@ -18,6 +18,8 @@ export class PaintedGround extends UrlTemplateImageryProvider {
       if (data.image) asked?.resolve(data.image);
       else asked?.reject(new Error("Could not paint this piece of ground"));
     };
+    // That happens while the line is down, and would leave the ground blurred. After so many times in a row, there must be another reason.
+    this.errorEvent.addEventListener((error: TileProviderError) => void (error.retry = error.timesRetried < 50));
   }
 
   override requestImage(x: number, y: number, level: number, _request?: Request): Promise<ImageryTypes> | undefined {

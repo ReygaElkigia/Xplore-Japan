@@ -17,9 +17,9 @@ export const GSI = "https://cyberjapandata.gsi.go.jp/xyz";
 
 /** Reads a file from public/data. The page lies next to that folder, but its workers in one beside it. */
 export async function ownData(name: string): Promise<Response> {
-  const res = await fetch(new URL(`${"document" in self ? "." : ".."}/data/${name}`, self.location.href));
-  if (!res.ok) throw new Error(`${name}: HTTP ${res.status}`);
-  return res;
+  const file = await fileFrom(new URL(`${"document" in self ? "." : ".."}/data/${name}`, self.location.href).href);
+  if (!file) throw new Error(`There is no ${name}`);
+  return new Response(file);
 }
 
 export type Point = [number, number];

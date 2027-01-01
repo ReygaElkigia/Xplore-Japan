@@ -1,4 +1,4 @@
-import { Cartesian3 } from "cesium";
+import { Cartesian3, type PerspectiveFrustum } from "cesium";
 import { Atmosphere } from "./atmosphere";
 import { Body } from "./body";
 import { Crowd } from "./crowd";
@@ -248,7 +248,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
   }
 
   /** Brings the player to another place. Gives false when they changed their mind before they were there. */
-  async function travel(to: Destination, report: (share: number, note: string) => void): Promise<boolean> {
+  async function travel(to: Destination, report: (share: number) => void): Promise<boolean> {
     const mine = ++trip;
     arrived = hurry = false;
     doing = sound.doing = "travel";
@@ -262,7 +262,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
       if (mine === trip) loading = false;
     }
   }
-  async function load({ lon, lat, heading, place }: Destination, report: (share: number, note: string) => void, cancelled: () => boolean): Promise<boolean> {
+  async function load({ lon, lat, heading, place }: Destination, report: (share: number) => void, cancelled: () => boolean): Promise<boolean> {
     // Without buildings the view is the attraction, and light enough to show it all.
     own = place?.view ?? (city.hasBuildings(lon, lat) ? 0 : 8_000);
     // Tiles already loaded may hold buildings that a model replaces here.
@@ -272,7 +272,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
     const shops = place?.shops ?? 1;
     setCityStyle({ shops, timberTo: place?.timber ?? 0 });
     shaders.unseen = maps.restless = true;
-    report(0, "Finding the ground");
+    report(0.04);
 
     camera.setView({ destination: Cartesian3.fromDegrees(lon, lat, 2_000), orientation: { heading: 0, pitch: -Math.PI / 2, roll: 0 } });
     fitter.enter(lon, lat);
@@ -310,7 +310,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
     solid.enter(Cartesian3.fromDegrees(lon, lat, spots[0].height));
     // Nobody sees these frames, so they can be small. Which tiles get loaded does not depend on the resolution.
     page.set(0.15);
-    await settled((share) => report(share, "Loading the city"), 0, 0.6, 22_000, stop, heading);
+    await settled(report, 0.15, 0.9, 22_000, stop, heading);
     if (cancelled()) return false;
     const [choices] = await meanwhile;
     await dressed;
@@ -329,10 +329,12 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
     if (place) void stamps.enter(walker, place);
     await learnGround(walker.lon, walker.lat);
     if (cancelled()) return false;
-    const detail = (share: number) => report(share, "Adding street detail");
-    for (let i = 1; i <= 4; i++) {
-      walker.face(facing + i * 90);
-      await settled(detail, 0.5 + i * 0.1, 0.6 + i * 0.1, 4_000, stop);
+    // All around once. A phone held upright shows less at a time, and may be turned sideways later.
+    const { fov, aspectRatio } = camera.frustum as PerspectiveFrustum;
+    const looks = Math.ceil(Math.PI / Math.atan(Math.tan(fov! / 2) * Math.min(1, aspectRatio!)));
+    for (let i = 1; i <= looks; i++) {
+      walker.face(facing + (i * 360) / looks);
+      await settled(report, 0.9 + (0.1 * (i - 1)) / looks, 0.9 + (0.1 * i) / looks, 16_000 / looks, stop);
       if (cancelled()) return false;
     }
     solid.update(camera.positionWC, true);
@@ -341,7 +343,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
     walker.tilt(place?.tilt ?? 2);
     quality.reset();
     body.enter(walker.going, walker.groundBelow);
-    await settled(detail, 1, 1, 4_000, stop);
+    await settled(report, 1, 1, 4_000, stop);
     if (cancelled()) return false;
     shaders.unseen = maps.restless = false;
     warm(false);

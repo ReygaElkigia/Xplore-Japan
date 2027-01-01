@@ -1,3 +1,5 @@
+@import "@fontsource-variable/overpass/index.css";
+
 :root {
   /* Taken from Japanese stations: dark signs that hang from the ceiling, yellow for the way out, white ones with the name of the stop. */
   --panel: #18222d;
@@ -17,8 +19,14 @@
   /* The stretch of the line that something belongs to, see line.ts. */
   --stop: var(--sign);
   --ja: "BIZ UDPGothic", "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", sans-serif;
-  /* Room to the edge of the screen. */
-  --edge: clamp(16px, 4.4vw, 72px);
+  /* What the notch of a phone takes, and the bar at its lower edge. */
+  --cut-top: env(safe-area-inset-top, 0px);
+  --cut-side: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  --cut-bottom: env(safe-area-inset-bottom, 0px);
+  /* Room to the edges of the screen. */
+  --edge: max(clamp(16px, 4.4vw, 72px), var(--cut-side));
+  --above: calc(56px + var(--cut-top));
+  --below: calc(40px + var(--cut-bottom));
   font: 400 16px/1.45 "Overpass Variable", var(--ja);
   color: var(--ink);
 }
@@ -42,6 +50,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
   border: 0;
   border-radius: 6px;
   background: var(--paving);
+  color: var(--ink);
   font-weight: 650;
   cursor: pointer;
 }
@@ -103,6 +112,12 @@ h1.hanging, .hanging h1, h2.hanging { font-weight: 800; line-height: 1; letter-s
 .signs .first [lang="ja"] { color: inherit; font-size: 16px; font-weight: 700; }
 .signs .first:hover { background: var(--bright); }
 .signs .first:focus-visible { outline-color: var(--ink); }
+.signs [aria-pressed="true"] { background: var(--sign); }
+/* How far the place is that the walk starts in. */
+#play-note { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#play-note::before { content: ""; width: 15px; height: 15px; border: 3px solid rgb(20 32 46 / 0.25); border-top-color: var(--ink); border-radius: 50%; animation: turn 0.9s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+#play-note:empty, #play:has(#play-note:not(:empty)) [lang="ja"] { display: none; }
 
 /* The sign with the name of the stop, see board.ts. */
 .board { display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; border-radius: 4px; background: var(--paper); color: var(--ink); }
@@ -163,21 +178,25 @@ h1.hanging, .hanging h1, h2.hanging { font-weight: 800; line-height: 1; letter-s
 .board button:disabled svg { display: none; }
 
 /* Title: one looks out of a station into the city. */
-#title, #pause { grid-template: "name clock" auto "below below" 1fr / 1fr auto; column-gap: 12px; padding: 56px var(--edge) 40px; }
-#title { z-index: 3; position: absolute; inset: 0; display: none; }
+#title, #pause { grid-template: "name clock" auto "below below" 1fr / 1fr auto; column-gap: 12px; padding: var(--above) var(--edge) var(--below); }
+#title { z-index: 6; position: absolute; inset: 0; display: none; }
 [data-mode="title"] #title { display: grid; }
+/* Without the time, the clock still keeps its place, so that the name does not jump. */
+#station-clock[hidden] { display: grid !important; visibility: hidden; }
 #title::before { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgb(8 18 32 / 0.6), transparent 46%); }
 #title > :not(#backdrop) { position: relative; }
+#title .hanging { grid-area: name; }
 #backdrop { position: absolute; inset: 0; z-index: -1; background: var(--night) center / cover; transition: opacity 1.4s; }
 [data-live] #backdrop { opacity: 0; }
 #title h1 { font-size: 72px; }
 #title header p { display: flex; flex-wrap: wrap; gap: 0 16px; margin-top: 10px; font-size: 20px; }
 #title header [lang="ja"] { color: var(--paving); font-weight: 700; }
-#platform { grid-area: below; align-self: end; display: grid; gap: 12px; width: min(960px, 100%); }
-#title-note { min-height: 1.45em; color: #fff; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px #081220; }
+#platform { grid-area: below; align-self: end; display: grid; gap: 12px; width: min(1120px, 100%); }
+#title-note { justify-self: start; padding: 10px 16px 8px; border-radius: 4px; background: var(--panel); color: #fff; }
+#title-note:empty { margin-top: -12px; padding: 0; }
 
 /* The clock of the station. It shows the time in Japan. */
-#station-clock { align-self: start; display: grid; justify-items: center; width: 148px; padding: 14px 12px 10px; border-radius: 4px; background: var(--panel); color: #fff; }
+#station-clock { grid-area: clock; align-self: start; display: grid; justify-items: center; width: 148px; padding: 14px 12px 10px; border-radius: 4px; background: var(--panel); color: #fff; }
 #station-clock::before { content: ""; position: absolute; left: 50%; bottom: 100%; width: 6px; height: 50vh; margin-left: -3px; background: #0b1117; }
 #station-clock svg { width: 120px; height: 120px; stroke: var(--ink); stroke-width: 3; stroke-linecap: butt; }
 #station-clock circle { fill: #fff; stroke: #0b1117; stroke-width: 4; }
@@ -187,7 +206,7 @@ h1.hanging, .hanging h1, h2.hanging { font-weight: 800; line-height: 1; letter-s
 
 /* Paused */
 #pause { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; border: 0; background: none; }
-#pause[open] { display: grid; grid-template: "name" auto "board" 1fr "below" auto / minmax(0, 960px); gap: 12px; }
+#pause[open] { display: grid; grid-template: "name" auto "board" 1fr "below" auto / minmax(0, 1120px); gap: 12px; }
 #pause::backdrop { background: rgb(8 18 32 / 0.5); }
 #pause h2.hanging { padding: 18px 26px 14px; font-size: 44px; }
 #pause h2.hanging [lang="ja"] { margin-left: 10px; color: var(--paving); font-size: 20px; }
@@ -195,7 +214,7 @@ h1.hanging, .hanging h1, h2.hanging { font-weight: 800; line-height: 1; letter-s
 :has(#pause[open]) > #hud { opacity: 0; }
 
 /* On foot */
-#hud { position: absolute; inset: 0; display: none; pointer-events: none; }
+#hud { position: absolute; inset: var(--cut-top) var(--cut-side) var(--cut-bottom); display: none; pointer-events: none; }
 [data-mode="walk"] #hud { display: block; }
 #hud #stick, #corner button, #prompt, #hand button, #slots button { pointer-events: auto; }
 #arrival { position: absolute; left: 16px; top: 16px; width: 400px; visibility: hidden; }
@@ -304,40 +323,31 @@ h1.hanging, .hanging h1, h2.hanging { font-weight: 800; line-height: 1; letter-s
   outline: 2px solid rgb(255 255 255 / 0.9);
 }
 #finder-zoom { position: absolute; left: 14px; bottom: 10px; color: #fff; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; text-shadow: 0 0 4px #000; }
-#finder-blink { position: absolute; inset: 0; background: #000; opacity: 0; }
+#finder-blink { position: absolute; inset: -100px; background: #000; opacity: 0; }
 #finder-blink.on { animation: blink 0.32s; }
 @keyframes blink { 0% { opacity: 0; } 18%, 55% { opacity: 1; } 100% { opacity: 0; } }
 #stick { display: none; position: absolute; left: 24px; bottom: 60px; width: 124px; height: 124px; border: 3px solid #fff; border-radius: 50%; background: #18222d80; place-items: center; touch-action: none; }
 #stick span { width: 52px; height: 52px; border-radius: 50%; background: #fff; }
 
-/* On the way, a display as over the doors of a train. It covers the city completely, which is still being put together behind it. */
-#loading { z-index: 5; position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 28px; padding: 16px; overflow: hidden; background: var(--night); color: #fff; }
-#passing { position: absolute; inset: 0 -14%; background: center / cover; animation: pass 50s linear infinite alternate; }
-@keyframes pass { from { transform: translateX(-9%); } to { transform: translateX(9%); } }
-#loading::before { content: ""; z-index: 1; position: absolute; inset: 0; background: rgb(8 18 32 / 0.5); }
-#loading > :not(#passing) { z-index: 1; position: relative; }
-#display { width: min(820px, calc(100vw - 32px)); border: solid #0b1117; border-width: 12px 14px; border-radius: 10px; background: #fff; color: var(--ink); text-align: center; }
-#display header { display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 18px; background: var(--stop); color: #fff; font-size: 21px; font-weight: 700; }
-#display header [lang="ja"] { font: 700 19px var(--ja); }
-#display .badge { align-self: start; width: 66px; height: 74px; margin-left: auto; box-shadow: 0 0 0 4px #fff; }
-#display .badge b { font-size: 29px; }
-#loading-title { padding: 34px 20px 0; font-size: 58px; font-weight: 800; line-height: 1.05; letter-spacing: -0.015em; text-wrap: balance; }
-#loading-ja { min-height: 1.5em; margin-top: 6px; font: 700 22px/1.5 var(--ja); }
-#track { --on: calc(var(--done, 0) * 100%); position: relative; margin: 34px 64px 0; }
-#loading-bar { height: 16px; background: linear-gradient(90deg, var(--stop) var(--on), var(--line) 0); }
-#track::before, #track::after { content: ""; position: absolute; top: -6px; width: 28px; height: 28px; border: 7px solid var(--stop); border-radius: 50%; background: #fff; }
-#track::before { left: -14px; }
-#track::after { right: -14px; }
-#train { z-index: 1; position: absolute; left: var(--on); top: 50%; width: 46px; height: 46px; margin: -23px; padding: 8px; border-radius: 50%; background: var(--paving); transition: left 0.2s; }
-#loading-ends { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; padding: 24px 22px 20px; font-weight: 650; }
-#loading-from { text-align: left; }
-#loading-to { text-align: right; }
-#loading-note { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
-#loading-about { max-width: 560px; min-height: 3em; font-size: 19px; text-align: center; text-wrap: balance; }
-#loading .actions { display: flex; gap: 8px; min-height: 44px; }
+/* While things load, the logo turns like a sign above a shop. It goes on while the page is too busy to draw anything new. */
+#loading { z-index: 8; position: absolute; inset: 0; display: none; grid-template-rows: 1fr auto auto 1fr; justify-items: center; row-gap: 22px; padding: var(--cut-top) var(--edge) calc(16px + var(--cut-bottom)); background: var(--night); color: #fff; text-align: center; opacity: 0; pointer-events: none; transition: opacity 0.6s, display 0.6s allow-discrete; }
+:is([data-mode="opening"], [data-mode="travel"]) #loading { display: grid; opacity: 1; pointer-events: auto; transition: none; }
+#logo { grid-row: 2; position: relative; width: clamp(84px, 32vmin, 148px); aspect-ratio: 1; transform-style: preserve-3d; animation: spin 2.4s linear infinite; }
+#logo svg { position: absolute; inset: 0; width: 100%; height: 100%; padding: 11%; border-radius: 19%; background: var(--paving); color: var(--ink); stroke-width: 2.6; backface-visibility: hidden; }
+/* Seen from behind, it walks to the right as well. */
+#logo svg + svg { transform: rotateY(180deg); }
+@keyframes spin { from { transform: perspective(700px) rotateY(0); } to { transform: perspective(700px) rotateY(1turn); } }
+#loading-share { grid-row: 3; font-size: 28px; font-weight: 750; line-height: 1.2; font-variant-numeric: tabular-nums; }
+/* Only when it takes long, or went wrong. The line for the note is always there, so that no button moves. */
+#loading-late { grid-row: 4; display: flex; flex-wrap: wrap; align-content: start; justify-content: center; gap: 12px 8px; }
+#loading-note { flex: 1 0 100%; min-height: 1.5em; font-size: 18px; text-wrap: balance; }
+#loading .dark { background: var(--raised); }
+#loading .dark:hover { background: #3b4d5e; }
+.stuck #logo { animation: none; }
+.stuck #loading-share { display: none; }
 
 /* The map */
-#map { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; background: #dfe6ea; overflow: hidden; }
+#map { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: var(--cut-top) var(--cut-side) var(--cut-bottom); border: 0; background: var(--panel); overflow: hidden; }
 #map[open] { display: grid; grid-template-columns: 400px 1fr; }
 #panel { display: flex; flex-direction: column; min-height: 0; background: var(--paper); }
 #panel header { padding: 18px 20px 14px; background: var(--panel); color: #fff; }
@@ -368,7 +378,7 @@ h1.hanging, .hanging h1, h2.hanging { font-weight: 800; line-height: 1; letter-s
 #list small { display: block; color: var(--muted); font-size: 14px; }
 #empty { display: grid; flex: 1; align-content: start; gap: 12px; justify-items: start; padding: 12px 16px; }
 
-#chart { position: relative; overflow: hidden; }
+#chart { position: relative; overflow: hidden; background: #dfe6ea; }
 #chart canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
 #chart canvas:active { cursor: grabbing; }
 #chart canvas:focus-visible { outline-offset: -3px; }
@@ -421,10 +431,10 @@ h1.hanging, .hanging h1, h2.hanging { font-weight: 800; line-height: 1; letter-s
 
 /* Windows */
 /* The bar to scroll with runs along the whole window, so the ground below it has the colours of the header, too. */
-.window { --top: 64px; width: min(480px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 0; border-radius: 8px; overflow-y: auto; background: linear-gradient(var(--panel) var(--top), #fff 0); scrollbar-width: thin; scrollbar-color: #8a97a5 transparent; }
+.window { --top: 64px; --tall: calc(100dvh - var(--cut-top) - var(--cut-bottom)); inset-block: var(--cut-top) var(--cut-bottom); width: min(480px, calc(100vw - 24px - 2 * var(--cut-side))); max-height: calc(var(--tall) - 24px); padding: 0; border: 0; border-radius: 8px; overflow-y: auto; background: linear-gradient(var(--panel) var(--top), #fff 0); scrollbar-width: thin; scrollbar-color: #8a97a5 transparent; }
 /* The tabs stay where they are when a page is longer than the one before. --half is half the height of most pages. */
-.window:has(.tabs) { --top: 109px; --from: max(12px, 50dvh - var(--half)); max-height: calc(100dvh - var(--from) - 12px); margin-top: var(--from); }
-.window.wide { width: min(760px, calc(100vw - 24px)); }
+.window:has(.tabs) { --top: 109px; --from: max(12px, var(--tall) / 2 - var(--half)); max-height: calc(var(--tall) - var(--from) - 12px); margin-top: var(--from); }
+.window.wide { width: min(760px, calc(100vw - 24px - 2 * var(--cut-side))); }
 .window::backdrop { background: #0d1a2899; }
 .window form { --room: 24px; padding-bottom: var(--room); }
 .window form > :not(header, .tabs) { margin-inline: var(--room); }
@@ -499,7 +509,7 @@ h1.hanging, .hanging h1, h2.hanging { font-weight: 800; line-height: 1; letter-s
 }
 /* As high on every page, so that the window does not jump. */
 #bag { --half: 300px; }
-#bag section { min-height: min(400px, 100dvh - 158px); }
+#bag section { min-height: min(400px, var(--tall) - 158px); }
 #photos > svg { display: block; width: 72px; height: 72px; margin: 84px auto 12px; color: #a9b4bf; }
 #photos:has(#photo-list > *) > svg { display: none; }
 #photos > svg + p { text-align: center; }
@@ -513,7 +523,7 @@ h1.hanging, .hanging h1, h2.hanging { font-weight: 800; line-height: 1; letter-s
 a.button { display: grid; place-items: center; color: inherit; text-decoration: none; }
 
 /* A narrow slip of paper with a red frame. */
-#fortune { width: min(440px, calc(100vw - 24px)); }
+#fortune { width: min(440px, calc(100vw - 24px - 2 * var(--cut-side))); }
 #fortune form { --room: 20px; padding-top: 20px; }
 #slip { padding: 20px 20px 10px; border: 2px solid #b3261c; outline: 1px solid #b3261c; outline-offset: -7px; background: var(--page); text-align: center; }
 #slip.fresh { animation: unfold 0.45s cubic-bezier(0.2, 0.7, 0.3, 1); }
@@ -534,7 +544,7 @@ a.button { display: grid; place-items: center; color: inherit; text-decoration: 
 #settings p:empty { display: none; }
 /* As high on every page, so that the window does not jump. */
 #settings { --half: 390px; }
-#settings section { min-height: min(604px, 100dvh - 204px); }
+#settings section { min-height: min(604px, var(--tall) - 204px); }
 #settings .actions { z-index: 2; position: sticky; bottom: 0; margin: 0 0 calc(-1 * var(--room)) !important; padding: 12px var(--room); border-top: 1px solid var(--line); background: #fff; }
 /* Like the keys of a ticket machine: one is always pressed. */
 .choices { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
@@ -546,8 +556,10 @@ a.button { display: grid; place-items: center; color: inherit; text-decoration: 
 .choices input:hover + span { background: var(--hover); }
 .choices input:checked + span { background: var(--sign); border-color: var(--sign); color: #fff; font-weight: 650; }
 .choices input:focus-visible + span { outline: 3px solid var(--ink); outline-offset: 2px; }
-.tick { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 4px; cursor: pointer; }
-.tick input { width: 20px; height: 20px; accent-color: var(--sign); }
+#settings fieldset:has(+ .ticks) { margin-bottom: 4px; }
+.ticks { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); margin-bottom: 18px; }
+.tick { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.tick input { flex: none; width: 20px; height: 20px; accent-color: var(--sign); }
 .rows label { display: grid; grid-template-columns: 148px 1fr 76px; align-items: center; gap: 12px; min-height: 44px; }
 .rows input { width: 100%; accent-color: var(--sign); }
 .rows select { grid-column: 2 / 4; min-height: 40px; padding: 4px 10px; border: 1px solid var(--rim); border-radius: 6px; background: #fff; }
@@ -565,13 +577,16 @@ a.button { display: grid; place-items: center; color: inherit; text-decoration: 
 #controls dt { font-weight: 650; }
 #controls .touch-only div { grid-template-columns: 34% 1fr; }
 #controls form > p { margin-top: 20px; }
+#home-screen p { margin-top: 18px; }
+#home-screen ol { display: grid; gap: 8px; margin-top: 12px; padding-left: 22px; }
 #sources p { margin-top: 8px; }
 #sources a { color: var(--sign); }
 
 #fatal { z-index: 10; position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 24px; background: var(--night); color: #fff; text-align: center; }
 
-#credits { z-index: 4; position: absolute; right: 0; bottom: 0; padding: 4px 16px 6px; color: #fff; font-size: 12px; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+#credits { z-index: 7; position: absolute; right: var(--cut-side); bottom: var(--cut-bottom); padding: 4px 16px 6px; color: #fff; font-size: 12px; text-shadow: 0 0 3px #000, 0 0 3px #000; }
 #credits a { color: #fff; }
+:is([data-mode="opening"], [data-mode="travel"]) #credits { display: none; }
 #credits .cesium-credit-textContainer > *, #credits .cesium-credit-logoContainer { display: inline; }
 #credits .cesium-credit-logoContainer img { height: 18px; vertical-align: middle; }
 #credits .cesium-credit-delimiter { margin: 0 6px; }
@@ -593,19 +608,29 @@ a.button { display: grid; place-items: center; color: inherit; text-decoration: 
   #hand #hand-away { padding: 0; }
   #hand svg { display: block; }
 }
+/* Three signs in a row below the way out, and then two. */
+@media (max-width: 1100px) {
+  .signs { grid-template-columns: repeat(6, 1fr); grid-auto-flow: row; }
+  .signs button { grid-column: span 2; }
+  .signs .first, .signs .full-screen[hidden] + button { grid-column: span 6; }
+  .signs button:nth-child(5), .signs .full-screen:not([hidden]) + button { grid-column: span 3; }
+  .signs button:not(.first) { border-top: 1px solid var(--raised); }
+  .signs button:is(:nth-child(2), :nth-child(5)), .signs .full-screen[hidden] + button { border-left: 0; }
+}
+@media (max-width: 720px), (max-height: 500px) {
+  .signs button:not(.first) { grid-template-columns: 1fr; row-gap: 3px; justify-items: center; padding-inline: 4px; font-size: 16px; text-align: center; }
+  .signs button:not(.first) svg { grid-row: auto; }
+  .signs button:not(.first) [lang="ja"] { display: none; }
+}
 @media (max-width: 860px) {
-  #title, #pause { padding: 32px 16px 36px; }
+  :root { --edge: max(16px, var(--cut-side)); --above: calc(32px + var(--cut-top)); --below: calc(36px + var(--cut-bottom)); }
   .hanging { padding: 14px 18px 12px; }
   #title h1 { font-size: 42px; }
   #title header p { margin-top: 6px; font-size: 16px; }
   #station-clock { width: 92px; padding: 9px 6px 6px; }
   #station-clock svg { width: 72px; height: 72px; }
   #title-clock { margin-top: 4px; font-size: 13px; }
-  .signs { grid-template-columns: 1fr 1fr; grid-auto-flow: row; }
-  .signs .first { grid-column: 1 / 3; }
   .signs button { min-height: 64px; }
-  .signs button:not(.first) { border-top: 1px solid var(--raised); }
-  .signs button:nth-child(even) { border-left: 0; }
   .signs svg { width: 26px; height: 26px; }
   .signs .first svg { width: 38px; height: 38px; }
   .board-main { gap: 2px 12px; padding: 14px 12px 12px; }
@@ -616,17 +641,6 @@ a.button { display: grid; place-items: center; color: inherit; text-decoration: 
   .board-line, .board-line::after { height: 16px; }
   .board button { gap: 6px; padding: 2px 8px; font-size: 15px; }
   #pause h2.hanging { font-size: 34px; }
-  #display { border-width: 8px; }
-  #display header { height: 46px; padding: 0 12px; font-size: 18px; }
-  #display header [lang="ja"] { font-size: 16px; }
-  #display .badge { width: 54px; height: 60px; }
-  #display .badge b { font-size: 23px; }
-  #loading-title { padding: 30px 12px 0; font-size: 36px; }
-  #loading-ja { font-size: 17px; }
-  #track { margin: 28px 34px 0; }
-  #loading-ends { grid-template-columns: 1fr 1fr; gap: 2px 16px; padding: 20px 12px 14px; font-size: 15px; line-height: 1.25; }
-  #loading-note { grid-area: 2 / 1 / 3 / 3; }
-  #loading-about { font-size: 17px; }
 }
 /* The sign of the stop takes the place of the compass at first. */
 @media (max-width: 1180px) {
@@ -643,7 +657,7 @@ a.button { display: grid; place-items: center; color: inherit; text-decoration: 
   #notice { left: 16px; top: 190px; max-width: none; }
   #corner p { padding-inline: 11px; font-size: 15px; }
   /* The sources of the map and the city take two lines here. */
-  #title, #pause { padding-bottom: 50px; }
+  :root { --below: calc(50px + var(--cut-bottom)); }
   .window form { --room: 16px; }
   .window { --top: 60px; }
   .window:has(.tabs) { --top: 105px; }
@@ -688,7 +702,7 @@ a.button { display: grid; place-items: center; color: inherit; text-decoration: 
   #settings [data-page="picture"] .rows label { grid-template-columns: 132px 1fr 66px; }
 }
 @media (max-height: 640px) {
-  #title, #pause { padding-block: 22px 26px; }
+  :root { --above: calc(22px + var(--cut-top)); --below: calc(26px + var(--cut-bottom)); }
   .hanging { padding: 12px 20px 10px; }
   #title h1 { font-size: 40px; }
   #title header p { margin-top: 4px; font-size: 16px; }
@@ -699,31 +713,36 @@ a.button { display: grid; place-items: center; color: inherit; text-decoration: 
   .board-main { padding: 12px 14px 10px; }
   .board-name { font-size: 30px; }
   #pause h2.hanging { font-size: 30px; }
-  #loading { gap: 16px; }
-  #loading-title { padding-top: 22px; font-size: 40px; }
-  #track { margin-top: 22px; }
 }
 /* A small phone: the name of the game goes on one line, for the sources below. */
 @media (max-width: 720px) and (max-height: 640px) {
-  #title, #pause { padding-bottom: 50px; }
+  :root { --below: calc(50px + var(--cut-bottom)); }
   #title h1 { font-size: 30px; }
 }
 /* A phone held sideways. */
 @media (max-height: 500px) and (min-width: 600px) {
   #platform { grid-template-columns: 1fr 1.1fr; align-items: end; width: 100%; }
   #title-note { grid-column: 1 / 3; min-height: 0; }
-  #platform .signs, #pause .signs { grid-template-columns: 1fr 1fr; grid-auto-flow: row; }
-  #platform .signs .first, #pause .signs .first { grid-column: 1 / 3; }
   #pause[open] { grid-template: "name name" 1fr "board below" auto / 1fr 1.1fr; align-items: end; }
-  #pause h2.hanging { align-self: start; }
-  #loading-about { display: none; }
+  #pause h2.hanging { grid-column: 1 / 3; align-self: start; }
+  #arrival #place-about { display: none; }
+  #arrival .board { border-radius: 4px; }
+}
+/* The same with the bars of a browser above it. */
+@media (max-height: 360px) {
+  #station-clock, #arrival .board button { display: none !important; }
+  #platform { grid-row: 1 / 3; }
+  #loading { row-gap: 12px; }
 }
 /* Between the stick and the buttons. */
 @media (pointer: coarse) and (max-height: 500px) {
   #messages { inset-inline: 172px; bottom: 60px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #backdrop, #train, .card canvas, #photo-list button { transition: none; }
-  .pressed canvas, #slip.fresh, #passing { animation: none; }
+  #backdrop, .card canvas, #photo-list button { transition: none; }
+  .pressed canvas, #slip.fresh { animation: none; }
+  /* It still has to show that something goes on. */
+  #logo { animation: dim 1.2s ease-in-out infinite alternate; }
+  @keyframes dim { to { opacity: 0.4; } }
   @keyframes linger { 0%, 92% { visibility: visible; opacity: 1; } 100% { visibility: hidden; opacity: 0; } }
 }

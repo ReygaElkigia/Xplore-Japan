@@ -17,6 +17,9 @@ const AHEAD = 10;
  * On its way, each model also passes by the worker that measures walls.
  */
 export function prepareUnpacking(): void {
+  // All browsers that can run the game can do that. Trying it out takes a second at the start, and everything waits for it.
+  TaskProcessor._canTransferArrayBuffer = true;
+
   let workers: InstanceType<typeof TaskProcessor>[] | undefined;
   DracoLoader._getDecoderTaskProcessor = () => {
     workers ??= start();
