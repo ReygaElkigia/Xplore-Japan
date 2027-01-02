@@ -17,7 +17,7 @@ const KEPT = 420;
 const TAU = Math.PI * 2;
 
 /** Where a spot lies on a square map of the world that is 1 wide. */
-function toMap(lon: number, lat: number): [x: number, y: number] {
+export function toMap(lon: number, lat: number): [x: number, y: number] {
   const s = Math.sin((lat * Math.PI) / 180);
   return [(lon + 180) / 360, 0.5 - Math.log((1 + s) / (1 - s)) / (2 * TAU)];
 }

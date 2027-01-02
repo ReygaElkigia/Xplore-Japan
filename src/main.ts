@@ -5,7 +5,9 @@ import { Compass } from "./compass";
 import { FullScreen } from "./full-screen";
 import { Hands } from "./hands";
 import { setIcon } from "./icons";
+import { pressWithAnyFinger } from "./input";
 import { TravelMap } from "./map";
+import { Minimap } from "./minimap";
 import { type Place, PLACES } from "./places";
 import { Progress } from "./progress";
 import { detectDevice, SettingsMenu } from "./settings";
@@ -55,6 +57,7 @@ function nameOf(to: Destination): string {
 async function start(): Promise<void> {
   const settings = new SettingsMenu(detectDevice());
   const map = new TravelMap();
+  const minimap = new Minimap();
   const pauseMenu = $<HTMLDialogElement>("pause");
   const { body } = document;
   const mode = () => body.dataset.mode as "opening" | "title" | "travel" | "walk";
@@ -114,6 +117,7 @@ async function start(): Promise<void> {
     coming = next = to;
     delete body.dataset.live;
     announce();
+    minimap.show(to);
     $("title-note").textContent = "";
     // At first, some of the way is already done: the code is there.
     const from = mode() === "opening" ? 0.12 : 0;
@@ -328,6 +332,7 @@ async function start(): Promise<void> {
   };
   map.onTravel = travel;
   $("open-bag").onclick = () => hands?.openBag();
+  pressWithAnyFinger($("hud"));
   each(".open-map", openMap);
   each(".open-settings", () => settings.open());
   each(".open-controls", () => $<HTMLDialogElement>("controls").showModal());
@@ -376,7 +381,7 @@ async function start(): Promise<void> {
   const world = stage;
   map.hasBuildings = (lon, lat) => world.city.hasBuildings(lon, lat);
   hands = new Hands(world, { hold, goOn, hint, travel: (place) => travel({ ...place, place }), where: () => nameOf(here()) });
-  if (import.meta.env.DEV) Object.assign((window as unknown as { xplore: object }).xplore, { go: travel, hands });
+  if (import.meta.env.DEV) Object.assign((window as unknown as { xplore: object }).xplore, { go: travel, hands, minimap });
   world.input.enabled = false;
   world.input.onCapture = (held) => {
     if (held) hint("");
@@ -389,6 +394,7 @@ async function start(): Promise<void> {
     if (mode() !== "walk") return;
     hands?.update();
     compass.show(world.walker.heading, hands?.goal);
+    minimap.show(world.walker);
   };
   tell();
 

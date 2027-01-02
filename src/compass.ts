@@ -3,10 +3,10 @@ import { hypot } from "./shapes";
 const part = (id: string) => document.getElementById(id)!;
 /** Pixels for each degree, see #compass in style.css. */
 const WIDE = 2;
-const NAMES = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+export const NAMES = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 /** Degrees that one sees to each side. */
 const SIDE = 74;
-const wrap = (a: number) => a - 360 * Math.round(a / 360);
+export const wrap = (a: number) => a - 360 * Math.round(a / 360);
 
 /** The strip at the top of the screen: which way one looks, and where the stamp of this place is. */
 export class Compass {

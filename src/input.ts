@@ -50,6 +50,21 @@ class Steady {
   }
 }
 
+/**
+ * Browsers only take a tap for a click while no other finger is down. So with one thumb on the stick, the
+ * buttons did nothing for the other one. Here, a button is pressed when any finger is lifted from it.
+ */
+export function pressWithAnyFinger(area: HTMLElement): void {
+  area.addEventListener("touchend", (e) => {
+    const button = (e.target as Element).closest("button");
+    if (!button) return;
+    // The browser would click as well, where it does take it for one.
+    if (e.cancelable) e.preventDefault();
+    const { clientX, clientY } = e.changedTouches[0];
+    if (button.contains(document.elementFromPoint(clientX, clientY))) button.click();
+  });
+}
+
 /** Collects keyboard, mouse and touch input for walking. */
 export class WalkInput {
   enabled = false;
@@ -207,9 +222,10 @@ export class WalkInput {
         if (!e.buttons) return void (drag = null);
         const dx = e.clientX - drag.x;
         const dy = e.clientY - drag.y;
-        // Dragging grabs the scene, as in Street View: it follows the pointer.
-        this.lookX -= dx * DRAG;
-        this.lookY -= dy * DRAG;
+        // A finger turns the head the way it goes. A mouse grabs the scene, as in Street View: that follows the pointer.
+        const way = e.pointerType === "mouse" ? -DRAG : DRAG;
+        this.lookX += dx * way;
+        this.lookY += dy * way;
         drag = { ...drag, x: e.clientX, y: e.clientY, moved: drag.moved + Math.abs(dx) + Math.abs(dy) };
       }
     });
@@ -253,7 +269,7 @@ export class WalkInput {
       follow(e);
     });
     area.addEventListener("pointermove", (e) => e.pointerId === id && follow(e));
-    for (const type of ["pointerup", "pointercancel"] as const)
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const)
       area.addEventListener(type, (e) => {
         if (e.pointerId !== id) return;
         id = null;

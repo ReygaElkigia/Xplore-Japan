@@ -1,6 +1,6 @@
 # Xplore Japan
 
-Walk through a 3D copy of Japan in the browser, seen through your own eyes. Press Start walking to begin where you were last, pick another stop with the arrows on the station sign, or open the map to travel to any spot in the country.
+Walk through a 3D copy of Japan in the browser, seen through your own eyes. Press Start walking to begin where you were last, pick another stop with the arrows on the station sign, or open the map to travel to any spot in the country. A small map in the corner shows the streets around you while you walk.
 
 The buildings come from [Project PLATEAU](https://www.mlit.go.jp/plateau/), the Japanese government's open 3D city data. The streets come from the national map, and the trees in parks and gardens from aerial photos. Everything is streamed live around the player, so nothing has to be downloaded first and no API key is needed.
 
@@ -30,7 +30,7 @@ npm run dev
 | Walk | W A S D or arrow up/down | Left stick |
 | Run | Hold Shift | Push the stick to the edge |
 | Jump | Space | |
-| Look | Move the mouse, or Q and E to turn | Drag |
+| Look | Move the mouse, or Q and E to turn | Swipe |
 | Backpack | B, or 1 to 4 for the umbrella, camera, torch and phone | Backpack button |
 | Use what you hold, or put it away | Click, or X | Buttons at the lower right |
 | Zoom with the camera | Mouse wheel | Two fingers |
