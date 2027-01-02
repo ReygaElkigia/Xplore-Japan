@@ -2,7 +2,8 @@ import { CustomShader, LightingModel, VaryingType } from "cesium";
 import { WALKED } from "./ground-light";
 import { release } from "./pen";
 import { NEARER, sheet } from "./shaders";
-import { GOTHIC } from "./signs";
+import { hypot } from "./shapes";
+import { GOTHIC } from "./typefaces";
 
 /**
  * Streets up close: tar with patches and cracks, worn markings, gutters with grates, kerb stones,
@@ -663,7 +664,7 @@ function paintSheet(): string {
   );
   cover(3, () =>
     lid(() => {
-      for (let i = -9; i <= 9; i++) for (let j = -9; j <= 9; j++) if (Math.hypot(i, j) * 22 < 198) disc(high, 7.5, i * 22, j * 22);
+      for (let i = -9; i <= 9; i++) for (let j = -9; j <= 9; j++) if (hypot(i, j) * 22 < 198) disc(high, 7.5, i * 22, j * 22);
     }, "電気"),
   );
   const plate = (frame: number) => {

@@ -1,8 +1,9 @@
-import { ALL_NIGHT, BAY, DICE, GROUND, HAS_SHOPS, inSteps, OLD, SHOP_FORM, SHOP_OF, STEP, STRIP, Throw, USE } from "./bays";
+import { ALL_NIGHT, BAY, BEFORE, CORNER, DEEPER, DICE, GROUND, HAS_SHOPS, inSteps, OLD, OLD_FORM, ROOM, SHOP_FORM, SHOP_OF, STEP, STRIP, Throw, USE } from "./bays";
+import { BARS, CANOPY } from "./canopy-look";
 import { FRONT_PIECES } from "./fronts";
 import { TEMPLE } from "./map-data";
 import { SHEET } from "./street-sheet";
-import { EAST } from "./wall-fit";
+import { AWAY, EAST } from "./wall-fit";
 
 /** For each of the wide signs in signs.ts: the room behind it. */
 const INSIDE = [3, 3, 4, 1, 3, 11, 4, 3, 3, 3, 7, 11, 5, 1, 0, 2, 6, 6, 9, 7, 3, 3, 2, 10, 8, 8, 8, 8, 8, 8, 8, 8];
@@ -49,6 +50,8 @@ float box(vec2 p, vec2 low, vec2 high, vec2 soft) {
 // 1 where a pattern of this size shows, 0 where it would only flicker. foot is the size of a pixel.
 float shows(float size, float foot) { return 1.0 - smoothstep(0.22, 0.75, foot / size); }
 vec3 linear(vec3 seen) { return pow(seen, vec3(2.2)); }
+${BARS}
+${CANOPY}
 
 vec3 palette(float pick) {
   if (u_timber_to > 0.0) return pick < 0.40 ? vec3(0.64, 0.56, 0.42) : pick < 0.62 ? vec3(0.50, 0.40, 0.27) : pick < 0.82 ? vec3(0.70, 0.68, 0.62) : vec3(0.58, 0.44, 0.30);
@@ -175,6 +178,8 @@ vec3 turret(vec3 p, vec2 s, vec3 up, vec3 n, float under, float tall, float id, 
   // In the shade of the eaves.
   return c * mix(0.62, 1.0, smoothstep(-0.2, 0.9, under));
 }
+// Metres east and north, packed into one number.
+vec2 beyond(int away) { return vec2(away & 255, away >> 8) * ${real(AWAY)} - ${real(128 * AWAY)}; }
 const int OFFICE = 0, BANDS = 1, GLASS = 2, STORE = 3, PUBLIC = 4, SHED = 5, FLATS = 6, HOUSE = 7, HOTEL = 8;
 
 // Rooms by the signs over them, see interiors.ts for both the numbers and the pictures, and the fronts that go with them.
@@ -299,6 +304,19 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
   vec4 fit = fsInput.attributes.fit_a, lies = fsInput.attributes.fit_b * ${STEP};
   ivec3 ends = ivec3(fit.yzw + 0.5), marks = ends >> 15;
   ends &= 32767;
+  // The shops that go on around its corners, how far it is beyond those, and whether it goes on above its top.
+  vec4 joined = fsInput.attributes.fit_c;
+  float second = floor(joined.y * 0.5 + 0.2);
+  // The feet of walls were moved down, see DEEPER in bays.ts.
+  float deeper = (joined.y - 2.0 * second) * ${DEEPER}.0;
+  lies.y += deeper;
+  ivec4 turns = ivec4(vec4(joined.x, second, joined.zw) + 0.5);
+  bool slants = turns.x > 32767;
+  turns.x &= 32767;
+  // What is no wall at all may be a part of an open roof.
+  vec2 laid = fwidth(lies.xy);
+  if (ends.x == 0 && turns.x > 0) return canopy(turns.x, lies.xy, lies.z, laid, p, id, gloss);
+  lies.x += deeper;
   bool fitted = ends.x > 0 && !temple;
   bool eastern = fit.x > ${EAST - 1500}.0;
   vec3 gone = vec3(eastern ? fit.x - ${EAST}.0 : fit.x, dFdx(fit.x), dFdy(fit.x)) * ${STEP};
@@ -309,6 +327,7 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
       gone = vec3(long_, 0.0, 0.0) - gone;
       ends.yz = ends.x - ends.zy;
       marks.yz = marks.zy;
+      turns = turns.yxwz;
     }
     s.x = gone.x;
     dx.x = gone.y;
@@ -352,19 +371,32 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
   vec2 stretch = vec2(reach) * ${STEP};
   if (!fitted) stretch = (floor(s.x / ${BAY.plain}) + vec2(0.0, 1.0)) * ${BAY.plain};
   float wide = max((stretch.y - stretch.x) / float(bays), 0.05), part = clamp(floor((s.x - stretch.x) / wide), 0.0, float(bays - 1)), left = stretch.x + part * wide;
-  // The house and the wall in whole numbers, for the dice.
-  uint house = uint(id + 0.5), place = (uint(ends.x + 25) / 50u * 2u + (eastern ? 1u : 0u)) * 256u;
-  // Height over the street: at the front of the building, which all its floors go by, and right here. Each shop
-  // keeps one level, so on a hill they step down like real ones.
+  // The house, the wall and the bay in whole numbers, for the dice. A shop at a corner goes on around it.
+  int corner = before || after || !(shop || old) ? 0 : part < 0.5 && turns.x > 0 ? turns.x : part > float(bays) - 1.5 ? turns.y : 0;
+  uint house = uint(id + 0.5), place = (uint(ends.x + 25) / 50u * 2u + (eastern ? 1u : 0u)) * 256u, bay = corner > 0 ? ${CORNER}u + uint(corner) : place + uint(part);
+  // Height over the street: at the front of the building, which all its floors go by, at this bay, and right here. Each
+  // bay keeps one level, so on a hill the shops step down like real ones.
   vec2 spot_ = spotOf(fsInput.attributes.positionEC);
-  float over = h - groundAt(spot_ + (fitted ? lies.zw : vec2(0.0))), street = over;
+  float over = h - groundAt(spot_ + (fitted ? lies.zw : vec2(0.0))), street = over, here = over, falls = 0.0;
   if (h > -30.0 && h < 45.0) {
-    vec3 e = across * (left + 0.5 * wide - s.x) + n * 1.5;
-    street = h - groundAt(spotOf(fsInput.attributes.positionEC + (temple ? e : mat3(czm_modelView) * e)));
+    mat3 toEye_ = temple ? mat3(1.0) : mat3(czm_modelView);
+    vec3 way = toEye_ * across, off = toEye_ * n;
+    vec2 along_ = vec2(dot(way, czm_xEast), dot(way, czm_xNorth)) * wide, aside = along_ * ${real(BEFORE.aside)};
+    vec2 start = spotOf(fsInput.attributes.positionEC + way * (left - s.x)), middle = start + 0.5 * along_ + vec2(dot(off, czm_xEast), dot(off, czm_xNorth)) * ${real(BEFORE.out)};
+    vec3 levels = vec3(groundAt(middle - aside), groundAt(middle), groundAt(middle + aside));
+    float level = max(levels.x, max(levels.y, levels.z)), x = (s.x - left - 0.5 * wide) / (${real(BEFORE.aside)} * wide);
+    // At a corner, the shop has the same floor on both walls.
+    vec2 around = along_ * (${real(BEFORE.out)} / wide);
+    if (corner > 0 && part < 0.5 && turns.x > 0) level = max(level, max(groundAt(start - around), groundAt(start + beyond(turns.z))));
+    if (corner > 0 && part > float(bays) - 1.5 && turns.y > 0) level = max(level, max(groundAt(start + along_ + around), groundAt(start + along_ + beyond(turns.w))));
+    falls = level - min(levels.x, min(levels.y, levels.z));
+    street = h - level;
+    here = h - mix(levels.y, x < 0.0 ? levels.x : levels.z, abs(x));
   }
-  // How far up this wall goes, and the building.
+  // How far up this wall goes, and the building. There may be no room for a door.
   float top = fitted ? street + lies.y : 1e4, tall = fitted ? over + lies.x : 1e4;
-  overStreet = street;
+  bool room_ = falls < ${real(ROOM.falls)} && top > ${real(ROOM.high)};
+  overStreet = here;
   // The way the eye looks, along the wall and into it, for things that lie deeper than the wall.
   vec3 eye = normalize(temple ? fsInput.attributes.positionEC : transpose(mat3(czm_modelView)) * fsInput.attributes.positionEC);
   vec3 into = vec3(dot(eye, across), dot(eye, up), max(-dot(eye, n), 0.12));
@@ -380,7 +412,7 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
   float byDay = 0.12, lanterns = 0.0, papered = 0.0, cloth = 0.0;
   // Colour and cladding of the wall, and how light its timber is.
   vec3 own = base;
-  float which = float(place) * 0.0012, clad = hash(id + 61.0), seed = part * 1.9 + id + which, timber = 1.0;
+  float which = float(place) * 0.0012, clad = hash(id + 61.0), seed = corner > 0 ? id + float(corner) * 1.7 : part * 1.9 + id + which, timber = 1.0;
   // Glass towers have a coat on their panes that throws back more light.
   float coated = 1.0;
   if (told.use == TURRET) {
@@ -397,11 +429,11 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
   else is = use < 4 ? HOUSE : use < 6 ? FLATS : use == 8 ? HOTEL : use == 9 ? (style < 0.6 ? PUBLIC : BANDS) : use == 10 ? SHED : use == 7 && told.large ? STORE : style < 0.48 ? OFFICE : style < 0.80 ? BANDS : GLASS;
   if (is == STORE) own = base = mix(base, vec3(0.62, 0.60, 0.56), 0.55);
   if (is == SHED) own = base = mix(base, vec3(0.50, 0.53, 0.54), 0.50);
-  float pick = floor(dice(house, place + uint(part), ${Throw.Shop}) * 25.0), opened = step(${ALL_NIGHT.map((sign) => `pick == ${sign}.0`).join(" || ")} ? 0.0 : dice(house, place + uint(part), ${Throw.Open}), czm_xShops);
+  float pick = floor(dice(house, bay, ${Throw.Shop}) * 25.0), opened = step(${ALL_NIGHT.map((sign) => `pick == ${sign}.0`).join(" || ")} ? 0.0 : dice(house, bay, ${Throw.Open}), czm_xShops);
   if (pick > 23.5) pick = 31.0;
   bool eaves = old && !temple && street >= u_timber_to - 0.30 && street < u_timber_to;
   // How high the front of a shop is, and the sign over it. Below a low roof there is less room for both.
-  bool board = shop && top > 3.35;
+  bool board = shop && room_ && top > 3.35;
   float squeezed = board ? min(1.0, (top - 0.06) / 3.95) : min(1.0, (top - 0.06) / 2.90), lintel = 2.90 * squeezed, shopTo = board ? 3.95 * squeezed : lintel;
   // Tall signs hang one over the other in a strip of their own, at the left end of some walls.
   bool upright = false;
@@ -420,20 +452,20 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
     own = vec3(0.13, 0.145, 0.165);
   } else if (old && street < u_timber_to) {
     // Old towns are timber up to the second floor, which is often a low one. What stands above is newer.
-    float kind = dice(house, place + uint(part), ${Throw.Old}), lower = min(3.55, top - 0.04), rest = min(top - 0.04, u_timber_to - 0.30) - 3.55;
+    float kind = dice(house, bay, ${Throw.Old}), lower = min(3.55, top - 0.04), rest = min(top - 0.04, u_timber_to - 0.30) - 3.55;
     float each = rest / max(1.0, ceil(rest / 3.2)), storey = max(-1.0, floor((street - 3.55) / max(each, 0.1)));
     clad = 0.70;
     timber = 0.75 + 0.6 * hash(id + 3.0);
     home = 1.0;
     papered = 1.0 + step(0.35, hash(seed + 5.0));
     on = smoothstep(0.0, 0.03, czm_xHomes + 0.12 - hash(seed * 5.9 + storey));
-    form = vec3(3.64, 0.80, 1.15);
+    form = vec3(${OLD_FORM.map(real).join()});
     if (street < 3.55) {
       size.y = lower;
       front = u_shops > 0.0 && kind < ${OLD.tavern} ? CURTAIN_DOOR : kind < ${OLD.lattice} ? CURTAIN_DOOR + 1 : kind < ${OLD.lattice} + ${OLD.shop} * u_shops ? OLD_SHOP : CURTAIN_DOOR + 3;
       lanterns = 0.55;
       if (front == OLD_SHOP) { inside = 8; papered = 0.0; byDay = 0.42; on = 1.0; }
-      if (lower < 2.5) front = -1;
+      if (lower < 2.5 || !room_) front = -1;
     } else if (each > 0.85) {
       size.y = each;
       m.y = street - 3.55 - storey * each;
@@ -447,13 +479,13 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
     size = vec2(wide - 0.18, lintel);
     m.x -= 0.09;
     form = vec3(${SHOP_FORM.map(real).join()});
-    if (street < lintel) front = opened > 0.5 ? SHOP_AUTO + frontOf(int(pick)) : SHUTTER_GREY + int(hash(seed + 33.0) * 1.99);
+    if (street < lintel && room_) front = opened > 0.5 ? SHOP_AUTO + frontOf(int(pick)) : SHUTTER_GREY + int(hash(seed + 33.0) * 1.99);
     inside = insideOf(int(pick));
     on = opened;
     byDay = 0.60;
     lanterns = front >= SHOP_AUTO + 2 ? 0.50 : 0.12;
   } else {
-    float kind = dice(house, place + uint(part), ${Throw.Ground});
+    float kind = dice(house, bay, ${Throw.Ground});
     bool ground = !shop && !old && street < 3.05;
     // From the ceiling of the ground floor to the edge of the roof, all floors are as high as each other.
     float first = shops ? 3.95 : old ? u_timber_to : 3.05;
@@ -477,7 +509,7 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
     if (!ground) m = (cell - at) * size;
     // No window is cut off by the roof, or by what is below it.
     float starts = street - m.y;
-    bool bare = covered || size.x < 1.7 || (ground ? top < 2.9 : starts + each > top - 0.08 || starts < (shop ? shopTo : old ? u_timber_to : 3.05) - 0.15);
+    bool bare = covered || size.x < 1.7 || (ground ? top < 2.9 || !room_ : starts + each > top - 0.08 || starts < (shop ? shopTo : old ? u_timber_to : 3.05) - 0.15);
     float one = hash(at.x * 7.1 + at.y * 13.7 + id + which), type = hash(id + 71.0);
     bool dry = czm_xWet + czm_xSnow < 0.1;
     seed = one * 40.0 + id;
@@ -500,6 +532,8 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
       byDay = 0.42;
       cloth = 0.0;
       own *= 0.86;
+    } else if (ground && kind < ${GROUND.posters}) {
+      cloth = 0.0;
     } else if (is == OFFICE) {
       int i = int(type * 3.99);
       front = OFFICE_WIDE + i;
@@ -553,6 +587,12 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
       // Restaurants, schools and salons on the floors over the shops.
       if (home < 0.5 && at.y < 3.0 && fract(mine * 13.0) < 0.5 * u_shops) inside = mine < 0.4 ? 3 : mine < 0.6 ? 5 : mine < 0.8 ? 10 : 2;
     }
+  }
+  // On the lower side of a hill, a base of concrete or stone reaches down from the floor to the street.
+  if (fitted && !temple && street < 0.0) {
+    front = -1;
+    own = old ? vec3(0.30, 0.285, 0.26) : vec3(0.36, 0.355, 0.34);
+    clad = old ? 0.45 : 0.55;
   }
   // Where there is less room, the sides of a piece are left out. Where there is more, bare wall is next to it.
   float shown = 1.0;
@@ -654,7 +694,7 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
   color *= mix(vec3(1.0), vec3(0.80, 0.75, 0.66), (0.25 + 0.6 * age) * smoothstep(0.42, 0.78, noise(vec3(s * vec2(0.16, 0.11), id + 9.0))) * plain);
 
   // A cap of metal keeps the rain out of the edge of a flat roof.
-  if (fitted && !old && is != HOUSE) {
+  if (fitted && !old && !slants && is != HOUSE) {
     color = mix(color, vec3(0.30, 0.31, 0.32), box(lies.yy, vec2(0.0), vec2(0.14), px.yy) * shows(0.14, foot));
     color *= 1.0 - 0.30 * smoothstep(0.46, 0.14, lies.y) * step(0.14, lies.y) * shows(0.3, foot);
   }
@@ -668,7 +708,9 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
     // A short board is also lower, so that its letters keep their shape. A long one has bare ends.
     float spans = board ? wide - 0.3 : 1.3, art = min(spans, 4.9), tall_ = board ? 0.82 * squeezed * min(1.0, spans / 3.2) : 5.0;
     vec2 low = board ? vec2(0.15, 3.42 * squeezed - 0.5 * tall_) : vec2(0.10, 4.5), high = low + vec2(spans, tall_);
-    float frame = box(w, low - 0.03, high + 0.03, px), face = box(w, low, high, px);
+    // At a corner of the house, its frame goes on around that.
+    vec2 rim = board ? vec2(part < 0.5 && turns.x > 0 ? 1.0 : 0.03, part > float(bays) - 1.5 && turns.y > 0 ? 1.0 : 0.03) : vec2(0.03);
+    float frame = box(w, low - vec2(rim.x, 0.03), high + vec2(rim.y, 0.03), px), face = box(w, low, high, px);
     // Where it is on the sheet, see signs.ts.
     float at = board ? pick : floor(fract(number * 13.7 + nth * 0.37) * 23.99), columns = board ? 4.0 : 16.0;
     vec2 cell = board ? vec2(0.25, ${part(128)}) : vec2(0.0625, ${part(512)});
@@ -678,7 +720,7 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
     vec3 letters = linear(textureGrad(czm_xSigns, sheet, dx * scale, dy * scale).rgb);
     color = mix(mix(color, vec3(0.09), frame), letters * 1.05, face);
     // Tubes behind the face make it a little uneven.
-    shine_ = mix(shine_ * (1.0 - frame), letters * 0.84 * (0.86 + 0.18 * cos((spot.y - 0.5) * 3.0)), face * (board ? max(opened, step(0.6, dice(house, place + uint(part), ${Throw.Late}))) : 1.0));
+    shine_ = mix(shine_ * (1.0 - frame), letters * 0.84 * (0.86 + 0.18 * cos((spot.y - 0.5) * 3.0)), face * (board ? max(opened, step(0.6, dice(house, bay, ${Throw.Late}))) : 1.0));
     gloss = mix(gloss, 0.25, frame);
     relief *= 1.0 - frame;
   }
@@ -688,6 +730,6 @@ vec3 facade(FragmentInput fsInput, vec3 up, vec3 n, float h, inout float gloss) 
 
   if (eaves) return own * (0.8 + 0.4 * noise(p * 2.0));
   // Dirt splashes up where the wall meets the street.
-  return color * mix(vec3(0.58, 0.55, 0.49), vec3(1.0), smoothstep(-0.05, 0.16 + 0.5 * run.x * run.y + 0.12 * age, street));
+  return color * mix(vec3(0.58, 0.55, 0.49), vec3(1.0), smoothstep(-0.05, 0.16 + 0.5 * run.x * run.y + 0.12 * age, here));
 }
 `;

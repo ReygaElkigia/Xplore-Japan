@@ -1,4 +1,5 @@
-import { FRAMES, paintBillboards, POSTERS, type Program, program, SPECIAL } from "./billboards";
+import { LARGE, type Picture, shapeOf } from "./art";
+import { FRAMES, type Program, program, SPECIAL } from "./billboards";
 import type { Site } from "./landmarks";
 import { Mesh, type P2, type P3, type Region, Stuff } from "./mesh";
 import { paint, roof, SIDES, spread } from "./temple";
@@ -12,6 +13,7 @@ const SHELL = paint(Stuff.Lacquer, 206, 44, 26);
 const PALE = paint(Stuff.Lacquer, 246, 224, 196);
 const WHITE = paint(Stuff.Plain, 240, 238, 232);
 const LIT = paint(Stuff.LitSheet, 255, 255, 255);
+const PRINT = paint(Stuff.Art, 255, 255, 255);
 const BRONZE = paint(Stuff.Lacquer, 92, 82, 60);
 const GRANITE = paint(Stuff.Stone, 176, 174, 170);
 
@@ -27,17 +29,20 @@ function screen(name: Program, z: number, w: number, h = w / 2): () => Mesh {
 }
 
 /** Lit pictures side by side in one frame. */
-function board(pictures: Region[], z: number, w: number, h: number): () => Mesh {
+function board(pictures: Region[], z: number, w: number, h: number, color = LIT): () => Mesh {
   return () => {
     const m = new Mesh();
     const all = pictures.length * w;
     m.box(DARK, -all / 2 - 0.2, -0.4, z - 0.2, all / 2 + 0.2, 0.6, z + h + 0.2, true);
-    pictures.forEach((picture, i) => m.wall(LIT, [-all / 2 + i * w + 0.06, -0.43], [-all / 2 + (i + 1) * w - 0.06, -0.43], z, z + h, picture));
+    pictures.forEach((picture, i) => m.wall(color, [-all / 2 + i * w + 0.06, -0.43], [-all / 2 + (i + 1) * w - 0.06, -0.43], z, z + h, picture, color === PRINT ? 1 : 0));
     // Lamps on arms above.
     for (let x = -all / 2 + 1; x < all / 2; x += 2.4) m.bar(STEEL, [x, -0.3, z + h + 0.25], [x, -1.3, z + h + 0.55], 0.07);
     return m;
   };
 }
+
+/** The same with posters from art.ts, each so many metres wide. */
+const photos = (pictures: Picture[], z: number, w: number) => board(pictures.map(({ region }) => region), z, w, w * shapeOf(pictures[0]), PRINT);
 
 /** A round body from rings along a line, for animals. */
 function blob(m: Mesh, color: ReturnType<typeof paint>, x: number, y: number, z: number, w: number, h: number, sides = 14): void {
@@ -285,23 +290,22 @@ function clockTurret(): Mesh {
   return m;
 }
 
-const P = POSTERS;
 /** Everything stands flat on a wall of a building that is really there. */
 export const ATTRACTIONS: Site[] = [
   {
     lat: 35.6595,
     lon: 139.70055,
-    sheet: paintBillboards,
+    sheet: "screens",
     buildings: [
       { east: -11.6, north: 29.1, turn: 7, make: screen("shibuya", 13, 15) },
       { east: 25.4, north: 14.6, turn: -44, make: screen("fashion", 9, 7.4) },
-      { east: 25.4, north: 14.6, turn: -44, make: board([P[4]], 14.6, 6.6, 13.2) },
+      { east: 25.4, north: 14.6, turn: -44, make: photos([LARGE.coffee], 14.6, 7.6) },
       { east: 23.6, north: 31, turn: -102, make: screen("night", 12, 13) },
-      { east: 27.6, north: 51, turn: -102, make: board([P[5], P[0]], 9, 6, 12) },
+      { east: 27.6, north: 51, turn: -102, make: photos([LARGE.jellyfish, LARGE.ramen], 9, 6.8) },
       { east: -44.7, north: -31, turn: 79, make: screen("akihabara", 15, 14) },
       { east: -47.4, north: -15.6, turn: 130, make: screen("fashion", 10, 9) },
-      { east: -47.4, north: -15.6, turn: 130, make: board([P[1]], 16, 8, 16) },
-      { east: -40, north: 27, turn: 85, make: board([P[7]], 9, 6, 12) },
+      { east: -47.4, north: -15.6, turn: 130, make: photos([LARGE.fuji], 16, 9.4) },
+      { east: -40, north: 27, turn: 85, make: photos([LARGE.actor], 9, 7.2) },
       { east: -14, north: -67.7, turn: 187, make: board([SPECIAL.welcome], 11, 14, 3.5) },
       { east: 12, north: -27, turn: 160, make: dog },
     ],
@@ -309,7 +313,7 @@ export const ATTRACTIONS: Site[] = [
   {
     lat: 34.66865,
     lon: 135.5023,
-    sheet: paintBillboards,
+    sheet: "screens",
     buildings: [
       { east: 3.5, north: 13.8, make: crab },
       { east: -18, north: 14, make: octopus },
@@ -322,21 +326,21 @@ export const ATTRACTIONS: Site[] = [
     // The bridge over the canal, with the walls of light along the water.
     lat: 34.66908,
     lon: 135.50128,
-    sheet: paintBillboards,
+    sheet: "screens",
     buildings: [
       { east: -24, north: -16.6, turn: 182, make: screen("osaka", 9, 12) },
-      { east: -11.6, north: -16.3, turn: 182, make: board([SPECIAL.sunset], 10, 13, 6.5) },
+      { east: -11.6, north: -16.3, turn: 182, make: board([SPECIAL.osaka], 10, 13, 6.5) },
       { east: 20, north: -19.4, turn: 181, make: board([SPECIAL.dotonbori], 9, 18, 9) },
-      { east: 36, north: -17.7, turn: 180, make: board([P[3], P[6]], 8, 5, 10) },
-      { east: 13.2, north: 22, turn: -90, make: board([P[6], P[7]], 9, 5, 10) },
+      { east: 36, north: -17.7, turn: 180, make: photos([LARGE.takoyaki, LARGE.fireworks], 8, 6) },
+      { east: 13.2, north: 22, turn: -90, make: photos([LARGE.kimono, LARGE.gyudon], 9, 6) },
       { east: -15, north: 13.8, make: screen("night", 9, 13) },
-      { east: 24, north: 14.6, make: board([P[5], P[4], P[3]], 8, 6, 12) },
+      { east: 24, north: 14.6, make: photos([LARGE.sushi, LARGE.jellyfish, LARGE.ramen], 8, 6.4) },
     ],
   },
   {
     lat: 35.694,
     lon: 139.7012,
-    sheet: paintBillboards,
+    sheet: "screens",
     // Two streets of the quarter begin at a gate.
     buildings: [
       { east: -15.5, north: -14.6, turn: -16.4, make: streetGate(SPECIAL.kabukicho, 8.6, 5.4) },
@@ -346,37 +350,36 @@ export const ATTRACTIONS: Site[] = [
   {
     lat: 35.69385,
     lon: 139.70153,
-    sheet: paintBillboards,
+    sheet: "screens",
     buildings: [
       { east: 24.9, north: -3, turn: -107, make: screen("night", 11, 15) },
-      { east: 27.8, north: 6.6, turn: -107, make: board([P[5]], 6, 4, 8) },
+      { east: 27.8, north: 6.6, turn: -107, make: photos([LARGE.yakitori], 6, 4.8) },
     ],
   },
   {
     lat: 35.6997,
     lon: 139.7712,
-    sheet: paintBillboards,
+    sheet: "screens",
     buildings: [
       { east: -27, north: 15.1, turn: -5, make: screen("akihabara", 11, 16) },
-      { east: -9.3, north: 26, turn: 85, make: board([P[0], P[1], P[2]], 10, 6.5, 13) },
+      { east: -9.3, north: 26, turn: 85, make: photos([LARGE.ramen, LARGE.latte, LARGE.fireworks], 12, 6.5) },
       { east: -8.4, north: 36, turn: 85, make: screen("akihabara", 26, 10) },
-      { east: 36.4, north: 18, turn: -96, make: board([P[2], P[5], P[6]], 9, 5.6, 11.2) },
+      { east: 36.4, north: 18, turn: -96, make: photos([LARGE.gyudon, LARGE.jellyfish, LARGE.tensoba], 10, 5.6) },
       { east: 32.7, north: -28, turn: -95, make: screen("fashion", 10, 9) },
       { east: 36.4, north: 18, turn: -96, make: board([SPECIAL.electric], 22, 15, 3.75) },
     ],
   },
-  { lat: 35.003699, lon: 135.77793, flood: [0.8, 0.52, 0.3], sheet: paintBillboards, buildings: [{ id: "bldg_93acca46-75ff-48d5-aaa5-c140c78ea8af", east: 0, north: 0, turn: -90, make: shrineGate }] },
+  { lat: 35.003699, lon: 135.77793, flood: [0.8, 0.52, 0.3], buildings: [{ id: "bldg_93acca46-75ff-48d5-aaa5-c140c78ea8af", east: 0, north: 0, turn: -90, make: shrineGate }] },
   {
     // Wakamiya Avenue in Kamakura, with the second and third gate on the way to the shrine.
     lat: 35.3225,
     lon: 139.5535,
     axis: 26.94,
-    sheet: paintBillboards,
     buildings: [
       { east: 136.6, north: 143.3, make: torii(9.1, 10.4) },
       { east: -81.2, north: -291.6, make: torii(8, 9.2) },
       ...SIDES.map((s) => ({ east: -80 + s * 3.2 * 0.8915, north: -289 - s * 3.2 * 0.4531, make: () => guardian(s) })),
     ],
   },
-  { lat: 35.67166, lon: 139.76503, sheet: paintBillboards, buildings: [{ east: 1.9, north: -14.1, turn: 3, make: clockTurret }] },
+  { lat: 35.67166, lon: 139.76503, buildings: [{ east: 1.9, north: -14.1, turn: 3, make: clockTurret }] },
 ];

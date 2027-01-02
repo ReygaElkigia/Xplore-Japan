@@ -72,11 +72,17 @@ export const shared = {
   up: new Cartesian3(0, 0, 1),
   /** Metres that the camera is east, north and above the street where the player arrived. */
   player: new Cartesian3(),
-  /** Heights of the ground around, and the metres east and north where that picture starts. */
+  /** Heights of the ground around, the metres east and north where that picture starts, and 1 / those from one height to the next. */
   ground: undefined as Texture | undefined,
-  groundAt: new Cartesian3(),
-  /** Signs, plates and leaves; shops from the inside; fronts of buildings; drinks machines; and plain noise. See pictures.ts. */
+  groundAt: new Cartesian4(0, 0, 1, 1),
+  /** Where a roof is over the streets around, where that picture starts, 1 / its size and the height at which it begins; and 1 while the player is below one. See roofs.ts. */
+  roofs: undefined as Texture | undefined,
+  roofsAt: new Cartesian4(0, 0, 1, -1e4),
+  roofed: 0,
+  /** Signs, plates and leaves; what large screens show; posters; shops from the inside; fronts of buildings; drinks machines; and plain noise. See pictures.ts. */
   signs: undefined as Texture | undefined,
+  screens: undefined as Texture | undefined,
+  art: undefined as Texture | undefined,
   inside: undefined as Texture | undefined,
   fronts: undefined as Texture | undefined,
   counter: undefined as Texture | undefined,
@@ -145,8 +151,13 @@ const NAMES: Record<keyof Shared, Kind> = {
   up: "FLOAT_VEC3",
   player: "FLOAT_VEC3",
   ground: "SAMPLER_2D",
-  groundAt: "FLOAT_VEC3",
+  groundAt: "FLOAT_VEC4",
+  roofs: "SAMPLER_2D",
+  roofsAt: "FLOAT_VEC4",
+  roofed: "FLOAT",
   signs: "SAMPLER_2D",
+  screens: "SAMPLER_2D",
+  art: "SAMPLER_2D",
   inside: "SAMPLER_2D",
   fronts: "SAMPLER_2D",
   counter: "SAMPLER_2D",

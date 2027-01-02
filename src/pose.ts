@@ -1,4 +1,5 @@
 import type { P3 } from "./mesh";
+import { hypot } from "./shapes";
 import { cross, minus } from "./shell";
 
 /** A turn and a shift: three rows of four numbers. */
@@ -11,7 +12,7 @@ export const REST: Pose = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 export const clamp = (v: number, low = 0, high = 1) => Math.min(high, Math.max(low, v));
 export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 export const unit = ([x, y, z]: P3): P3 => {
-  const l = Math.hypot(x, y, z) || 1;
+  const l = hypot(x, y, z) || 1;
   return [x / l, y / l, z / l];
 };
 export const dot = (a: P3, b: P3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];

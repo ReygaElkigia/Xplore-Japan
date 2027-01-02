@@ -1,5 +1,5 @@
 import type { Category, Place } from "./places";
-import { GOTHIC } from "./signs";
+import { GOTHIC } from "./typefaces";
 
 /** Pixels along each side. */
 const SIZE = 420;

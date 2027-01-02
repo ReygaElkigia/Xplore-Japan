@@ -1,5 +1,5 @@
 import { lit, Pen, plant, type Point, randomFrom, release, tone } from "./pen";
-import { MINCHO } from "./signs";
+import { MINCHO } from "./typefaces";
 
 /**
  * Pieces of house fronts, painted once and laid side by side over the walls of the city by the

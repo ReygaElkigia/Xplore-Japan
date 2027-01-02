@@ -14,9 +14,11 @@ import {
   type Scene,
 } from "cesium";
 import type { Kind } from "./bays";
-import { PER_WALL, type Walls } from "./footprints";
+import { COVER, PER_WALL, type Walls } from "./footprints";
 import { metresPerDegree, ownData } from "./map-data";
+import type { P3 } from "./mesh";
 import { cityStyle, OWN_LIGHT, shaderFor } from "./shaders";
+import { hypot } from "./shapes";
 import type { Thing } from "./solid";
 import { kioskNames } from "./survey";
 import { AHEAD, REPLACE, TilePicker } from "./tile-picker";
@@ -60,7 +62,7 @@ interface TilesetInternals {
 function distanceTo([w, s, e, n]: TilesetInfo["bbox"], lon: number, lat: number): number {
   const dx = Math.max(w - lon, 0, lon - e) * 111_320 * Math.cos((lat * Math.PI) / 180);
   const dy = Math.max(s - lat, 0, lat - n) * 110_950;
-  return Math.hypot(dx, dy);
+  return hypot(dx, dy);
 }
 
 /** Metres from a point to a tile. The sphere around it reaches much further than what it holds. */
@@ -116,6 +118,7 @@ class DuplicateFilter {
 
   /** Hides what a model replaces among things that are not buildings. */
   clean({ content }: Cesium3DTile): void {
+    this.changes++;
     for (let i = 0; i < content.featuresLength; i++) {
       const feature = content.getFeature(i);
       if (this.replaced.has(feature.getProperty("gml_id"))) feature.show = false;
@@ -414,10 +417,11 @@ export class CityStreamer {
   }
 
   /**
-   * The walls of the city near the ground, as far as `metres` east, north, west and south of a spot. For each
-   * triangle there are `PER_WALL` numbers, in metres east and north of `from` and in metres of height.
+   * The walls of the city near the ground, as far as `metres` east, north, west and south of a spot, and what one
+   * sees of its bridges from below. For each triangle there are `PER_WALL` numbers, in metres east and north of
+   * `from` and in metres of height. With `above`, only what is over the heads of people counts.
    */
-  wallsAround(lon: number, lat: number, metres: number, from = { lon, lat }): Walls {
+  wallsAround(lon: number, lat: number, metres: number, from = { lon, lat }, above = false): Walls {
     const [perLon, perLat] = metresPerDegree(from.lat);
     const [u, v] = [(lon - from.lon) * perLon, (lat - from.lat) * perLat];
     let found = new Float32Array(PER_WALL << 12);
@@ -427,19 +431,45 @@ export class CityStreamer {
     // Many buildings are there more than once. The detailed version counts, and that in the finest tile.
     const known = new Set<string>();
     const twice = new Set<Cesium3DTileFeature>();
-    for (const { tile } of [...pieces.filter(({ kind }) => kind === "base"), ...pieces.filter(({ kind }) => kind === "bldg")].reverse()) {
+    for (const { tile } of above ? [] : [...pieces.filter(({ kind }) => kind === "base"), ...pieces.filter(({ kind }) => kind === "bldg")].reverse()) {
       const inside = this.duplicates.inside(tile);
       for (const [id, feature] of inside) if (known.has(id)) twice.add(feature);
       for (const [id] of inside) known.add(id);
     }
     const { turn, placeOf } = fitter.from(lon, lat);
     const spot = new Float32Array(9);
+    /** Adds the triangle that begins at a place in a list, unless it is too far away. */
+    const add = (list: ArrayLike<number>, i: number, [x, y, z]: P3, owner: number) => {
+      for (let k = 0; k < 9; k += 3) {
+        const [e, n, h] = [list[i + k], list[i + k + 1], list[i + k + 2]];
+        spot[k] = e * turn[0] + n * turn[1] + h * turn[2] + x;
+        spot[k + 1] = e * turn[3] + n * turn[4] + h * turn[5] + y;
+        spot[k + 2] = e * turn[6] + n * turn[7] + h * turn[8] + z;
+      }
+      const [a, b, c, d, e, f] = [spot[0], spot[1], spot[3], spot[4], spot[6], spot[7]];
+      if (Math.min(a, c, e) > metres || Math.max(a, c, e) < -metres || Math.min(b, d, f) > metres || Math.max(b, d, f) < -metres) return;
+      if (size + PER_WALL > found.length) {
+        const more = new Float32Array(found.length * 2);
+        more.set(found);
+        found = more;
+      }
+      for (let k = 0; k < 9; k += 3) {
+        found[size + k] = spot[k] + u;
+        found[size + k + 1] = spot[k + 1] + v;
+        found[size + k + 2] = spot[k + 2];
+      }
+      found[size + 9] = owner;
+      size += PER_WALL;
+    };
     for (const { model, hidden, tile } of pieces) {
-      for (const { origin, low, whose, plots, box } of fitter.within(model)) {
+      for (const { origin, low, whose, plots, box, covers = [], covering } of fitter.within(model)) {
         part++;
-        const [x, y, z] = placeOf(origin);
-        const reach = Math.hypot(...[0, 1, 2].map((k) => Math.max(-box[k], box[k + 3])));
+        const place = placeOf(origin);
+        const [x, y] = place;
+        const reach = hypot(...([0, 1, 2].map((k) => Math.max(-box[k], box[k + 3])) as P3));
         if (Math.abs(x) > metres + reach || Math.abs(y) > metres + reach) continue;
+        for (let i = 0; i < covers.length; i += 9) if (!covering || !hidden?.(covering[i / 9])) add(covers, i, place, COVER);
+        if (above) continue;
         for (let p = 0; p < plots.length; p += 6) {
           const [first, many, e, n] = [plots[p], plots[p + 1], plots[p + 2], plots[p + 3]];
           // East is nearly the same way there as here.
@@ -447,29 +477,8 @@ export class CityStreamer {
           if (Math.abs(e * turn[0] + n * turn[1] + x) > far || Math.abs(e * turn[3] + n * turn[4] + y) > far) continue;
           const owner = whose[first];
           if (hidden && (hidden(owner) || twice.has(tile.content.getFeature(owner)))) continue;
-          for (let i = first * 9; i < (first + many) * 9; i += 9) {
-            for (let k = 0; k < 9; k += 3) {
-              const [e, n, h] = [low[i + k], low[i + k + 1], low[i + k + 2]];
-              spot[k] = e * turn[0] + n * turn[1] + h * turn[2] + x;
-              spot[k + 1] = e * turn[3] + n * turn[4] + h * turn[5] + y;
-              spot[k + 2] = e * turn[6] + n * turn[7] + h * turn[8] + z;
-            }
-            const [a, b, c, d, e, f] = [spot[0], spot[1], spot[3], spot[4], spot[6], spot[7]];
-            if (Math.min(a, c, e) > metres || Math.max(a, c, e) < -metres || Math.min(b, d, f) > metres || Math.max(b, d, f) < -metres) continue;
-            if (size + PER_WALL > found.length) {
-              const more = new Float32Array(found.length * 2);
-              more.set(found);
-              found = more;
-            }
-            for (let k = 0; k < 9; k += 3) {
-              found[size + k] = spot[k] + u;
-              found[size + k + 1] = spot[k + 1] + v;
-              found[size + k + 2] = spot[k + 2];
-            }
-            // No two buildings have the same number, as long as a tile has no more than four thousand.
-            found[size + 9] = (part % 4096) * 4096 + owner;
-            size += PER_WALL;
-          }
+          // No two buildings have the same number, as long as a tile has no more than four thousand.
+          for (let i = first * 9; i < (first + many) * 9; i += 9) add(low, i, place, (part % 4096) * 4096 + owner);
         }
       }
     }

@@ -5,6 +5,7 @@ import { metresPerDegree } from "./map-data";
 import type { Part } from "./mesh";
 import { drawParts } from "./parts";
 import { moves } from "./shadow-maps";
+import { hypot } from "./shapes";
 import { type Between, distanceTo, extentOf, type Houses, type Near, nothingYet, shown, squaresNear, stand, wallsFor } from "./squares";
 import { thingShader } from "./street";
 import type { Wood } from "./woods-plan";
@@ -102,7 +103,7 @@ export class Woods {
       if (!model) return;
       const [perLon, perLat] = metresPerDegree(made.lat);
       /** Whether a group of trees is so near that it is drawn in full. */
-      const close = ({ at: [u, v] }: Part) => Math.hypot((this.player.lon - made.lon) * perLon - u, (this.player.lat - made.lat) * perLat - v) < CLOSE;
+      const close = ({ at: [u, v] }: Part) => hypot((this.player.lon - made.lon) * perLon - u, (this.player.lat - made.lat) * perLat - v) < CLOSE;
       drawParts(model, made.model.parts, (part) => (full ? close(part) : !grove.full?.ready || !close(part)));
       // Leaves wave in the wind, and nearby one sees that in their shadows, too.
       if (full) moves(model, 2);

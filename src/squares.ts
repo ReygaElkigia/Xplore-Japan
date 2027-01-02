@@ -4,6 +4,7 @@ import { latOf, lonOf, PARTS, xOf, yOf } from "./map-data";
 import { trianglesIn } from "./mesh";
 import type { Paved } from "./road-plan";
 import { OWN_LIGHT } from "./shaders";
+import { hypot } from "./shapes";
 import { ownTriangles } from "./triangles";
 
 /** The squares in which streets, trees and bushes are made and shown, about 125 metres wide. */
@@ -21,7 +22,7 @@ const metresAt = (lat: number) => 111_320 * Math.cos((lat * Math.PI) / 180) * (l
 export function distanceTo(key: string, lon: number, lat: number): number {
   const [i, j] = key.split("/").map(Number);
   const [x, y] = [xOf(lon) * PARTS, yOf(lat) * PARTS];
-  return Math.hypot(Math.max(i - x, 0, x - i - 1), Math.max(j - y, 0, y - j - 1)) * metresAt(lat);
+  return hypot(Math.max(i - x, 0, x - i - 1), Math.max(j - y, 0, y - j - 1)) * metresAt(lat);
 }
 
 /** All squares within so many metres, nearest first. */

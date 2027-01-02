@@ -1,4 +1,5 @@
 import { randomFrom } from "./random";
+import { hypot } from "./shapes";
 
 /**
  * Faces: how they are shaped, and how their skin, eyes and lips look. All in centimetres on someone
@@ -59,7 +60,7 @@ const hill = (a: number, b: number) => Math.exp(-a * a - b * b);
 const away = (x: number, y: number, x0: number, y0: number, x1: number, y1: number) => {
   const [dx, dy] = [x1 - x0, y1 - y0];
   const t = clamp(((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy), 0, 1);
-  return Math.hypot(x - x0 - dx * t, y - y0 - dy * t);
+  return hypot(x - x0 - dx * t, y - y0 - dy * t);
 };
 
 /** Where the middle of an eye is, and how far it goes to each side. */
@@ -281,7 +282,7 @@ function eyeball(u: number, w: number, inwards: number, high: number, cloud: num
   times(k, [1, 0.8, 0.76], 0.6 * ease(0.75, 1.4, Math.abs(u)) + 0.15 * cloud);
   // The corner next to the nose
   toward(k, [0.42, 0.17, 0.14], ease(-1.12, -1.3, u));
-  const r = Math.hypot(u - inwards, w - 0.05);
+  const r = hypot(u - inwards, w - 0.05);
   const iris = ease(0.63, 0.57, r);
   const brown: Glow = [0.04, 0.018, 0.01];
   times(brown, [2.2, 2, 1.6], ease(0.5, 0.25, r) * (0.55 - 0.7 * w));
@@ -290,7 +291,7 @@ function eyeball(u: number, w: number, inwards: number, high: number, cloud: num
   toward(k, brown, iris);
   // The upper lid throws a shadow.
   times(k, [0.3, 0.28, 0.28], ease(0.36, 0.02, high - w));
-  toward(k, [0.75, 0.78, 0.82], 0.85 * ease(0.1, 0.05, Math.hypot(u - inwards + 0.17, w - 0.25)));
+  toward(k, [0.75, 0.78, 0.82], 0.85 * ease(0.1, 0.05, hypot(u - inwards + 0.17, w - 0.25)));
   return k;
 }
 
@@ -314,7 +315,7 @@ function tint(k: Glow, f: Features, s: number, v: number, big: number, small: nu
     else {
       times(k, TONES.mouth, 0.5 * hill(s / 2.9, (v - 4) / 1.6));
       times(k, TONES.neck, ease(0.4, -1.4, v));
-      times(k, TONES.nostril, ease(1.15, 0.7, Math.hypot((s - 0.76) / 0.36, (v - 5.62 - 0.1 * (s - 0.7)) / 0.17)));
+      times(k, TONES.nostril, ease(1.15, 0.7, hypot((s - 0.76) / 0.36, (v - 5.62 - 0.1 * (s - 0.7)) / 0.17)));
     }
     if (f.beard) times(k, TONES.beard, f.beard * (0.75 + 0.5 * small) * Math.max(hill(s / 2.6, (v - 5) / 0.65), ease(3.4, 2.2, v) * ease(-1.6, 0, v), 0.6 * ease(4, 5.6, s) * ease(7.5, 5, v)));
   }
@@ -396,7 +397,7 @@ export function drawSkin(f: Features, seed: number, fine: number): Skin {
       let own = true;
 
       tint(k, f, s, v, big, small);
-      for (const [my, mv, mr] of moles) if (Math.abs(v - mv) < 0.2) times(k, TONES.mole, ease(mr + 0.05, mr, Math.hypot(y - my, v - mv)));
+      for (const [my, mv, mr] of moles) if (Math.abs(v - mv) < 0.2) times(k, TONES.mole, ease(mr + 0.05, mr, hypot(y - my, v - mv)));
       // Hollows get less light, and what they get has been on skin before.
       const deep = clamp(1.6 * (near[at] - shape[at]) + 0.55 * (far[at] - shape[at]), -0.12, 0.62);
       k[0] *= 1 - 0.8 * deep;

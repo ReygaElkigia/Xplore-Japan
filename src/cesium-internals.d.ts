@@ -33,7 +33,7 @@ declare module "cesium" {
   interface ImageBasedLighting {
     update(): void;
   }
-  export const GltfDracoLoader: { prototype: { _decodePromise?: Promise<unknown>; process(frameState: unknown): boolean | undefined } };
+  export const GltfDracoLoader: { prototype: { _decodePromise?: Promise<unknown>; readonly _gltfResource: Resource; readonly _gltf?: { extensions?: { CESIUM_RTC?: { center: [number, number, number] } }; nodes: { translation?: [number, number, number] }[]; meshes: { primitives: { extensions?: { KHR_draco_mesh_compression?: { bufferView: number } } }[] }[] }; process(frameState: { camera: Camera }): boolean | undefined } };
   export class Sampler {
     static readonly NEAREST: Sampler;
     constructor(options: object);
@@ -53,7 +53,10 @@ declare module "cesium" {
     destroy(): void;
     copyFromArrayView(view: ArrayBufferView): void;
   }
-  export const Buffer: { createVertexBuffer(options: { context: object; typedArray?: ArrayBufferView; usage: number }): VertexBuffer };
+  export const Buffer: {
+    createVertexBuffer(options: { context: object; typedArray?: ArrayBufferView; usage: number }): VertexBuffer;
+    createIndexBuffer(options: { context: object; typedArray: ArrayBufferView; usage: number; indexDatatype: number }): VertexBuffer;
+  };
   export const BufferUsage: Record<"STATIC_DRAW" | "STREAM_DRAW", number>;
   /** Which numbers each point of a shape has. */
   export class VertexArray {
@@ -61,7 +64,7 @@ declare module "cesium" {
   }
   interface Primitive {
     attributes: ModelAttribute[];
-    material?: { metallicRoughness?: { baseColorFactor?: unknown; metallicFactor?: number; roughnessFactor?: number }; emissiveFactor?: unknown };
+    material?: { metallicRoughness?: { baseColorTexture?: unknown; baseColorFactor?: unknown; metallicFactor?: number; roughnessFactor?: number }; emissiveFactor?: unknown };
   }
   interface ModelAttribute {
     name: string;
@@ -83,8 +86,9 @@ declare module "cesium" {
   }
   interface ModelPrimitive {
     attributes: ModelAttribute[];
+    material?: Primitive["material"];
     featureIds: { setIndex?: number }[];
-    indices?: object;
+    indices?: { count: number; indexDatatype: number; buffer?: VertexBuffer };
     /** 4 for triangles. */
     primitiveType: number;
   }
@@ -127,8 +131,18 @@ declare module "cesium" {
     _model?: Model;
   }
   export const GeometryPipelineStage: {
-    process(resources: { model: { customShader?: CustomShader } }, primitive: Primitive, frameState: { context: object }): void;
+    process(resources: PartToDraw, primitive: ModelPrimitive, frameState: { context: object }): void;
   };
+  /** What a part of a model is drawn from, while that is being put together. */
+  export interface PartToDraw {
+    model: { customShader?: CustomShader };
+    indices?: object;
+    count: number;
+  }
+  /** Opens the files that a city tile may come in. */
+  export const B3dmLoader: { prototype: { readonly _b3dmResource: Resource; readonly _batchTable?: { json?: Record<string, unknown> }; load(): Promise<unknown> } };
+  /** Makes what a tile shows out of its file, by the kind of that. */
+  export const Cesium3DTileContentFactory: { glb(tileset: object, tile: object, resource: Resource, file: ArrayBuffer, offset: number): unknown };
   interface AutomaticUniform {
     getDeclaration(name: string): string;
   }
@@ -233,6 +247,8 @@ declare module "cesium" {
   /** A picture on the graphics chip. */
   export class Texture {
     readonly _texture: WebGLTexture;
+    readonly width: number;
+    readonly height: number;
     constructor(options: object);
     sampler: Sampler;
     copyFrom(options: { source: object }): void;
@@ -260,7 +276,7 @@ declare module "cesium" {
   }
   interface Globe {
     _surfaceShaderSet: { baseFragmentShaderSource: { sources: string[] } };
-    _surface: { tileProvider: object };
+    _surface: { tileProvider: { computeTileVisibility(tile: { _distance: number }, ...more: unknown[]): Visibility } };
   }
   interface ShadowMap {
     update(frameState: unknown): void;

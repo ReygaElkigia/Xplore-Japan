@@ -120,7 +120,7 @@ h1.hanging, .hanging h1, h2.hanging { font-weight: 800; line-height: 1; letter-s
 #play-note:empty, #play:has(#play-note:not(:empty)) [lang="ja"] { display: none; }
 
 /* The sign with the name of the stop, see board.ts. */
-.board { display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; border-radius: 4px; background: var(--paper); color: var(--ink); }
+.board { display: grid; grid-template-columns: auto auto; overflow: hidden; border-radius: 4px; background: var(--paper); color: var(--ink); }
 .board-main {
   grid-column: 1 / 3;
   display: grid;
@@ -226,7 +226,7 @@ h1.hanging, .hanging h1, h2.hanging { font-weight: 800; line-height: 1; letter-s
 #arrival .board-ja, #arrival .board-city { font-size: 15px; }
 #arrival .board-line, #arrival .board-line::after { height: 14px; }
 #arrival .board-line::after { width: 14px; border-width: 3px; }
-#arrival .board button { min-height: 34px; padding: 2px 10px; font-size: 14px; }
+#arrival .board button { gap: 5px; min-height: 34px; padding: 2px 7px; font-size: 14px; }
 #place-about { padding: 10px 14px 9px; border-radius: 0 0 4px 4px; background: var(--panel); color: #fff; font-size: 15px; }
 #keys { position: absolute; left: 16px; bottom: 48px; display: flex; gap: 16px; padding: 10px 14px; border-radius: 4px; background: var(--panel); color: #fff; font-size: 15px; visibility: hidden; }
 #keys kbd + kbd { margin-left: 2px; }
@@ -639,7 +639,9 @@ a.button { display: grid; place-items: center; color: inherit; text-decoration: 
   .badge { width: 48px; height: 54px; border-width: 5px; border-radius: 11px; font-size: 12px; }
   .badge b { font-size: 20px; }
   .board-line, .board-line::after { height: 16px; }
-  .board button { gap: 6px; padding: 2px 8px; font-size: 15px; }
+  .board button { gap: 6px; padding: 2px 8px; font-size: 14px; }
+  /* Beside the arrows, two long names leave no room for their numbers. */
+  .board button:enabled b { display: none; }
   #pause h2.hanging { font-size: 34px; }
 }
 /* The sign of the stop takes the place of the compass at first. */

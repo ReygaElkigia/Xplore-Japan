@@ -1,3 +1,5 @@
+import { hypot } from "./shapes";
+
 const MOVE_KEYS: Record<string, [forward: number, right: number]> = {
   KeyW: [1, 0], ArrowUp: [1, 0],
   KeyS: [-1, 0], ArrowDown: [-1, 0],
@@ -22,14 +24,14 @@ class Steady {
   private held: [number, number] | null = null;
 
   take(x: number, y: number, now: number): [number, number] {
-    const size = Math.hypot(x, y);
+    const size = hypot(x, y);
     if (!size) return [0, 0];
     if (now - this.last > 100) this.reset();
     this.last = now;
     const { held } = this;
     this.held = null;
     if (size > 60 && size > 4 * this.usual + 30) {
-      const before = held ? Math.hypot(...held) : 0;
+      const before = held ? hypot(...held) : 0;
       const same = held && held[0] * x + held[1] * y > 0.7 * size * before && size > 0.4 * before && size < 2.5 * before;
       if (!same) {
         this.held = [x, y];
@@ -138,12 +140,12 @@ export class WalkInput {
         right += m[1];
       }
     }
-    const length = Math.hypot(forward, right);
+    const length = hypot(forward, right);
     if (length > 1) {
       forward /= length;
       right /= length;
     }
-    return { forward, right, run: this.keys.has("Shift") || Math.hypot(...this.stick) > 0.92 };
+    return { forward, right, run: this.keys.has("Shift") || hypot(...this.stick) > 0.92 };
   }
 
   /** How far to turn to the right and down in this frame, in radians. */
@@ -192,14 +194,14 @@ export class WalkInput {
         for (const { movementX, movementY, timeStamp } of parts.length && Math.abs(sum - e.movementX) < 2 ? parts : [e]) {
           const [x, y] = steady.take(movementX, movementY, timeStamp);
           // The first report may still tell the way from where the pointer was before.
-          if (e.timeStamp - this.since < 120 && Math.hypot(x, y) > 30) continue;
+          if (e.timeStamp - this.since < 120 && hypot(x, y) > 30) continue;
           this.lookX += x * MOUSE;
           this.lookY += y * MOUSE;
         }
       } else if (drag && second && (e.pointerId === drag.id || e.pointerId === second.id)) {
-        const before = Math.hypot(drag.x - second.x, drag.y - second.y);
+        const before = hypot(drag.x - second.x, drag.y - second.y);
         Object.assign(e.pointerId === drag.id ? drag : second, { x: e.clientX, y: e.clientY });
-        this.onPinch(Math.max(1, Math.hypot(drag.x - second.x, drag.y - second.y)) / Math.max(1, before));
+        this.onPinch(Math.max(1, hypot(drag.x - second.x, drag.y - second.y)) / Math.max(1, before));
       } else if (drag?.id === e.pointerId) {
         // The button may have been let go where this page does not hear of it.
         if (!e.buttons) return void (drag = null);
@@ -237,7 +239,7 @@ export class WalkInput {
     const knob = area.firstElementChild as HTMLElement;
     let id: number | null = null;
     const set = (x: number, y: number) => {
-      const length = Math.max(1, Math.hypot(x, y));
+      const length = Math.max(1, hypot(x, y));
       this.stick = [-y / length, x / length];
       knob.style.transform = `translate(${(x / length) * 36}px, ${(y / length) * 36}px)`;
     };

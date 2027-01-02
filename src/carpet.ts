@@ -1,4 +1,5 @@
 import { type P2, type P3, type Region, toGlb } from "./mesh";
+import { hypot } from "./shapes";
 
 /** What a piece of street is. The numbers are read by the shader in road-paint.ts. */
 export const Floor = { Road: 0, Pavement: 1, Stone: 2, Kerb: 3, Junction: 4, Word: 5, Cover: 6, Corner: 7, Paint: 8, Wall: 9, Earth: 10 } as const;
@@ -31,11 +32,11 @@ export interface OnRoad {
 export function spotsAlong(line: P2[], from: number, to: number, step: number): Spot[] {
   const ways = line.slice(1).map(([x, y], i): P2 => {
     const [dx, dy] = [x - line[i][0], y - line[i][1]];
-    const l = Math.hypot(dx, dy) || 1e-9;
+    const l = hypot(dx, dy) || 1e-9;
     return [dx / l, dy / l];
   });
   const starts = [0];
-  line.slice(1).forEach(([x, y], i) => starts.push(starts[i] + Math.hypot(x - line[i][0], y - line[i][1])));
+  line.slice(1).forEach(([x, y], i) => starts.push(starts[i] + hypot(x - line[i][0], y - line[i][1])));
   const marks = [from, ...starts.filter((s) => s > from + 0.05 && s < to - 0.05), to];
   const out: Spot[] = [];
   marks.forEach((s, k) => {
@@ -52,7 +53,7 @@ export function spotsAlong(line: P2[], from: number, to: number, step: number): 
       const bend = i > 0 && Math.abs(here - starts[i]) < 0.02 ? ways[i - 1] : undefined;
       if (bend) {
         const [mx, my] = [-(uy + bend[1]), ux + bend[0]];
-        const l = Math.hypot(mx, my) || 1;
+        const l = hypot(mx, my) || 1;
         const reach = Math.min(1.5, 1 / Math.max(0.2, (mx * -uy + my * ux) / l));
         left = [(mx / l) * reach, (my / l) * reach];
       }
@@ -111,7 +112,7 @@ export class Carpet {
       let last: [number, number] | undefined;
       spots.forEach((spot, i) => {
         const [la, lb] = lift(spot.s);
-        const l = Math.hypot(b - a, lb - la) || 1;
+        const l = hypot(b - a, lb - la) || 1;
         const [side, up] = [(-(lb - la) / l) * Math.sign(b - a), Math.abs(b - a) / l];
         const normal: P3 = [spot.left[0] * side, spot.left[1] * side, up];
         const mine = [spots[i - 1], spots[i + 1]].some((n) => n && own([(n.at[0] + spot.at[0]) / 2, (n.at[1] + spot.at[1]) / 2]));
@@ -141,8 +142,8 @@ export class Carpet {
     a.forEach((p, i) => {
       const q = b[i];
       const [la, lb] = lift(i);
-      const wide = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      const l = Math.hypot(wide, lb - la);
+      const wide = hypot(q[0] - p[0], q[1] - p[1]);
+      const l = hypot(wide, lb - la);
       const [ox, oy] = [(q[0] - p[0]) / (wide || 1), (q[1] - p[1]) / (wide || 1)];
       const normal: P3 = l ? [(-(lb - la) / l) * ox, (-(lb - la) / l) * oy, wide / l] : [0, 0, 1];
       const now: [number, number] = [this.corner(p, la, ...spotOf(p), look, normal), this.corner(q, lb, ...spotOf(q), look, normal)];
@@ -180,7 +181,7 @@ export class Carpet {
       return half;
     };
     const add = (a: number, b: number, c: number): void => {
-      const long = (i: number, j: number) => Math.hypot(at(i)[0] - at(j)[0], at(i)[1] - at(j)[1]);
+      const long = (i: number, j: number) => hypot(at(i)[0] - at(j)[0], at(i)[1] - at(j)[1]);
       const [ab, bc, ca] = [long(a, b), long(b, c), long(c, a)];
       const most = Math.max(ab, bc, ca);
       if (most < 5) return void this.corners.push(a, b, c);
@@ -209,7 +210,7 @@ export class Carpet {
       const edges = new Map<number, [number, number]>();
       open.forEach((a, i) => {
         const b = open[i % 3 < 2 ? i + 1 : i - 2];
-        if (Math.hypot(this.at[a * 2] - this.at[b * 2], this.at[a * 2 + 1] - this.at[b * 2 + 1]) > SHORTEST) edges.set(nameOf(a, b), [a, b]);
+        if (hypot(this.at[a * 2] - this.at[b * 2], this.at[a * 2 + 1] - this.at[b * 2 + 1]) > SHORTEST) edges.set(nameOf(a, b), [a, b]);
       });
       const pairs = [...edges.values()];
       // Three spots along each edge.

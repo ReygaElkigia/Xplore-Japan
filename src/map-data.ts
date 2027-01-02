@@ -5,9 +5,9 @@
 import { knownBridge } from "./bridges";
 import { fileFrom } from "./patience";
 import { type Place, PLACES } from "./places";
-import { areaOf, inside } from "./shapes";
+import { areaOf, hypot, inside } from "./shapes";
 import { CYCLE, type Signal } from "./signals";
-import { isDeep, watersOf } from "./waters";
+import { isDeep, isDrain, watersOf } from "./waters";
 
 /** Level of the vector map tiles, and the unit for all coordinates in here. */
 export const MAP = 16;
@@ -32,6 +32,8 @@ export interface Road {
   crossing: [boolean, boolean];
   /** Where just one other road goes on from an end: the way it leaves, in radians to the left of east. */
   on: [number?, number?];
+  /** Where it ends at narrower ones: from which way to which it must not come out behind them, in radians to the left of east. */
+  past?: [Sector?, Sector?];
   /** Bridges are those in the city data, paths and stairs are not for cars. */
   kind: "road" | "bridge" | "path" | "stairs";
   /** Hangs over the water on a bridge of ours, see decks.ts. */
@@ -47,6 +49,7 @@ export interface Road {
   /** Metres from the middle to the kerb, where that does not follow from the width. */
   half?: number;
 }
+type Sector = [from: number, to: number];
 /** One road at the spot where several meet. */
 export interface Arm {
   road: Road;
@@ -74,6 +77,8 @@ export interface MapTile {
   /** The platforms of subways and other railways below the ground. */
   platforms: Point[][];
   buildings: Outline[];
+  /** Those without walls. */
+  roofs: Point[][];
   junctions: Junction[];
 }
 
@@ -169,8 +174,7 @@ function cornerOf(road: Road, other: Arm, angle: number, side: 1 | -1): number {
 
 /** Reads a tile of the map. Its roads are made to fit between the houses, unless one wants them as they are. */
 export async function readMap(tx: number, ty: number, fitted = true): Promise<MapTile> {
-  const tile: MapTile = { roads: [], water: [], rails: [], platforms: [], buildings: [], junctions: [] };
-  const roofs: Point[][] = [];
+  const tile: MapTile = { roads: [], water: [], rails: [], platforms: [], buildings: [], roofs: [], junctions: [] };
   const file = await fileFrom(`${GSI}/optimal_bvmap-v1/${MAP}/${tx}/${ty}.pbf`);
   if (!file) return tile; // Open sea and mountains have none.
   for (const layer of all(fields(new Uint8Array(await file.arrayBuffer())), 3) as Uint8Array[]) {
@@ -202,7 +206,7 @@ export async function readMap(tx: number, ty: number, fitted = true): Promise<Ma
         // What has a higher order stands on a bridge.
         if (Number(tag("vt_lvorder") ?? 0) > 0) continue;
         // 311x are open roofs without walls. In the 3D data, those over a pavement are part of the houses.
-        if (code > 3103) roofs.push(...shape.filter((ring) => ring.length > 2));
+        if (code > 3103) tile.roofs.push(...shape.filter((ring) => ring.length > 2));
         else for (const ring of shape) if (ring.length > 2) tile.buildings.push({ ring, size: Math.max(0, code - 3101) as 0 | 1 | 2 });
       }
       else if (name === "RailCL") {
@@ -236,7 +240,8 @@ export async function readMap(tx: number, ty: number, fitted = true): Promise<Ma
     const [gone, own] = [missing.gone, missing.own].map((houses) => new Set(houses[`${tx}/${ty}`]));
     tile.buildings = tile.buildings.filter(({ ring }) => !gone.has(spotOf(ring[0], tx, ty)));
     for (const house of tile.buildings) if (own.has(spotOf(house.ring[0], tx, ty))) house.own = true;
-    fit(tile.roads, [...tile.buildings.map(({ ring }) => ring), ...roofs], widths[`${tx}/${ty}`] ?? {}, tx, ty);
+    const shores = watersOf(tile, tx, ty).flatMap((water) => (isDrain(water) ? [] : water.shore));
+    fit(tile.roads, [...tile.buildings.map(({ ring }) => ring), ...tile.roofs].map((ring) => [ring.at(-1)!, ...ring]), shores, widths[`${tx}/${ty}`] ?? {}, tx, ty);
     for (const one of promenades()) {
       const { width, middle } = one;
       if (one.half) tile.roads = merge(tile.roads, one, one.half);
@@ -245,6 +250,15 @@ export async function readMap(tx: number, ty: number, fitted = true): Promise<Ma
   }
   for (const road of tile.roads) if (road.deck) road.width = knownBridge(...middleOf(road.points))?.width ?? road.width;
   tile.junctions = joinUp(tile.roads).filter(({ arms }) => arms.length > 2);
+  // A wide street ends in the middle of the narrow one that it meets.
+  for (const { arms } of tile.junctions)
+    arms.forEach(({ road, end, angle }, i) => {
+      const [left, right] = [arms[(i + 1) % arms.length], arms.at(i - 1)!];
+      if (Math.min(left.road.width, right.road.width) > road.width - 0.5) return;
+      const turn = (to: number) => (to - angle + 4 * Math.PI) % (2 * Math.PI);
+      const [from, to] = [Math.max(turn(left.angle), Math.PI / 2), Math.min(turn(right.angle), 1.5 * Math.PI)];
+      if (from < to) (road.past ??= [])[end] = [angle + from, angle + to];
+    });
   return tile;
 }
 
@@ -299,18 +313,16 @@ async function readMeasured(): Promise<Measured> {
   return { widths, missing };
 }
 
-/**
- * How wide a road can be between the houses on both sides. `free` gives the metres from a spot to the
- * first wall in a direction, up to so many metres.
- */
-export function roomFor({ points, width }: Road, free: (at: Point, way: Point, most: number) => number): number {
+/** The metres from a spot to the first wall in a direction, up to so many. */
+type Free = (at: Point, way: Point, most: number) => number;
+
+/** How many metres are free on each side of a road, beyond so many from its middle. Single spots that have less than the others do not count. */
+function freeBeside({ points, width }: Road, start: number, free: Free): [left: number, right: number] {
   const metre = 1 / metresPerUnit(points[0][1]);
-  // The roofs of tram stops stand in the middle of some wide roads.
-  const start = width >= 13 ? width * 0.17 : 0;
   const sides: [number[], number[]] = [[], []];
   for (let i = 1; i < points.length; i++) {
     const [[ax, ay], [bx, by]] = [points[i - 1], points[i]];
-    const long = Math.hypot(bx - ax, by - ay);
+    const long = hypot(bx - ax, by - ay);
     if (!long) continue;
     const [ux, uy] = [(bx - ax) / long, (by - ay) / long];
     const steps = Math.ceil(long / (5 * metre));
@@ -322,54 +334,68 @@ export function roomFor({ points, width }: Road, free: (at: Point, way: Point, m
       });
     }
   }
-  // Single houses that stand closer than the others do not count.
-  const [a, b] = sides.map((list) => list.sort((p, q) => p - q)[Math.floor(list.length * 0.35)] ?? Infinity);
-  const room = Math.max(2.4, 2 * Math.min(a, b), a + b - 1.5);
-  // In whole metres, because the next tile finds its own for the rest of the road.
-  return room < width - 0.6 ? Math.max(2.4, Math.floor(room)) : width;
+  return sides.map((list) => list.sort((p, q) => p - q)[Math.floor(list.length * 0.35)] ?? Infinity) as [number, number];
 }
+/** In whole metres, because the next tile finds its own for the rest of the road. */
+const narrowed = (width: number, room: number) => (room < width - 0.6 ? Math.max(2.4, Math.floor(room)) : width);
+/** How wide a road can be between the houses on both sides. */
+export function roomFor(road: Road, free: Free): number {
+  // The roofs of tram stops stand in the middle of some wide roads.
+  const [a, b] = freeBeside(road, road.width >= 13 ? road.width * 0.17 : 0, free);
+  return narrowed(road.width, Math.max(2 * Math.min(a, b), a + b - 1.5));
+}
+/** How wide it can be beside the water, with a railing in between. */
+const dryFor = (road: Road, free: Free): number => narrowed(road.width, 2 * (Math.min(...freeBeside(road, 0, free)) - 0.4));
 
 /**
- * Makes roads fit between the houses, where the map has them wider than that. Otherwise the houses
- * would stand on the pavement.
+ * Makes roads fit between the walls of houses and the shores, where the map has them wider than that. Otherwise
+ * the houses would stand on the pavement, and people would walk on the water.
  */
-function fit(roads: Road[], houses: Point[][], known: Record<string, number>, tx: number, ty: number): void {
+function fit(roads: Road[], houses: Point[][], shores: Point[][], known: Record<string, number>, tx: number, ty: number): void {
+  const [house, water] = [houses, shores].map((walls) => freeFrom(walls, tx, ty));
+  for (const road of roads) if (road.kind === "road") road.width = Math.min(known[nameOf(road, tx, ty)] ?? roomFor(road, house), dryFor(road, water));
+}
+function freeFrom(walls: Point[][], tx: number, ty: number): Free {
   const metre = 1 / metresPerUnit(ty + 0.5);
   const size = 16 * metre;
   /** Both ends of all walls, by squares of sixteen metres. */
-  const cells = new Map<string, number[]>();
-  const cell = (x: number, y: number) => `${Math.floor(x / size)},${Math.floor(y / size)}`;
-  for (const ring of houses)
-    ring.forEach(([bx, by], i) => {
-      const [ax, ay] = ring.at(i - 1)!;
+  const cells = new Map<number, number[]>();
+  const cell = (x: number, y: number) => Math.floor((x - tx) / size) * 65_536 + Math.floor((y - ty) / size);
+  for (const wall of walls)
+    wall.forEach(([bx, by], i) => {
+      if (!i) return;
+      const [ax, ay] = wall[i - 1];
       for (let x = Math.min(ax, bx); x < Math.max(ax, bx) + size; x += size)
         for (let y = Math.min(ay, by); y < Math.max(ay, by) + size; y += size) {
-          const list = cells.get(cell(x, y));
+          const key = cell(x, y);
+          const list = cells.get(key);
           if (list) list.push(ax, ay, bx, by);
-          else cells.set(cell(x, y), [ax, ay, bx, by]);
+          else cells.set(key, [ax, ay, bx, by]);
         }
     });
-  for (const road of roads) {
-    if (road.kind !== "road") continue;
-    road.width = known[nameOf(road, tx, ty)] ?? roomFor(road, ([x, y], [ux, uy], most) => {
-      let best = most * metre;
-      const seen = new Set<string>();
-      for (let s = 0; s < most * metre + size / 2; s += size / 2) {
-        const key = cell(x + ux * Math.min(s, most * metre), y + uy * Math.min(s, most * metre));
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const list = cells.get(key) ?? [];
-        for (let i = 0; i < list.length; i += 4) {
-          const [ax, ay, dx, dy] = [list[i] - x, list[i + 1] - y, list[i + 2] - list[i], list[i + 3] - list[i + 1]];
-          const across = ux * dy - uy * dx;
-          if (!across) continue;
-          const [far, t] = [(ax * dy - ay * dx) / across, (ax * uy - ay * ux) / across];
-          if (far > 0 && far < best && t >= 0 && t <= 1) best = far;
-        }
+  return ([x, y], [ux, uy], most) => {
+    let best = most * metre;
+    let last = NaN;
+    // This is asked many thousand times, and lists of two or four numbers would take most of the time.
+    for (let s = 0; s < most * metre + size / 2; s += size / 2) {
+      const key = cell(x + ux * Math.min(s, most * metre), y + uy * Math.min(s, most * metre));
+      const list = key === last ? undefined : cells.get(key);
+      last = key;
+      if (!list) continue;
+      for (let i = 0; i < list.length; i += 4) {
+        const dx = list[i + 2] - list[i];
+        const dy = list[i + 3] - list[i + 1];
+        const across = ux * dy - uy * dx;
+        if (!across) continue;
+        const ax = list[i] - x;
+        const ay = list[i + 1] - y;
+        const far = (ax * dy - ay * dx) / across;
+        const t = (ax * uy - ay * ux) / across;
+        if (far > 0 && far < best && t >= 0 && t <= 1) best = far;
       }
-      return best / metre;
-    });
-  }
+    }
+    return best / metre;
+  };
 }
 
 /**
@@ -416,7 +442,7 @@ export function chain(roads: Road[]): Road[] {
     const second = keyOf(b.points[0]) === spot ? b.points : [...b.points].reverse();
     // A sharp corner stays the end of both, so that cars take it slowly.
     const [[px, py], [x, y], [qx, qy]] = [first.at(-2)!, second[0], second[1]];
-    if ((x - px) * (qx - x) + (y - py) * (qy - y) < 0.88 * Math.hypot(x - px, y - py) * Math.hypot(qx - x, qy - y)) continue;
+    if ((x - px) * (qx - x) + (y - py) * (qy - y) < 0.88 * hypot(x - px, y - py) * hypot(qx - x, qy - y)) continue;
     a.points = [...first.slice(0, -1), ...second];
     gone.set(b, a);
   }
@@ -450,7 +476,7 @@ export function joinUp(roads: Road[]): Junction[] {
         const next = arms[1 - i];
         const line = next.end ? [...next.road.points].reverse() : next.road.points;
         const metre = 1 / metresPerUnit(line[0][1]);
-        const [u, v] = line.find(([a, b]) => Math.hypot(a - line[0][0], b - line[0][1]) > 0.3 * metre) ?? line[1];
+        const [u, v] = line.find(([a, b]) => hypot(a - line[0][0], b - line[0][1]) > 0.3 * metre) ?? line[1];
         road.on[end] = Math.atan2(line[0][1] - v, u - line[0][0]);
       });
     arms.sort((a, b) => a.angle - b.angle);
@@ -579,7 +605,7 @@ export function castleAt(lon: number, lat: number, more = 0): Place["castle"] {
   for (const { castle } of PLACES) {
     if (!castle || Math.abs(lat - castle.lat) > 0.01) continue;
     const [perLon, perLat] = metresPerDegree(castle.lat);
-    if (Math.hypot((lon - castle.lon) * perLon, (lat - castle.lat) * perLat) < castle.reach + more) return castle;
+    if (hypot((lon - castle.lon) * perLon, (lat - castle.lat) * perLat) < castle.reach + more) return castle;
   }
 }
 /** An avenue with a walk under trees between both directions. */
@@ -615,7 +641,7 @@ const promenades = (): Avenue[] =>
   (measuredOnes ??= PROMENADES.map((one) => {
     const [[ax, ay], [bx, by]] = one.ends.map(([lon, lat]): Point => [xOf(lon), yOf(lat)]);
     const metre = 1 / metresPerUnit((ay + by) / 2);
-    const long = Math.hypot(bx - ax, by - ay) / metre;
+    const long = hypot(bx - ax, by - ay) / metre;
     const [ux, uy] = [(bx - ax) / long / metre, (by - ay) / long / metre];
     return {
       ...one,
@@ -623,7 +649,7 @@ const promenades = (): Avenue[] =>
       on: ([x, y]) => ((x - ax) * ux + (y - ay) * uy) / metre,
       beside: ([x, y]) => {
         const s = Math.min(long, Math.max(0, ((x - ax) * ux + (y - ay) * uy) / metre)) * metre;
-        return Math.hypot(x - ax - ux * s, y - ay - uy * s) / metre;
+        return hypot(x - ax - ux * s, y - ay - uy * s) / metre;
       },
       at: (s) => [ax + ux * s * metre, ay + uy * s * metre],
     };
@@ -671,7 +697,7 @@ export function crowdOn(points: Point[]): number {
     const [ux, uy, vx, vy] = [xOf(west), yOf(south), xOf(east), yOf(north)];
     const [dx, dy] = [vx - ux, vy - uy];
     const t = Math.min(1, Math.max(0, ((x - ux) * dx + (y - uy) * dy) / (dx * dx + dy * dy)));
-    if (Math.hypot(x - ux - dx * t, y - uy - dy * t) * metresPerUnit(y) < 5) return much;
+    if (hypot(x - ux - dx * t, y - uy - dy * t) * metresPerUnit(y) < 5) return much;
   }
   return 1;
 }
@@ -699,7 +725,10 @@ export const NO_GRASS = [
   [139.7966, 35.7125, 200], // Nakamise
 ];
 /** Places whose light stone looks like sand from the air: longitude, latitude and metres around it. */
-export const NO_SAND = [[139.7632, 35.682, 200]]; // The avenue from Tokyo Station to the palace
+export const NO_SAND = [
+  [139.7632, 35.682, 200], // The avenue from Tokyo Station to the palace
+  [135.7834, 34.9953, 75], // The square above Kiyomizu-zaka
+];
 /** Places where the open ground is earth and gravel instead of stone: longitude, latitude and metres around it. */
 const UNPAVED = [
   [135.5262, 34.6865, 620], // Osaka Castle
@@ -708,9 +737,9 @@ const UNPAVED = [
   [132.4522, 34.3932, 330], // Peace Memorial Park
   [138.7274, 35.3606, 9000], // Mount Fuji
 ];
-export const isUnpaved = (lon: number, lat: number) => UNPAVED.some(([a, b, metres]) => Math.hypot((lon - a) * 111_320 * Math.cos((lat * Math.PI) / 180), (lat - b) * 110_950) < metres);
+export const isUnpaved = (lon: number, lat: number) => UNPAVED.some(([a, b, metres]) => hypot((lon - a) * 111_320 * Math.cos((lat * Math.PI) / 180), (lat - b) * 110_950) < metres);
 /** Whether a spot is on the open slopes of Mount Fuji. */
-export const isWild = (lon: number, lat: number) => Math.hypot((lon - 138.7274) * 90_700, (lat - 35.3606) * 110_950) < 9000;
+export const isWild = (lon: number, lat: number) => hypot((lon - 138.7274) * 90_700, (lat - 35.3606) * 110_950) < 9000;
 /** Metres in one degree to the east and to the north, on the real shape of the Earth. */
 export function metresPerDegree(lat: number): [east: number, north: number] {
   const [angle, flat, whole] = [(lat * Math.PI) / 180, 0.00669438, (6_378_137 * Math.PI) / 180];
@@ -724,7 +753,7 @@ export const yOf = (lat: number) => ((1 - Math.asinh(Math.tan((lat * Math.PI) / 
 /** What the narrow streets around a point are paved with, if not with tar. */
 export function stoneStreets([x, y]: Point): "slabs" | "tiles" | undefined {
   const [lon, lat] = [lonOf(x), latOf(y)];
-  return STONE_STREETS.find(([a, b, radius]) => Math.hypot((lon - a) * 111_320 * Math.cos((lat * Math.PI) / 180), (lat - b) * 110_950) < radius)?.[3];
+  return STONE_STREETS.find(([a, b, radius]) => hypot((lon - a) * 111_320 * Math.cos((lat * Math.PI) / 180), (lat - b) * 110_950) < radius)?.[3];
 }
 
 /** Streets that are closed to cars: stone lanes of old quarters, and the grounds of the temple. */
@@ -765,14 +794,14 @@ const SCRAMBLES: { name: string; lon: number; lat: number; bands: Band[] }[] = [
 /** Metres from a spot in degrees to the middle of a scramble. */
 const toScramble = (lon: number, lat: number, to: { lon: number; lat: number }) => {
   const [perLon, perLat] = metresPerDegree(lat);
-  return Math.hypot((lon - to.lon) * perLon, (lat - to.lat) * perLat);
+  return hypot((lon - to.lon) * perLon, (lat - to.lat) * perLat);
 };
 /** The stripes across junctions within so many metres, each as its four corners in longitude and latitude. */
 export function stripesNear(lon: number, lat: number, metres: number): Point[][] {
   return SCRAMBLES.filter((one) => toScramble(lon, lat, one) < metres + 40).flatMap((one) => {
     const [perLon, perLat] = metresPerDegree(one.lat);
     return one.bands.flatMap(({ from, to, long, turn, free = [0, 0] }) => {
-      const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+      const length = hypot(to[0] - from[0], to[1] - from[1]);
       const way: Point = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
       const across: Point = [Math.cos((turn * Math.PI) / 180), Math.sin((turn * Math.PI) / 180)];
       // The stripes are 45 cm wide, and so are the gaps between them.
@@ -809,7 +838,7 @@ const [STATION_EAST, STATION_NORTH] = metresPerDegree(STATION.lat);
 const atStation = ([east, north]: Point): Point => [xOf(STATION.lon + east / STATION_EAST), yOf(STATION.lat + north / STATION_NORTH)];
 
 /** Metres from there. */
-export const fromStation = (lon: number, lat: number) => Math.hypot((lon - STATION.lon) * STATION_EAST, (lat - STATION.lat) * STATION_NORTH);
+export const fromStation = (lon: number, lat: number) => hypot((lon - STATION.lon) * STATION_EAST, (lat - STATION.lat) * STATION_NORTH);
 
 /** A square or a car park, with the houses beside it. Each lies on a level of its own. */
 export interface Lot {
@@ -866,7 +895,7 @@ export function piece(points: Point[], from: number, to: number, shift = 0): Poi
   for (let i = 1; i < points.length; i++) {
     const [ax, ay] = points[i - 1];
     const [bx, by] = points[i];
-    const length = Math.hypot(bx - ax, by - ay);
+    const length = hypot(bx - ax, by - ay);
     if (length === 0) continue;
     const a = Math.max(0, (from - walked) / length);
     const b = Math.min(1, (to - walked) / length);
@@ -879,7 +908,7 @@ export function piece(points: Point[], from: number, to: number, shift = 0): Poi
   }
   return out;
 }
-export const lengthOf = (points: Point[]) => points.reduce((sum, [x, y], i) => (i ? sum + Math.hypot(x - points[i - 1][0], y - points[i - 1][1]) : 0), 0);
+export const lengthOf = (points: Point[]) => points.reduce((sum, [x, y], i) => (i ? sum + hypot(x - points[i - 1][0], y - points[i - 1][1]) : 0), 0);
 
 /** Metres of pavement on each side of a road. Wide ones leave as much for cars as the lines need that are really painted in Ginza, Akihabara, Shinjuku and Shibuya. */
 export const pavementOf = ({ width, half }: Pick<Road, "width" | "half">) => (half ? width / 2 - half : width >= 13 ? 3 + Math.max(0, width - 19) * 0.2 : width >= 9 ? 2 : width >= 7.5 ? 1.5 : 0);

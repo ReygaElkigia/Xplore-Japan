@@ -6,7 +6,7 @@ import { carsReach } from "./lanes";
 import { halfOf, isStone, type Junction, lengthOf, pavementOf, type Point, type Road } from "./map-data";
 import type { P2 } from "./mesh";
 import { Has, ribbonOf, rimOf } from "./road-plan";
-import { type Box, boxOf, inside, overlap } from "./shapes";
+import { type Box, boxOf, hypot, inside, overlap } from "./shapes";
 
 /**
  * The map and the 3D city were measured in different years, so that some houses stand at the very edge of a road or
@@ -112,7 +112,7 @@ export function doorsteps(streets: Street[], junctions: Junction[], local: (p: P
   }
   for (const piece of pieces) {
     const end = spotOn(piece, piece.long, 0);
-    const next = piece.stops.at(-1)![1] ? pieces.find((other) => other !== piece && !other.before && other.stops[0][1] && Math.hypot(other.at[0] - end[0], other.at[1] - end[1]) < 0.12) : undefined;
+    const next = piece.stops.at(-1)![1] ? pieces.find((other) => other !== piece && !other.before && other.stops[0][1] && hypot(other.at[0] - end[0], other.at[1] - end[1]) < 0.12) : undefined;
     if (!next) continue;
     [piece.after, next.before] = [next, piece];
     // Where a wall only bends a little, two widths would meet far away from there.
@@ -133,7 +133,7 @@ function piecesOf(front: Front): Piece[] {
     const start = Math.max(low, from);
     const long = Math.min(high, to) - start;
     if (long < 0.2) continue;
-    const l = Math.hypot(bx - ax, by - ay) || 1;
+    const l = hypot(bx - ax, by - ay) || 1;
     const way: P2 = [(bx - ax) / l, (by - ay) / l];
     found.push({ front, at: [ax + way[0] * (start - low), ay + way[1] * (start - low)], way, long, stops: [] });
   }
@@ -154,7 +154,7 @@ function roomBefore(piece: Piece, s: number, tar: Tar[], rims: P2[][], real?: Fo
     let wide = most;
     if (along > 0.77) {
       const [dx, dy] = [near.to[0] - wall[0], near.to[1] - wall[1]];
-      const far = Math.hypot(dx, dy);
+      const far = hypot(dx, dy);
       const faces = dx * out[0] + dy * out[1] > 0;
       // In a small street, one expects tar and a drain up to the walls.
       if (faces && half < 2.75 && half - far < 0.35) continue;
@@ -175,10 +175,10 @@ function onLine(line: P2[], x: number, y: number): { far: number; to: P2; s: num
   for (let i = 1; i < line.length; i++) {
     const [[ax, ay], [bx, by]] = [line[i - 1], line[i]];
     const [dx, dy] = [bx - ax, by - ay];
-    const l = Math.hypot(dx, dy) || 1e-9;
+    const l = hypot(dx, dy) || 1e-9;
     const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (l * l)));
     const to: P2 = [ax + dx * t, ay + dy * t];
-    const far = Math.hypot(x - to[0], y - to[1]);
+    const far = hypot(x - to[0], y - to[1]);
     if (far < best.far) best = { far, to, s: gone + l * t, way: [dx / l, dy / l] };
     gone += l;
   }
@@ -266,7 +266,7 @@ function lay(carpet: Carpet, piece: Piece, run: Stop[], own: (p: P2) => boolean)
   const paving: Look = { kind: Floor.Corner, seed, extra: [1, 0, 2, 1, 0][Math.floor(pick(2) * 5)] + 10 * Math.floor(pick(3) * 3) };
   const drain: Look = { kind: Floor.Road, seed, half: 5, has: road && !pavementOf(road) ? Has.lids : Has.gutter, length: 1000 };
   let gone = pick(4) * 20;
-  const marks = ribs.map((rib, i) => (gone += i ? Math.hypot(rib.at(0)[0] - ribs[i - 1].at(0)[0], rib.at(0)[1] - ribs[i - 1].at(0)[1]) : 0));
+  const marks = ribs.map((rib, i) => (gone += i ? hypot(rib.at(0)[0] - ribs[i - 1].at(0)[0], rib.at(0)[1] - ribs[i - 1].at(0)[1]) : 0));
   let part: number[] = [];
   const mine = (i: number) => own([(ribs[i].foot[0] + ribs[i + 1].foot[0]) / 2, (ribs[i].foot[1] + ribs[i + 1].foot[1]) / 2]);
   ribs.forEach((_, i) => {

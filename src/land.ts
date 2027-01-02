@@ -4,7 +4,8 @@ import type { Walls } from "./footprints";
 import type { LandReply, LandRequest } from "./land.worker";
 import type { Net } from "./net";
 import { SHARPEST } from "./ground";
-import { fromStation } from "./map-data";
+import type { GroundPicture } from "./ground-nodes";
+import { fromStation, metresPerDegree } from "./map-data";
 import { LEVEL } from "./relief";
 import type { Paved } from "./road-plan";
 import type { Shore } from "./shore-plan";
@@ -166,8 +167,20 @@ export class Land {
     return points;
   }
 
+  /** Levels the land up to so many metres around a spot. That takes a while, so it begins before anybody asks for that land. */
+  ahead(lon: number, lat: number, reach: number): void {
+    const [perLon, perLat] = metresPerDegree(lat);
+    const steps = [0, -reach, reach];
+    this.heights(steps.flatMap((x) => steps.flatMap((y) => [lon + x / perLon, lat + y / perLat]))).catch(() => {});
+  }
+
+  /** The ground up to so many metres around a spot as the shaders want it, see ground-nodes.ts. `arrival` is the height where the player came. */
+  async picture(lon: number, lat: number, reach: number, arrival: number): Promise<GroundPicture> {
+    return (await this.ask<GroundPicture>({ what: "picture", lon, lat, reach, arrival }))!;
+  }
+
   /** Heights of points given as longitude, latitude, longitude and so on. NaN where unknown. With `street`, those of bridges count too. */
-  async heights(points: number[], street = false): Promise<Float32Array> {
+  async heights(points: ArrayLike<number>, street = false): Promise<Float32Array> {
     return (await this.ask({ what: "points", points: Float64Array.from(points), street }))!;
   }
 }

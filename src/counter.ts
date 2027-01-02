@@ -1,7 +1,7 @@
 import { type Food, itemOf } from "./items";
 import type { Region } from "./mesh";
 import { standing } from "./portraits";
-import { GOTHIC } from "./signs";
+import { GOTHIC } from "./typefaces";
 
 /**
  * The picture for whatever one gets something from: drinks machines with the bins beside them, and the stand with

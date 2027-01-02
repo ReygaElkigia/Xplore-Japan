@@ -1,7 +1,7 @@
-import { type Front, inSteps, type Kind, STEP, type Wall } from "./bays";
+import { baysOf, BEFORE, cornerOf, type Front, inSteps, type Kind, spotOn, STEP, type Wall } from "./bays";
 import { mixed, type Order, sortHouses } from "./house-order";
-import type { P3 } from "./mesh";
-import { type Crossing, withinHouse } from "./shapes";
+import type { P2, P3 } from "./mesh";
+import { type Crossing, hypot, withinHouse } from "./shapes";
 
 /**
  * Finds out how long and high each wall of the city is, and how much of it one can see between the houses
@@ -21,7 +21,16 @@ const BEND = 0.88;
 const LEVEL = 1.2;
 const RAISED = 2.5;
 /** A shop needs so many metres of wall. */
-export const NARROWEST = 2.3;
+const NARROWEST = 2.3;
+/** Below a roof that slants along the wall, shops and doors need so many metres, and more where the wall goes higher than one floor. */
+const UNDER = { roof: 2.9, steps: 4, floor: 6 };
+/** A wall slants if some of it goes up over its top by so many metres. */
+const UNEVEN = 0.3;
+/** Two walls meet at a corner where their ends are so close. A shop goes on there if it reaches that far, and there is no corner where the walls run on nearly the same way. */
+const MEET = 0.35;
+const ONWARD = 0.95;
+/** The shader gets `Turn.beyond` in steps of so many metres, up to 127 of them each way. */
+export const AWAY = 0.1;
 /** Metres in front of a wall at which nothing else may stand: for windows, and for a shop. */
 const CLOSE = [0.12, 0.6];
 const FREE = [1.2, 2.1];
@@ -45,6 +54,11 @@ export interface Axes {
 export interface Run extends Wall {
   owner: number;
   low: number;
+  /** From where to where it is too low for a shop or a door. */
+  lows: Stretch[];
+  /** Whether it goes on above its `top`, as below a gable, and whether it begins where its house does. */
+  slants: boolean;
+  deep: boolean;
   /** Its corners, by their place among the `members` of the part. */
   first: number;
   count: number;
@@ -53,15 +67,22 @@ export interface Run extends Wall {
   after: boolean;
 }
 
+/** From where to where along a wall. */
+type Stretch = [from: number, to: number];
+
 /** What is known about a piece of a city file, in metres east, north and up of its origin. */
 export interface Part extends Order {
   runs: Run[];
   /** The points at the corners of all triangles, one wall after the other. */
   members: Uint32Array;
+  /** Which of them are at the foot of their wall. */
+  feet: Uint8Array;
   /** For the shader: where along its wall each point is, how long that is, and from where to where one sees it. */
   along: Uint16Array<ArrayBuffer>;
   /** Also for the shader: how far it is up to the top of the building and to that of the wall, and to the middle of the front. */
   around: Int16Array<ArrayBuffer>;
+  /** And its `corners`: both numbers, with a mark at the first one of a wall that slants, and how far it is beyond each of them. The second one counts twice, and one more at the points that go on into the ground. */
+  turns: Uint16Array<ArrayBuffer>;
   /** Everything near the ground, and the roofs above, nine numbers for each triangle. The walls right at the ground come first. */
   low: Float32Array<ArrayBuffer>;
   uprights: number;
@@ -98,18 +119,26 @@ interface Upright {
 const UPRIGHT = 1;
 const THIN = 2;
 
+/** What became of the houses of a file, see canopies.ts and passages.ts. */
+export interface Changes {
+  /** Those whose lower side one sees: roofs without walls, and what hangs between two other houses. */
+  open?: ReadonlySet<number>;
+  /** How high the ground is at those that changed. What is left of them may begin far over it. */
+  grounds?: ReadonlyMap<number, number>;
+}
+
 /** Reads the walls out of the triangles of a file, and sorts those by the houses that they belong to. */
-export function measure(points: Float32Array, corners: Uint16Array | Uint32Array, owners: ArrayLike<number> | undefined, normals: Float32Array | undefined, axes: Axes): Part {
+export function measure(points: Float32Array, corners: Uint16Array | Uint32Array, owners: ArrayLike<number> | undefined, normals: Float32Array | undefined, axes: Axes, { open, grounds }: Changes = {}): Part {
   const [x, y, z] = [axes.east, axes.north, axes.up].map((axis) => along(points, axis));
   // All files go through the same kinds of lists. For each other kind, the browser would make this code anew.
   const list = new Uint32Array(corners);
   const whose = ownersOf(owners, x.length);
   const houses = whose.reduce((most, owner) => (owner > most ? owner : most), 0) + 1;
-  const { walls: many, once, stretches, sizes } = sortHouses(points, [x, y, z], list, whose, houses);
+  const { walls: many, once, stretches, sizes } = sortHouses(points, [x, y, z], list, whose, houses, open);
   corners.set(list);
   const shape: Shape = { x, y, z, corners: list, whose, houses, many, deepest: lowestOf(z, list, whose, houses, once) };
   const upright = uprightOf(shape, normals, axes, once);
-  const walls = wallsOf(shape, upright, neighboursOf(points, shape, upright.wall));
+  const walls = wallsOf(shape, upright, neighboursOf(points, shape, upright.wall), grounds);
   return { runs: walls.runs, ...numbersOf(shape, walls), ...nearGround(shape, upright.wall), box: boxAround(points), stretches, sizes };
 }
 
@@ -164,7 +193,7 @@ function uprightOf({ x, y, z, corners, whose, houses, many, deepest }: Shape, no
     const owner = whose[a];
     const base = deepest[owner];
     volume[owner] += (x[a] - x[base]) * px + (y[a] - y[base]) * py + (z[a] - z[base]) * pz;
-    const twice = Math.hypot(px, py, pz);
+    const twice = hypot(px, py, pz);
     const longest = Math.sqrt(Math.max(ux * ux + uy * uy + uz * uz, vx * vx + vy * vy + vz * vz, (ux - vx) ** 2 + (uy - vy) ** 2 + (uz - vz) ** 2));
     if (!longest) continue;
     const thin = twice < longest * 0.06;
@@ -174,9 +203,9 @@ function uprightOf({ x, y, z, corners, whose, houses, many, deepest }: Shape, no
       const [e, n, u] = [i * east[0] + j * east[1] + k * east[2], i * north[0] + j * north[1] + k * north[2], i * up[0] + j * up[1] + k * up[2]];
       const agree = e * ox + n * oy + u * oz;
       // The way that the file gives for a whole wall is steadier than that of one small triangle.
-      if (Math.abs(Math.hypot(e, n, u) - 1) < 0.1 && (thin || !(Math.abs(agree) < 0.95))) [ox, oy, oz] = agree < 0 ? [-e, -n, -u] : [e, n, u];
+      if (Math.abs(hypot(e, n, u) - 1) < 0.1 && (thin || !(Math.abs(agree) < 0.95))) [ox, oy, oz] = agree < 0 ? [-e, -n, -u] : [e, n, u];
     }
-    const flat = Math.hypot(ox, oy);
+    const flat = hypot(ox, oy);
     if (!(Math.abs(oz) <= 0.5) || !flat) continue;
     wall[t] = thin ? UPRIGHT | THIN : UPRIGHT;
     nx[t] = ox / flat;
@@ -252,7 +281,7 @@ interface Walls {
   s: Float32Array;
 }
 /** Goes from triangle to triangle, as long as they face about the same way. */
-function wallsOf(shape: Shape, { wall, nx, ny, volume }: Upright, { same, across }: Neighbours): Walls {
+function wallsOf(shape: Shape, { wall, nx, ny, volume }: Upright, { same, across }: Neighbours, grounds?: ReadonlyMap<number, number>): Walls {
   const { x, y, z, corners, whose, many, deepest } = shape;
   const order = new Uint32Array(many);
   const seen = new Uint8Array(many);
@@ -313,10 +342,10 @@ function wallsOf(shape: Shape, { wall, nx, ny, volume }: Upright, { same, across
     const turned = volume[owner] < 0;
     for (let i = first; i < filled; i++) for (let e = order[i] * 3, end = e + 3; e < end; e++) s[e] = turned ? most - s[e] : s[e] - least;
     const way = Math.abs(ny[start]) > Math.abs(nx[start]) ? 1 : 0;
-    const run: Run = { owner, long, way, low, top: high, foot: [], first, count: filled - first, from: 0, to: long, shop: false, before: false, after: false };
-    if (long > 0.8 && high - low > 2) run.top = eavesOf(run, walls, shape);
+    const run: Run = { owner, long, way, low, lows: [], slants: false, deep: false, top: high, foot: [], first, count: filled - first, from: 0, to: long, shop: false, corners: [undefined, undefined], before: false, after: false };
+    if (long > 0.8 && high - low > 2) Object.assign(run, eavesOf(run, walls, shape));
     // Of what is higher, nobody has to know where it stands.
-    const ground = z[deepest[owner]];
+    const ground = grounds?.get(owner) ?? z[deepest[owner]];
     if (low < ground + RAISED) footOf(run, ground + LEVEL, walls, shape);
     walls.runs.push(run);
   }
@@ -324,7 +353,7 @@ function wallsOf(shape: Shape, { wall, nx, ny, volume }: Upright, { same, across
 }
 
 /** What the shader has to know: about each wall, and what the walls of a house have in common, which is how high most of it is and where its front stands. */
-function numbersOf({ x, y, z, corners, houses, deepest }: Shape, { runs, order, filled, s }: Walls): Pick<Part, "members" | "along" | "around"> {
+function numbersOf({ x, y, z, corners, houses, deepest }: Shape, { runs, order, filled, s }: Walls): Pick<Part, "members" | "feet" | "along" | "around" | "turns"> {
   const tops = new Float32Array(houses);
   const largest = new Float32Array(houses);
   const front: (Run | undefined)[] = new Array(houses);
@@ -336,12 +365,14 @@ function numbersOf({ x, y, z, corners, houses, deepest }: Shape, { runs, order, 
   }
   const along = new Uint16Array(x.length * 4);
   const around = new Int16Array(x.length * 4);
+  const turns = new Uint16Array(x.length * 4);
   const members = new Uint32Array(filled * 3);
+  const feet = new Uint8Array(filled * 3);
   for (const run of runs) {
-    const { owner, long, way, top, first, foot } = run;
+    const { owner, long, way, low, top, slants, first, foot } = run;
     const [ax, ay, bx, by] = front[owner]?.foot ?? foot;
     // A step out of the house, where the street should be.
-    const wide = Math.hypot(bx - ax, by - ay) || 1;
+    const wide = hypot(bx - ax, by - ay) || 1;
     const [east, north] = ax === undefined ? [x[corners[order[first] * 3]], y[corners[order[first] * 3]]] : [(ax + bx) / 2 + (by - ay) / wide, (ay + by) / 2 - (bx - ax) / wide];
     const most = inSteps(long);
     for (let i = first; i < first + run.count; i++)
@@ -349,20 +380,25 @@ function numbersOf({ x, y, z, corners, houses, deepest }: Shape, { runs, order, 
         const e = order[i] * 3 + k;
         const c = corners[e];
         members[i * 3 + k] = c;
+        if (z[c] < low + 0.1) feet[i * 3 + k] = 1;
         along[c * 4] = Math.min(LONGEST, inSteps(s[e])) + way * EAST;
         along[c * 4 + 1] = along[c * 4 + 3] = most;
         around[c * 4] = (tops[owner] - z[c]) / STEP;
         around[c * 4 + 1] = (top - z[c]) / STEP;
         around[c * 4 + 2] = (east - x[c]) / STEP;
         around[c * 4 + 3] = (north - y[c]) / STEP;
+        turns[c * 4] = slants ? MARK : 0;
       }
   }
   for (const run of runs) [run.first, run.count] = [run.first * 3, run.count * 3];
-  return { members, along, around };
+  return { members, feet, along, around, turns };
 }
 
-/** The height up to which a wall goes over nearly all of its length. Of one with steps, that of the highest part. */
-function eavesOf({ long, first, count, top }: Run, { order, s }: Walls, { z, corners }: Shape): number {
+/**
+ * The height up to which a wall goes over nearly all of its length. Of one with steps, that of the highest part, and
+ * under a low roof that slants along the wall, that of the lowest place where a shop or a door still fits.
+ */
+function eavesOf({ long, first, count, low: base, top }: Run, { order, s }: Walls, { z, corners }: Shape): Pick<Run, "top" | "lows" | "slants"> {
   const parts = Math.min(tops.length, Math.ceil(long / 0.6));
   tops.fill(-Infinity, 0, parts);
   for (let i = first; i < first + count; i++) {
@@ -377,16 +413,28 @@ function eavesOf({ long, first, count, top }: Run, { order, s }: Walls, { z, cor
       }
     }
   }
+  const places = [...tops.subarray(0, parts)];
   const known = sorted(parts);
-  if (!known) return top;
-  const eaves = tops[Math.floor(known * 0.12)];
+  if (!known) return { top, lows: [], slants: false };
+  const [eaves, most] = [tops[Math.floor(known * 0.12)], tops[known - 1]];
   let [below, above] = [0, 0];
   const low = tops[0] - 2;
   for (let i = 0; i < known; i++) {
     below += Math.min(tops[i], eaves) - low;
     above += Math.max(0, tops[i] - eaves);
   }
-  return above < 0.28 * below ? eaves : top;
+  const stepped = most > base + UNDER.floor;
+  const least = base + (stepped ? UNDER.steps : UNDER.roof);
+  const level = above < 0.28 * below || most < least;
+  const lows: Stretch[] = [];
+  let lowest = most;
+  places.forEach((high, n) => {
+    if (high < (level ? Math.min(least, eaves - UNEVEN) : least)) return void lows.push([(n * long) / parts, ((n + 1) * long) / parts]);
+    // Halfway to the next place, the roof is about that much lower.
+    for (const next of [places[n - 1], places[n + 1]]) if (next !== undefined && next > -Infinity) lowest = Math.min(lowest, high, (high + next) / 2);
+  });
+  if (level) return { top: eaves, lows, slants: most > eaves + UNEVEN };
+  return stepped ? { top, lows, slants: false } : { top: lowest, lows, slants: most > lowest + UNEVEN };
 }
 /** How high a wall is at some places along it. There are a hundred thousand walls, so this list is used again for each. */
 const tops = new Float64Array(32);
@@ -427,7 +475,7 @@ function footOf(run: Run, level: number, { order, s }: Walls, { x, y, z, corners
       const [ax, ay, bx, by, from, to] = foot.slice(n - 6);
       const [ux, uy, vx, vy] = [bx - ax, by - ay, piece[2] - piece[0], piece[3] - piece[1]];
       // Pieces of one straight wall become one.
-      if (piece[4] < to + 0.05 && Math.abs(ux * vy - uy * vx) < 0.02 * Math.hypot(ux, uy) * Math.hypot(vx, vy)) {
+      if (piece[4] < to + 0.05 && Math.abs(ux * vy - uy * vx) < 0.02 * hypot(ux, uy) * hypot(vx, vy)) {
         if (piece[5] > to) foot.splice(n - 4, 4, piece[2], piece[3], from, piece[5]);
         continue;
       }
@@ -545,7 +593,7 @@ export class Town {
       house.top = Math.max(house.top, top + at[2]);
       for (let i = 0; i < foot.length; i += 6) {
         const [ax, ay, bx, by] = [foot[i] + at[0], foot[i + 1] + at[1], foot[i + 2] + at[0], foot[i + 3] + at[1]];
-        const wide = Math.hypot(bx - ax, by - ay);
+        const wide = hypot(bx - ax, by - ay);
         // To the right along the wall, for who looks at it: outside is on the right hand of that way.
         house.sides.push(ax, ay, bx, by, (by - ay) / wide, (ax - bx) / wide);
         house.west = Math.min(house.west, ax, bx);
@@ -591,6 +639,17 @@ export class Town {
       const around = this.near(house, FREE.at(-1)!).filter((other) => other === house || other.name !== house.name || other.file === house.file);
       for (const run of house.runs) if (this.fit(house, run, around)) changed.add(house.part);
     }
+    // Shops go on from one piece of a house to the next.
+    const joined = new Set<House>();
+    for (const house of this.stale) {
+      if (joined.has(house)) continue;
+      const pieces = this.versions.get(house.name)!.filter(({ file }) => file === house.file);
+      const turned = joinCorners(pieces.flatMap(({ runs, part: { at, part } }) => runs.map((run) => ({ run, part, at }))), true);
+      for (const piece of pieces) {
+        joined.add(piece);
+        if (turned.has(piece.part.part)) changed.add(piece.part);
+      }
+    }
     this.stale.clear();
     return new Set([...this.parts].filter(([, placed]) => changed.has(placed)).map(([id]) => id));
   }
@@ -598,6 +657,9 @@ export class Town {
   /** The numbers for the shader, once `settle` has changed them. */
   along(id: number): Uint16Array<ArrayBuffer> {
     return this.parts.get(id)!.part.along;
+  }
+  turns(id: number): Uint16Array<ArrayBuffer> {
+    return this.parts.get(id)!.part.turns;
   }
 
   /** The walls at the street within so many metres of a spot, for who has the ways east, north and up from there: `turn` leads to those. */
@@ -607,11 +669,11 @@ export class Town {
       const ground = Math.min(...this.best(name).map((piece) => piece.low)) - part.at[2];
       const [ox, oy, oz] = [part.at[0] - x, part.at[1] - y, part.at[2] - z];
       const turned = (px: number, py: number, pz: number) => [0, 3, 6].map((k) => turn[k] * (px + ox) + turn[k + 1] * (py + oy) + turn[k + 2] * (pz + oz));
-      for (const { long, way, foot, from, to, shop, low, top } of runs) {
-        if (!foot.length || to - from < 1 || low >= ground + RAISED) continue;
+      for (const { long, way, foot, from, to, shop, corners, low, top, passage } of runs) {
+        if (!foot.length || (to - from < 1 && !passage) || low >= ground + RAISED) continue;
         const moved: number[] = [];
         for (let i = 0; i < foot.length; i += 6) moved.push(...turned(foot[i], foot[i + 1], low).slice(0, 2), ...turned(foot[i + 2], foot[i + 3], low).slice(0, 2), foot[i + 4], foot[i + 5]);
-        found.push({ ...kind, long, way, foot: moved, from, to, shop, top: turned(foot[0], foot[1], top)[2] });
+        found.push({ ...kind, long, way, foot: moved, from, to, shop, corners, top: turned(foot[0], foot[1], top)[2], passage });
       }
     }
     return found;
@@ -654,14 +716,14 @@ export class Town {
     const pieces: Piece[] = [];
     for (let i = 0; i < foot.length; i += 6) {
       const [ax, ay, bx, by] = [foot[i], foot[i + 1], foot[i + 2], foot[i + 3]];
-      const wide = Math.hypot(bx - ax, by - ay);
+      const wide = hypot(bx - ax, by - ay);
       const piece = { x: ax + ox, y: ay + oy, ux: (bx - ax) / wide, uy: (by - ay) / wide, wide, from: foot[i + 4], to: foot[i + 5], facing: others };
       piece.facing = others.filter((other) => faces(piece, other));
       pieces.push(piece);
     }
     /** Where other houses are, so many metres in front of the wall. */
-    const covered = (distances: number[]): [number, number][] => {
-      const found: [number, number][] = [];
+    const covered = (distances: number[]): Stretch[] => {
+      const found: Stretch[] = [];
       for (const piece of pieces)
         for (const out of distances)
           for (const { sides } of piece.facing) {
@@ -716,14 +778,18 @@ function crossed({ x, y, ux, uy }: Piece, out: number, sides: number[]): Crossin
  * Finds the longest stretch of a wall that no other house covers. `covered` says where others are, so many metres
  * in front of it. Gives whether something has changed.
  */
-export function fitRun({ along, members }: Part, run: Run, covered: (distances: number[]) => [from: number, to: number][]): boolean {
-  const { long, low, top, first, count } = run;
-  const [close, gaps] = [covered(CLOSE), gapsOf(run)];
+export function fitRun({ along, members }: Part, run: Run, covered: (distances: number[]) => Stretch[]): boolean {
+  const { long, low, lows, top, first, count } = run;
+  const [close, gaps] = [[...covered(CLOSE), ...lows], gapsOf(run)];
   let [from, to] = longest([...close, ...gaps, ...covered(FREE)], long);
   const shop = to - from >= NARROWEST && top - low > 2.6;
   if (!shop) [from, to] = longest([...close, ...gaps], long);
-  const share = (a: number, b: number) => close.some(([c, d]) => Math.min(b, d) - Math.max(a, c) > 0.5 * (b - a));
-  const next = { from, to, shop, before: from > 0.05 && share(0, from), after: to < long - 0.05 && share(to, long) };
+  /** Whether nothing fits on a part of it: most of that is covered, or the roof comes down there. */
+  const bare = (a: number, b: number) => {
+    const shared = ([c, d]: Stretch) => Math.min(b, d) - Math.max(a, c);
+    return b - a > 0.05 && (close.some((part) => shared(part) > 0.5 * (b - a)) || lows.some((part) => shared(part) > 0.3));
+  };
+  const next = { from, to, shop, before: bare(0, from), after: bare(to, long) };
   const same = Math.abs(run.from - from) < STEP && Math.abs(run.to - to) < STEP && run.shop === shop && run.before === next.before && run.after === next.after;
   if (same) return false;
   Object.assign(run, next);
@@ -732,9 +798,124 @@ export function fitRun({ along, members }: Part, run: Run, covered: (distances: 
   return true;
 }
 
+/** One end of a wall: the left one is 0, and the right one 1. */
+interface End {
+  run: Run;
+  end: 0 | 1;
+  /** Where its part is, where the end is, and the way along the wall there. */
+  origin: P3;
+  x: number;
+  y: number;
+  ux: number;
+  uy: number;
+  /** The other end of the wall, and that of another wall at the same corner. */
+  other?: End;
+  meets?: End;
+  /** One that the shop here goes on to, and so on, up to the one that stands for all of them. */
+  next?: End;
+}
+const lastOf = (end: End): End => (end.next ? lastOf(end.next) : end);
+function join(a: End, b: End): void {
+  const [p, q] = [lastOf(a), lastOf(b)];
+  if (p !== q) p.next = q;
+}
+/** How far it is from a corner to where the street is measured at the far end of the shop on its other side. */
+function beyond({ run, end, origin, meets }: End): P2 {
+  // Where the corner is cut off, that is behind the short wall there.
+  let far = meets;
+  for (let i = 0; far && !far.run.shop && i < 3; i++) far = far.other!.meets;
+  if (!far) return [0, 0];
+  const bays = baysOf(far.run, "shop");
+  const { at, wide } = far.end ? bays.at(-1)! : bays[0];
+  const { at: [x, y], turn } = spotOn(far.run, at + wide * (0.5 + (far.end ? -1 : 1) * BEFORE.aside));
+  const { at: [u, v] } = spotOn(run, end ? run.to : run.from);
+  return [x + far.origin[0] + Math.sin(turn) * BEFORE.out - u - origin[0], y + far.origin[1] - Math.cos(turn) * BEFORE.out - v - origin[1]].map((metres) => Math.round(Math.min(127, Math.max(-127, metres / AWAY))) * AWAY) as P2;
+}
+
+/**
+ * Finds the shops that go on around a corner of their house, so that no corner has a book shop on one side and noodles
+ * on the other. `walls` are all those of a house, with the parts that they belong to and where those are. A shop gets
+ * the number of its longest wall, which is the same in all versions of the house. Those walls that stand on the ground
+ * may also go on into it. Gives the parts in which something changed.
+ */
+export function joinCorners(walls: { run: Run; part: Pick<Part, "members" | "feet" | "turns">; at: P3 }[], deepen = false): Set<unknown> {
+  const ends: End[] = [];
+  /** The left ends by the square metre that they are in. */
+  const starts = new Map<string, End[]>();
+  for (const { run, at: origin } of walls) {
+    const { foot, from, to, long, shop, low, top } = run;
+    if (!foot.length) continue;
+    // Around a corner that is cut off, a shop goes on as well, although the short wall has no room for it.
+    const [left, right] = [from < MEET, to > long - MEET];
+    const passed = !shop && left && right && long < NARROWEST && top - low > 2.6;
+    if (!shop && !passed) continue;
+    const pair = ([0, 1] as const).map((end): End => {
+      const [ax, ay, bx, by] = end ? foot.slice(-6) : foot;
+      const wide = hypot(bx - ax, by - ay) || 1;
+      return { run, end, origin, x: (end ? bx : ax) + origin[0], y: (end ? by : ay) + origin[1], ux: (bx - ax) / wide, uy: (by - ay) / wide };
+    });
+    [pair[0].other, pair[1].other] = [pair[1], pair[0]];
+    if (passed || baysOf(run, "shop").length === 1) join(pair[0], pair[1]);
+    if (left) {
+      const key = `${Math.floor(pair[0].x)},${Math.floor(pair[0].y)}`;
+      starts.set(key, [...(starts.get(key) ?? []), pair[0]]);
+      ends.push(pair[0]);
+    }
+    if (right) ends.push(pair[1]);
+  }
+  for (const a of ends) {
+    if (!a.end) continue;
+    for (const i of [-1, 0, 1])
+      for (const j of [-1, 0, 1])
+        for (const b of starts.get(`${Math.floor(a.x) + i},${Math.floor(a.y) + j}`) ?? [])
+          // At a corner that sticks out, the way around the house turns to the left.
+          if (b.run !== a.run && hypot(b.x - a.x, b.y - a.y) < MEET && a.ux * b.uy - a.uy * b.ux > 0 && a.ux * b.ux + a.uy * b.uy < ONWARD) {
+            join(a, b);
+            a.meets ??= b;
+            b.meets ??= a;
+          }
+  }
+  const numbers = new Map<End, { runs: Set<Run>; number: number }>();
+  for (const end of ends) {
+    if (!end.run.shop) continue;
+    const group = numbers.get(lastOf(end)) ?? { runs: new Set(), number: 0 };
+    group.runs.add(end.run);
+    group.number = Math.max(group.number, cornerOf(end.run, end.end));
+    numbers.set(lastOf(end), group);
+  }
+  const corners = new Map<Run, Run["corners"]>();
+  for (const end of ends) {
+    const group = numbers.get(lastOf(end));
+    if (!end.run.shop || group!.runs.size < 2) continue;
+    if (!corners.has(end.run)) corners.set(end.run, [undefined, undefined]);
+    corners.get(end.run)![end.end] = { shop: group!.number, beyond: beyond(end) };
+  }
+  const changed = new Set<unknown>();
+  const ground = Math.min(...walls.map(({ run, at }) => run.low + at[2]));
+  const numbersFor = ({ corners: [left, right], slants }: Pick<Run, "corners" | "slants">) => [
+    (left?.shop ?? 0) + (slants ? MARK : 0),
+    (right?.shop ?? 0) * 2,
+    ...[left, right].map((turn) => (turn ? turn.beyond.reduce((sum, metres, i) => sum + (Math.round(metres / AWAY) + 128) * 256 ** i, 0) : 0)),
+  ];
+  for (const { run, part, at } of walls) {
+    const next: Pick<Run, "corners" | "slants"> = { slants: run.slants, corners: corners.get(run) ?? [undefined, undefined] };
+    const deep = deepen && run.low + at[2] < ground + 0.3;
+    const [old, fresh] = [numbersFor(run), numbersFor(next)];
+    if (deep === run.deep && fresh.every((n, i) => n === old[i])) continue;
+    Object.assign(run, { corners: next.corners, deep });
+    for (let i = run.first; i < run.first + run.count; i++) {
+      const point = part.members[i] * 4;
+      part.turns.set(fresh, point);
+      if (deep) part.turns[point + 1] += part.feet[i];
+    }
+    changed.add(part);
+  }
+  return changed;
+}
+
 /** Where there is no wall at the street, because only the upper floors go on. */
-function gapsOf({ foot, long }: Run): [number, number][] {
-  const gaps: [number, number][] = [];
+function gapsOf({ foot, long }: Run): Stretch[] {
+  const gaps: Stretch[] = [];
   let at = 0;
   for (let i = 0; i <= foot.length; i += 6) {
     const [from, to] = i < foot.length ? [foot[i + 4], foot[i + 5]] : [long, long];
@@ -745,9 +926,9 @@ function gapsOf({ foot, long }: Run): [number, number][] {
 }
 
 /** The longest part of a wall that nothing covers, or an empty one. */
-function longest(covered: [number, number][], long: number): [number, number] {
+function longest(covered: Stretch[], long: number): Stretch {
   covered.sort((a, b) => a[0] - b[0]);
-  let best: [number, number] = [0, 0];
+  let best: Stretch = [0, 0];
   let free = 0;
   for (const [from, to] of [...covered, [long, long] as const]) {
     if (from - free > best[1] - best[0]) best = [free, from];

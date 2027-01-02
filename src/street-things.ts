@@ -1,9 +1,10 @@
+import { type Picture, shapeOf } from "./art";
 import { Use } from "./handles";
 import { CELL, COUNTER } from "./counter";
-import { type Light, type Mesh, type P2, type P3, type Paint, Stuff } from "./mesh";
+import { type Light, type Mesh, type P2, type P3, type Paint, type Region, Stuff } from "./mesh";
 import { Lamp, lampCode, type Signal } from "./signals";
 import { TALL_GLOW, TALL_SIGNS, WIDE_GLOW, WIDE_SIGNS } from "./signs";
-import { poleAd, poleNumber } from "./street-details";
+import { poleAd, poleNumber, print } from "./street-details";
 import { SIGNS } from "./street-sheet";
 
 /** What stands and hangs along Japanese streets. Fronts are at y < 0, sizes in metres. */
@@ -17,7 +18,7 @@ const WIRE = paint(Stuff.Wire, 28, 28, 30);
 const WHITE = paint(Stuff.Plain, 232, 232, 228);
 const LAMP = paint(Stuff.Glow, 255, 244, 214);
 const SHEET = paint(Stuff.LitSheet, 255, 255, 255);
-const CLOTH = paint(Stuff.Sheet, 255, 255, 255);
+const CLOTH = paint(Stuff.Flag, 255, 255, 255);
 const TILES = paint(Stuff.Tiles, 108, 112, 120);
 const TIMBER = paint(Stuff.Plain, 74, 48, 32);
 
@@ -246,26 +247,32 @@ export function hangingSign(m: Mesh, z: number, width: number, height: number, s
 }
 const corners = ([a, b, c, d]: [number, number, number, number]): [P2, P2, P2, P2] => [[a, b], [c, b], [c, d], [a, d]];
 
-/** The lit box over a shop, with its back at the wall. A long one has bare ends. `opens` tells when it is lit: from so many of all shops on. */
-export function shopSign(m: Mesh, z: number, width: number, height: number, sign: number, opens: number): void {
+/**
+ * The lit box over a shop, with its back at the wall. A long one has bare ends, and at `corners` of the house, left and
+ * right, it meets the box on the other wall. `opens` tells when it is lit: from so many of all shops on.
+ */
+export function shopSign(m: Mesh, z: number, width: number, height: number, sign: number, opens: number, corners = [false, false]): void {
   const [left, low, right, high] = WIDE_SIGNS[sign];
   const [half, art, front] = [width / 2, Math.min(width, 4.9) / 2, -0.17];
-  m.box(DARK, -half - 0.03, front + 0.01, z - 0.03, half + 0.03, 0.05, z + height + 0.03, true);
-  for (const [a, b, u, v] of [[-half, -art, left, left], [-art, art, left, right], [art, half, right, right]]) if (b > a) m.wall(SHEET, [a, front], [b, front], z, z + height, [u, low, v, high], opens);
+  const [from, to] = corners.map((corner) => half + (corner ? 0.15 - front - 0.005 : 0));
+  m.box(DARK, -from - (corners[0] ? 0 : 0.03), front + 0.01, z - 0.03, to + (corners[1] ? 0 : 0.03), 0.05, z + height + 0.03, true);
+  for (const [a, b, u, v] of [[-from, -art, left, left], [-art, art, left, right], [art, to, right, right]]) if (b > a) m.wall(SHEET, [a, front], [b, front], z, z + height, [u, low, v, high], opens);
 }
 
+/** Metres from one small sign to the next above it. */
+export const STORY = 0.43;
 /** Small signs above each other, one for each floor of the building. */
 export function signStack(m: Mesh, z: number, count: number, first: number): void {
-  const [width, height] = [1.5, 0.52];
+  const [width, height] = [1.5, STORY - 0.05];
   m.lamp(0, -1, WIDE_GLOW[first % 24], 6, 0.45);
   for (let i = 0; i < count; i++) {
-    const [low, region] = [z + i * (height + 0.05), WIDE_SIGNS[(first + i * 5) % 24]];
+    const [low, region] = [z + i * STORY, WIDE_SIGNS[(first + i * 5) % 24]];
     m.box(DARK, -0.1, -width - 0.2, low, 0.1, -0.2, low + height, true);
     m.quad(SHEET, [[-0.11, -0.22, low + 0.02], [-0.11, -width - 0.18, low + 0.02], [-0.11, -width - 0.18, low + height - 0.02], [-0.11, -0.22, low + height - 0.02]], corners(region));
     m.quad(SHEET, [[0.11, -width - 0.18, low + 0.02], [0.11, -0.22, low + 0.02], [0.11, -0.22, low + height - 0.02], [0.11, -width - 0.18, low + height - 0.02]], corners(region));
   }
-  m.bar(STEEL, [0, -0.2, z - 0.2], [0, -0.2, z + count * (height + 0.05) + 0.2], 0.08);
-  for (const h of [z, z + count * (height + 0.05)]) m.bar(STEEL, [0, 0.3, h], [0, -0.2, h], 0.06);
+  m.bar(STEEL, [0, -0.2, z - 0.2], [0, -0.2, z + count * STORY + 0.2], 0.08);
+  for (const h of [z, z + count * STORY]) m.bar(STEEL, [0, 0.3, h], [0, -0.2, h], 0.06);
 }
 
 /** A lit box on the pavement in front of a shop. */
@@ -282,7 +289,7 @@ export function banner(m: Mesh, sign: number): void {
   m.post(WHITE, 0, 0, 0.1, 2.5, 0.015, 4);
   m.bar(WHITE, [0, 0, 2.45], [0.55, 0, 2.45], 0.02);
   const [a, b, c, d] = TALL_SIGNS[sign];
-  m.quad(CLOTH, [[0.02, 0, 0.65], [0.52, -0.08, 0.68], [0.53, 0, 2.43], [0.02, 0, 2.43]], corners([a, b, c, d]));
+  m.quad(CLOTH, [[0.02, 0, 0.65], [0.52, -0.08, 0.68], [0.53, 0, 2.43], [0.02, 0, 2.43]], corners([a, b, c, d]), undefined, 0.02);
 }
 
 /** Red paper lantern of a place to eat. */
@@ -319,11 +326,34 @@ export function awning(m: Mesh, length: number, z: number, deep: number, color: 
   }
 }
 
-/** A large advertisement flat on a wall, in a dark frame. */
-export function wallBoard(m: Mesh, z: number, width: number, height: number, sign: number): void {
+/** The name of a shop, large and flat on a wall in a dark frame: how high it is for each metre of its width. */
+export const LONG = 0.215;
+export function wallBoard(m: Mesh, z: number, width: number, sign: number): void {
+  const height = width * LONG;
   m.box(DARK, -width / 2 - 0.1, -0.3, z - 0.1, width / 2 + 0.1, 0.4, z + height + 0.1, true);
   m.wall(SHEET, [-width / 2, -0.32], [width / 2, -0.32], z, z + height, WIDE_SIGNS[sign]);
   m.lamp(0, -2, WIDE_GLOW[sign], width * 1.2, 0.5);
+}
+
+/** The same of wood in an old town, over the door. */
+export function nameBoard(m: Mesh, z: number, width: number, height: number, region: Region): void {
+  m.box(TIMBER, -width / 2 - 0.03, -0.06, z - 0.03, width / 2 + 0.03, 0, z + height + 0.03, true);
+  m.wall(paint(Stuff.Sheet, 255, 255, 255), [-width / 2, -0.063], [width / 2, -0.063], z, z + height, region);
+}
+
+/** A large picture flat on a wall, with lamps on arms over it. */
+export function pictureBoard(m: Mesh, z: number, width: number, one: Picture): void {
+  const high = width * shapeOf(one);
+  const top = z + high + 0.1;
+  m.box(DARK, -width / 2 - 0.1, -0.3, z - 0.1, width / 2 + 0.1, 0.4, top, true);
+  print(m, one, 0, -0.32, z + high / 2, width, 0.9);
+  const lamps = Math.max(2, Math.round(width / 1.7));
+  for (let i = 0; i < lamps; i++) {
+    const x = ((i + 0.5) / lamps - 0.5) * width;
+    m.bar(DARK, [x, -0.2, top], [x, -1.05, top + 0.28], 0.05);
+    m.box(DARK, x - 0.16, -1.16, top + 0.2, x + 0.16, -0.98, top + 0.3, true);
+  }
+  m.lamp(0, -2, one.glow, width * 1.2, 0.5);
 }
 
 /** White pipes along the edge of the pavement. */

@@ -2,7 +2,8 @@ import { canopy, hazeOf } from "./crowns";
 import { walkOf } from "./avenue";
 import { castleAt, GSI, isUnpaved, isWild, latOf, lengthOf, lonOf, lots, MAP, mapTile, metresPerUnit, NO_GRASS, NO_SAND, pavementOf, piece, type Point, remember, type Road, stones, stoneStreets, xOf, yOf } from "./map-data";
 import { fileFrom } from "./patience";
-import { isDeep, isDrain, LEDGE, SLOPE, watersOf } from "./waters";
+import { hypot } from "./shapes";
+import { damsOf, isDeep, isDrain, LEDGE, SLOPE, watersOf } from "./waters";
 
 /**
  * Paints the ground in the style of a game: asphalt with road markings, pavements,
@@ -52,20 +53,20 @@ function swatch(seed: number, base: string, paint: Paint): OffscreenCanvas {
 
 /** Safari has no filters for a canvas. */
 const FILTERS = "filter" in OffscreenCanvasRenderingContext2D.prototype;
-/** Draws a square part of a picture all over a canvas, blurred by so many pixels. */
+/** Draws a square part of a picture without clear spots all over a canvas, blurred by so many pixels. */
 function drawSoft(on: OffscreenCanvasRenderingContext2D, image: ImageBitmap | OffscreenCanvas, by: number, [x, y, part] = [0, 0, image.width], saturate = 1): void {
   const { width } = on.canvas;
-  if (FILTERS) on.filter = `blur(${by}px) saturate(${saturate})`;
-  else {
-    // Made small first, it is even when drawn large again.
-    const size = Math.max(1, Math.round(width / (by * 1.6)));
-    const small = new OffscreenCanvas(size, size).getContext("2d", QUICK)!;
-    small.imageSmoothingQuality = on.imageSmoothingQuality = "high";
+  // Made small first, it is even when drawn large again. With filters that only has to save time, as wide ones are slow.
+  const size = FILTERS ? width / 2 ** Math.max(0, Math.floor(Math.log2(by / 4))) : Math.max(1, Math.round(width / (by * 1.6)));
+  const small = new OffscreenCanvas(size, size).getContext("2d", QUICK)!;
+  small.imageSmoothingQuality = "high";
+  small.drawImage(image, x, y, part, part, 0, 0, size, size);
+  if (FILTERS) {
+    // Over the sharp one, because towards its edges a blurred picture gets clear.
+    small.filter = `blur(${(by * size) / width}px) saturate(${saturate})`;
     small.drawImage(image, x, y, part, part, 0, 0, size, size);
-    [image, x, y, part] = [small.canvas, 0, 0, size];
-  }
-  on.drawImage(image, x, y, part, part, 0, 0, width, width);
-  if (FILTERS) on.filter = "none";
+  } else on.imageSmoothingQuality = "high";
+  on.drawImage(small.canvas, 0, 0, size, size, 0, 0, width, width);
 }
 
 /** Draws something at (x, y), and again on the other side where it crosses an edge. */
@@ -186,7 +187,7 @@ interface Photo {
   has: boolean[];
 }
 
-/** Where trees stand, as alpha. Works on the sharp photo, because leaves are uneven. */
+/** Where trees stand, as red. Works on the sharp photo, because leaves are uneven. */
 function woodsOn(image: ImageBitmap, n: number): Uint8ClampedArray | null {
   const canvas = new OffscreenCanvas(n, n);
   const c = canvas.getContext("2d", QUICK)!;
@@ -196,7 +197,8 @@ function woodsOn(image: ImageBitmap, n: number): Uint8ClampedArray | null {
   let some = false;
   for (let i = 0; i < n * n; i++) {
     const much = Math.max(leafy[i], pink[i]);
-    out.data[i * 4 + 3] = Math.min(255, 40 + much * 210);
+    out.data[i * 4] = Math.min(255, 40 + much * 210);
+    out.data[i * 4 + 3] = 255;
     some ||= much > 0.45;
   }
   if (!some) return null;
@@ -223,7 +225,7 @@ async function readPhoto(z: number, x: number, y: number): Promise<Photo | null>
     const [r, g, b] = [data[i] - hr, data[i + 1] - hg, data[i + 2] - hb];
     data[i] = 128 + (r - b - 26) * 5 + Math.min(0, r - g + 2) * 12 + Math.min(0, r - 85) * 2;
     data[i + 1] = 128 + (g - Math.max(r, b) - 3) * 9 + (g - b - 6) * 2;
-    data[i + 2] = woods ? woods[i + 3] : 0;
+    data[i + 2] = woods ? woods[i] : 0;
     if (data[i] > sand) sand = data[i];
     if (data[i + 1] > grass) grass = data[i + 1];
   }
@@ -468,7 +470,7 @@ async function paint({ x, y, level }: GroundRequest): Promise<ImageBitmap> {
     c.stroke();
     c.lineCap = "butt";
   };
-  const paintWater = () => {
+  const paintBanks = () => {
     // Where the land goes down to the water stands a wall of stones, see atmosphere.ts.
     for (const { shore, deep, rings } of waters) {
       if (!deep) continue;
@@ -478,10 +480,12 @@ async function paint({ x, y, level }: GroundRequest): Promise<ImageBitmap> {
       along(shore, fill.stone, width - 0.9);
       for (const edge of shore) mark(edge, "bank", width, "round");
     }
+  };
+  const paintWater = (some = waters) => {
     // Kerbs of stone on both sides, wider ones around ponds and along rivers.
-    for (const { shore, drain } of waters) if (!drain) along(shore, "#75716a", 1.42);
-    for (const { shore, drain } of waters) along(shore, drain ? "#a8a49a" : "#c6c2b7", drain ? 0.42 : 1.2);
-    for (const { rings, shore, seams, drain } of waters) {
+    for (const { shore, drain } of some) if (!drain) along(shore, "#75716a", 1.42);
+    for (const { shore, drain } of some) along(shore, drain ? "#a8a49a" : "#c6c2b7", drain ? 0.42 : 1.2);
+    for (const { rings, shore, seams, drain } of some) {
       c.fillStyle = drain ? fill.drain : fill.water;
       made.fillStyle = grey(drain ? "hard" : "water");
       for (const on of [c, made]) {
@@ -503,6 +507,7 @@ async function paint({ x, y, level }: GroundRequest): Promise<ImageBitmap> {
       c.restore();
     }
   };
+  paintBanks();
   paintWater();
 
   const line = (points: Point[], style: string | CanvasPattern, width: number, dash: number[] = []) => {
@@ -543,11 +548,25 @@ async function paint({ x, y, level }: GroundRequest): Promise<ImageBitmap> {
     for (const road of among) {
       const w = width(road);
       if (w <= 0) continue;
+      // The round end of a wide street would come out on the other side of a narrow one.
+      const ends = [road.points[0], road.points.at(-1)!].flatMap((at, end) => (road.past?.[end] && close([at], w * metre) ? [{ at, past: road.past[end] }] : []));
+      if (ends.length) for (const on of [c, made]) on.save();
+      for (const { at: [x, y], past: [from, to] } of ends)
+        for (const on of [c, made]) {
+          const [u, v] = [(x - left) * pixels, (y - top) * pixels];
+          on.beginPath();
+          on.rect(0, 0, SIZE, SIZE);
+          on.moveTo(u, v);
+          on.arc(u, v, px(w / 2 + 1), -to, -from);
+          on.closePath();
+          on.clip("evenodd");
+        }
       c.lineWidth = px(w);
       c.beginPath();
       trace(road.points);
       c.stroke();
       if (surface) mark(road.points, surface, w, "round");
+      if (ends.length) for (const on of [c, made]) on.restore();
     }
   };
   const paved = (use: (width: number, pavement: number) => number) => (road: Road) => {
@@ -556,7 +575,7 @@ async function paint({ x, y, level }: GroundRequest): Promise<ImageBitmap> {
   };
   const drive = (road: Road) => road.width - 2 * pavementOf(road);
   // Ways over a square of light stone are of slabs, all others of earth.
-  const isLaid = ({ points }: Road) => NO_SAND.some(([lon, lat, radius]) => Math.hypot(points[0][0] - xOf(lon), points[0][1] - yOf(lat)) < radius * metre);
+  const isLaid = ({ points }: Road) => NO_SAND.some(([lon, lat, radius]) => hypot(points[0][0] - xOf(lon), points[0][1] - yOf(lat)) < radius * metre);
   const laid = paths.filter(isLaid);
   layer("#a5997f", (r) => (isLaid(r) ? 0 : r.width + 0.3), paths);
   layer(fill.path, (r) => (isLaid(r) ? 0 : r.width), paths);
@@ -610,6 +629,24 @@ async function paint({ x, y, level }: GroundRequest): Promise<ImageBitmap> {
     }
   }
 
+  // Water goes over the edges and the round ends of streets. Only those that cross it on a dam stay.
+  const open = waters.filter(({ drain, rings }) => !drain && close(rings[0], 0));
+  if (open.length && roads.length) {
+    for (const on of [c, made]) on.save();
+    for (const { points, width } of maps.flatMap((map, i) => damsOf(map, ...near[i])).filter((road) => close(road.points, (road.width / 2 + 1) * metre))) {
+      const [one, other] = [-1, 1].map((side) => piece(points, 0, Infinity, side * (width / 2 + 0.2) * metre));
+      for (const on of [c, made]) {
+        on.beginPath();
+        on.rect(0, 0, SIZE, SIZE);
+        trace([...one, ...other.reverse()], on);
+        on.closePath();
+        on.clip("evenodd");
+      }
+    }
+    paintWater(open);
+    for (const on of [c, made]) on.restore();
+  }
+
   for (const { material, corners } of stones) {
     if (!close(corners, 0)) continue;
     c.fillStyle = fill[material];
@@ -635,6 +672,7 @@ async function paint({ x, y, level }: GroundRequest): Promise<ImageBitmap> {
         }
       on.clip();
     }
+    paintBanks();
     paintWater();
     for (const on of [c, made]) on.restore();
   }

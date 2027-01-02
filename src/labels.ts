@@ -1,5 +1,5 @@
 import type { Region } from "./mesh";
-import { GOTHIC, MINCHO } from "./signs";
+import { GOTHIC, MINCHO } from "./typefaces";
 
 /** The picture with what is printed on bottles, cans and cups. They are all made up. */
 const SIZE = 1024;

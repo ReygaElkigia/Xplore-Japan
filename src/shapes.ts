@@ -1,5 +1,14 @@
 import type { P2 } from "./mesh";
 
+/** From 0 at `low` to 1 at `high`, without a kink at either end. */
+export const ramp = (low: number, high: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - low) / (high - low)));
+  return t * t * (3 - 2 * t);
+};
+
+/** How long a way is. `Math.hypot` takes ten times as long for that. */
+export const hypot = (x: number, y: number, z = 0): number => Math.sqrt(x * x + y * y + z * z);
+
 /** Whether a spot lies in a ring of points. */
 export function inside(ring: P2[], x: number, y: number): boolean {
   let odd = false;
@@ -18,7 +27,7 @@ export function nearestOn(line: P2[], x: number, y: number): { far: number; to: 
     const [dx, dy] = [bx - ax, by - ay];
     const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
     const to: P2 = [ax + dx * t, ay + dy * t];
-    const far = Math.hypot(x - to[0], y - to[1]);
+    const far = hypot(x - to[0], y - to[1]);
     if (far < best.far) best = { far, to };
   }
   return best;
@@ -39,6 +48,27 @@ export function boxOf(points: P2[], more = 0): Box {
 }
 export const overlap = (a: Box, b: Box) => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
 
+/**
+ * Goes through the small squares that lie under a triangle, and tells how high it is there. They fill a large one around
+ * a spot, with `side` of them in a row, each `cell` metres wide, and begin `half` metres west and south of that spot. At
+ * the rim of the triangle, about half a square is enough.
+ */
+export function eachUnder([ax, ay, az, bx, by, bz, cx, cy, cz]: Float32Array, half: number, side: number, cell: number, found: (column: number, row: number, high: number) => void): void {
+  const twice = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  // How far a spot is from each edge, for a share of 1 that the corner across from it has.
+  const [ha, hb, hc] = [hypot(cx - bx, cy - by), hypot(ax - cx, ay - cy), hypot(bx - ax, by - ay)].map((edge) => Math.abs(twice) / edge);
+  const [least, most] = [Math.min(az, bz, cz), Math.max(az, bz, cz)];
+  const range = (...v: number[]) => [Math.max(0, Math.floor((Math.min(...v) + half) / cell - 0.5)), Math.min(side - 1, Math.ceil((Math.max(...v) + half) / cell))];
+  const [[west, east], [south, north]] = [range(ax, bx, cx), range(ay, by, cy)];
+  for (let row = south; row <= north; row++)
+    for (let column = west; column <= east; column++) {
+      const [x, y] = [(column + 0.5) * cell - half, (row + 0.5) * cell - half];
+      const u = ((bx - x) * (cy - y) - (cx - x) * (by - y)) / twice;
+      const v = ((cx - x) * (ay - y) - (ax - x) * (cy - y)) / twice;
+      if (Math.min(u * ha, v * hb, (1 - u - v) * hc) >= -cell / 2) found(column, row, Math.min(most, Math.max(least, u * az + v * bz + (1 - u - v) * cz)));
+    }
+}
+
 /** The area within a ring, or less than nothing when it runs the other way round. */
 export function areaOf(ring: P2[]): number {
   return ring.reduce((sum, [ax, ay], i) => {
@@ -52,7 +82,7 @@ export function widthOf(rings: P2[][]): number {
   let [area, edge] = [0, 0];
   rings.forEach((ring, k) => {
     area += Math.abs(areaOf(ring)) * (k ? -2 : 2);
-    ring.forEach(([x, y], i) => (edge += Math.hypot(ring[(i + 1) % ring.length][0] - x, ring[(i + 1) % ring.length][1] - y)));
+    ring.forEach(([x, y], i) => (edge += hypot(ring[(i + 1) % ring.length][0] - x, ring[(i + 1) % ring.length][1] - y)));
   });
   return area / (edge || 1);
 }
@@ -71,7 +101,7 @@ export function lineAt(t: ArrayLike<number>, i: number, z: number): [ax: number,
   const [ux, uy, uz] = [t[i + 3] - t[i], t[i + 4] - t[i + 1], t[i + 5] - t[i + 2]];
   const [vx, vy, vz] = [t[i + 6] - t[i], t[i + 7] - t[i + 1], t[i + 8] - t[i + 2]];
   const [nx, ny] = [uy * vz - uz * vy, uz * vx - ux * vz];
-  const l = Math.hypot(nx, ny) || 1;
+  const l = hypot(nx, ny) || 1;
   return [cross[0], cross[1], cross[2], cross[3], nx / l, ny / l];
 }
 

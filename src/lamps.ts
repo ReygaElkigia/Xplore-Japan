@@ -1,5 +1,6 @@
 import { Cartesian3, Sampler, type Scene, Texture, TextureMagnificationFilter, TextureMinificationFilter } from "cesium";
 import { type P2, SEASONAL } from "./mesh";
+import { hypot } from "./shapes";
 import { shared } from "./shared";
 
 /** Pixels and metres along each side of the picture. */
@@ -68,7 +69,7 @@ export class Lamps {
       this.shops = shared.shops;
       this.changed = true;
     }
-    const away = Math.hypot(x - lampsAt.x - WIDE / 2, y - lampsAt.y - WIDE / 2);
+    const away = hypot(x - lampsAt.x - WIDE / 2, y - lampsAt.y - WIDE / 2);
     const now = performance.now();
     if (!(this.changed && now - this.painted > 400) && away < APART) return;
     this.changed = false;

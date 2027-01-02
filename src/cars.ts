@@ -1,6 +1,7 @@
 import { type Band, bumper, grille, headLamp, metal, panes, plateBed, reflector, tailLamp, trim, seam } from "./car-paint";
 import type { P2, P3 } from "./mesh";
 import type { Pen, Point } from "./pen";
+import { hypot } from "./shapes";
 import type { Look, Shell } from "./shell";
 import { Mark, type Piece, type Sheet } from "./sheet";
 import type { CarSize } from "./traffic";
@@ -136,7 +137,7 @@ const narrower = (o: Outline, front: number, side: number, back: number): Outlin
 /** The way along an outline in centimetres, for the painter. `now` gives the outline at a height where it is another one. */
 function bandOf(line: P2[], now?: (z: number) => P2[]): Band & { along: number[] } {
   const along = [0];
-  for (let i = 1; i < line.length; i++) along.push(along[i - 1] + 100 * Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
+  for (let i = 1; i < line.length; i++) along.push(along[i - 1] + 100 * hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
   const [first, last] = [FACE + BEND - 1, line.length - FACE - BEND];
   return {
     along,
@@ -214,7 +215,7 @@ export function buildCar(shell: Shell, sheet: Sheet, kind: CarKind, pictures: Ca
     const parts = shares.map((t) =>
       from.map(([x, y, z], k): P3 => {
         const [u, v, w] = to[k];
-        const far = Math.hypot(u - x, v - y);
+        const far = hypot(u - x, v - y);
         return [x + (u - x) * t, y + (v - y) * t, z + (w - z) * t + bulge * Math.min(1, far * 1.6) * Math.sin((Math.PI / 2) * Math.min(1, t * 1.9)) * (t < 1 || bulge < 0.001 ? 1 : 0)];
       }),
     );
@@ -233,7 +234,7 @@ export function buildCar(shell: Shell, sheet: Sheet, kind: CarKind, pictures: Ca
       base.map(([x, y, z], k): P3 => {
         const [u, v, w] = top[k];
         const out = 0.022 * Math.sin(Math.PI * t) - (t === 1 ? 0 : 0);
-        const l = Math.hypot(y, 0.4) || 1;
+        const l = hypot(y, 0.4) || 1;
         return [x + (u - x) * t + (Math.abs(y) < glass.base.half * 0.8 ? out * Math.sign(x - (glass.base.front + glass.base.back) / 2) : 0), y + (v - y) * t + (out * y) / l, z + (w - z) * t];
       }),
     );

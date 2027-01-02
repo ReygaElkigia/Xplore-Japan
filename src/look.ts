@@ -1,4 +1,5 @@
 import { NOISE } from "./ground-light";
+import { ROOFED } from "./roofs";
 import { LAMPLIGHT, SKY } from "./shaders";
 import { ROOM } from "./shared";
 
@@ -181,6 +182,7 @@ in vec2 v_textureCoordinates;
 ${SKY}
 ${LAMPLIGHT}
 ${NOISE}
+${ROOFED}
 ${GRAIN}
 ${KEPT}
 ${METRES}
@@ -382,6 +384,8 @@ float falling(vec3 ray, float away, bool snow) {
     float layer = float(i), r = snow ? 1.3 + 2.2 * layer : 1.6 + 2.8 * layer;
     float far = r / flat_;
     if (far > away) break;
+    // From below a roof, one sees it fall outside.
+    if (underRoof(czm_xPlayer + ray * far) > 0.5) continue;
     float columns = floor(r * 6.28318 / (snow ? 0.34 : 0.13));
     float height = ray.z * far;
     float speed = snow ? 1.15 + 0.2 * layer : 8.5 + layer;

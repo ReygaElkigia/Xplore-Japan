@@ -268,7 +268,8 @@ export class Holding {
     if (opens !== this.opens) this.onSound((this.opens = opens) ? "opens" : "closes");
     if (id === "umbrella") {
       this.open = clamp(this.open + (opens ? dt / 0.32 : -dt / 0.2));
-      this.wet = clamp(this.wet + (shared.rain > 0.03 && this.open > 0.5 ? dt * (0.1 + 0.4 * shared.rain) : -dt * 0.045));
+      const falls = shared.rain * (1 - shared.roofed);
+      this.wet = clamp(this.wet + (falls > 0.03 && this.open > 0.5 ? dt * (0.1 + 0.4 * falls) : -dt * 0.045));
     } else this.wet = Math.max(0, this.wet - dt * 0.045);
     if (this.spins > 0) {
       this.spins = Math.max(0, this.spins - dt / 1.5);

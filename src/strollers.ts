@@ -1,5 +1,6 @@
 import type { Stroller } from "./crowd";
 import type { Person } from "./people";
+import { hypot } from "./shapes";
 import { clearIn, walkTime } from "./signals";
 import type { Body, Car, Watcher } from "./traffic";
 import { type Block, PER_STEP, type Walk, type Walkways } from "./walkways";
@@ -96,7 +97,7 @@ function spotOn({ line, length }: Walk, forward: boolean, s: number): Spot {
   const t = clamp((at - line[j + 3]) / (line[i + 3] - line[j + 3] || 1), 0, 1);
   const mix = (k: number) => line[j + k] + (line[i + k] - line[j + k]) * t;
   const [dx, dy] = [mix(4), mix(5)];
-  const long = (Math.hypot(dx, dy) || 1) * (forward ? 1 : -1);
+  const long = (hypot(dx, dy) || 1) * (forward ? 1 : -1);
   return [mix(0), mix(1), mix(2), dx / long, dy / long];
 }
 
@@ -304,7 +305,7 @@ export class Strollers {
 
   /** Looks how many people fit onto the ways near the player. When there are not enough for all of them, they stay closer. */
   private measure({ x, y, reach: most }: Pick<Watcher, "x" | "y" | "reach">, busy: number): void {
-    if (Math.hypot(this.measured[0] - x, this.measured[1] - y) < 8 && Math.abs(this.measured[2] - busy) < 0.1) return;
+    if (hypot(this.measured[0] - x, this.measured[1] - y) < 8 && Math.abs(this.measured[2] - busy) < 0.1) return;
     this.measured = [x, y, busy];
     for (let reach = most; ; reach *= 0.88) {
       this.weights = this.ways.walks.map((walk) => {
@@ -312,7 +313,7 @@ export class Strollers {
         const much = this.busyOn(walk);
         if (much <= 0) return 0;
         let near = 0;
-        for (let i = 0; i < line.length; i += PER_STEP) near += fullness(Math.hypot(line[i] - x, line[i + 1] - y), reach);
+        for (let i = 0; i < line.length; i += PER_STEP) near += fullness(hypot(line[i] - x, line[i + 1] - y), reach);
         return ((much * length) / 10) * (near / (line.length / PER_STEP));
       });
       this.room = this.weights.reduce((a, b) => a + b, 0);
@@ -336,7 +337,7 @@ export class Strollers {
     this.measure(watcher, busy);
     const { reach } = this;
     // Far away they are so small that nobody sees them come and go.
-    const seen: Watcher["seen"] = (x, y) => Math.hypot(x - watcher.x, y - watcher.y) < Math.max(55, reach * 0.85) && watcher.seen(x, y);
+    const seen: Watcher["seen"] = (x, y) => hypot(x - watcher.x, y - watcher.y) < Math.max(55, reach * 0.85) && watcher.seen(x, y);
     const wanted = this.wanted(busy);
     let there = people.reduce((sum, { out }) => sum + (out ? 0 : 1), 0);
     let tried = 0;
@@ -349,7 +350,7 @@ export class Strollers {
       one.share = clamp(one.share + (one.leaves ? -dt : dt) * 1.6, 0, 1);
       if (one.leaves && one.share <= 0) [one.out, one.leaves] = [true, false];
       if (!one.out && !one.leaves) {
-        const far = Math.hypot(one.x - watcher.x, one.y - watcher.y);
+        const far = hypot(one.x - watcher.x, one.y - watcher.y);
         const needless = there > wanted + 2 || one.stuck > 12;
         if (far > reach * 1.25) one.leaves = true;
         else if ((needless || far > reach * 0.8) && tried < 3) {
@@ -397,7 +398,7 @@ export class Strollers {
     let [best, least] = [-1, 0.26];
     for (const [i, one] of this.people.entries()) {
       const [dx, dy] = [one.x - x, one.y - y];
-      const far = Math.hypot(dx, dy);
+      const far = hypot(dx, dy);
       if (one.out || one.share < 1 || far > 2.7 || far < 0.5 || one.greets > 0) continue;
       const aside = Math.abs(turned(Math.PI / 2 - heading - Math.atan2(dy, dx)));
       // Nobody stops on the road, or for somebody behind their back.
@@ -446,7 +447,7 @@ export class Strollers {
             for (let k = 0; k < list.length; k += 3) {
               const [dx, dy, need] = [one.x - list[k], one.y - list[k + 1], list[k + 2] + 0.2];
               if (Math.abs(dx) > need || Math.abs(dy) > need) continue;
-              const far = Math.hypot(dx, dy);
+              const far = hypot(dx, dy);
               if (far > need) continue;
               const [ux, uy] = far > 0.02 ? [dx / far, dy / far] : [-Math.sin(one.heading), Math.cos(one.heading)];
               const step = Math.min(1.8, (need - far) * 12) * dt;
@@ -519,7 +520,7 @@ export class Strollers {
       if (a.out) continue;
       // They make room for the player, who would else look into their face from a hand's width away.
       const [px, py] = [a.x - player.x, a.y - player.y];
-      const close = Math.hypot(px, py);
+      const close = hypot(px, py);
       if (close < 1.05) {
         const step = Math.min(1.6, (1.05 - close) * (close < 0.62 ? 9 : 4)) * dt;
         const [ux, uy] = close < 0.03 ? [-Math.sin(a.heading), Math.cos(a.heading)] : [px / close, py / close];
@@ -531,7 +532,7 @@ export class Strollers {
         if (b.own >= a.own) continue;
         let [dx, dy] = [a.x - b.x, a.y - b.y];
         if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) continue;
-        let far = Math.hypot(dx, dy);
+        let far = hypot(dx, dy);
         // In a crowd that does not move, they squeeze through.
         const room = Math.max(a.stuck, b.stuck) > 2.5 ? 0.36 : 0.5;
         if (far > room) continue;
@@ -558,7 +559,7 @@ export class Strollers {
     let there = 0;
     for (const one of this.people) one.out = true;
     for (const one of this.people)
-      for (let n = 0; n < 8 && one.out && !one.with && there < wanted; n++) if (this.enter(one, { x, y, reach, seen: (u, v) => Math.hypot(u - x, v - y) < 2.5, ahead: () => false })) there += 1 + one.friends.length;
+      for (let n = 0; n < 8 && one.out && !one.with && there < wanted; n++) if (this.enter(one, { x, y, reach, seen: (u, v) => hypot(u - x, v - y) < 2.5, ahead: () => false })) there += 1 + one.friends.length;
     for (const one of this.people) one.share = one.out ? 0 : 1;
   }
 
@@ -576,8 +577,8 @@ export class Strollers {
     if (s > from - 1 && s < to + 1) return false;
     const [px, py, pz, ux, uy] = spotOn(walk, forward, s);
     const [ax, ay] = [px - uy * off, py + ux * off];
-    const away = Math.hypot(ax - x, ay - y);
-    if (away > reach * 1.05 || people.some((o) => !o.out && Math.hypot(o.x - ax, o.y - ay) < 1.3)) return false;
+    const away = hypot(ax - x, ay - y);
+    if (away > reach * 1.05 || people.some((o) => !o.out && hypot(o.x - ax, o.y - ay) < 1.3)) return false;
     // The street that one looks along is as full far away as close by, since that is where one is going.
     if (this.fullAt(i, forward ? s : walk.length - s) >= (ahead(ax, ay) ? 1 : fullness(away, reach)) || seen(ax, ay)) return false;
     const heading = Math.atan2(uy, ux);
@@ -642,7 +643,7 @@ export class Strollers {
       if (out || speed < least) return false;
       const t = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1);
       const [ex, ey] = [ax + dx * t - x, ay + dy * t - y];
-      const far = Math.hypot(ex, ey) - size.length / 2;
+      const far = hypot(ex, ey) - size.length / 2;
       return far < 40 && ex * Math.cos(heading) + ey * Math.sin(heading) > 0 && far < speed * soon + 1;
     });
   }
@@ -721,7 +722,7 @@ export class Strollers {
       one.pause = 0;
       one.doing = "walk";
     }
-    if (way.shared) for (const { out, x, y } of cars) if (!out && Math.hypot(x - one.x, y - one.y) < 13) want = wall * (room + 0.28);
+    if (way.shared) for (const { out, x, y } of cars) if (!out && hypot(x - one.x, y - one.y) < 13) want = wall * (room + 0.28);
     const { over } = way;
     if (held) {
       wish = 0;
@@ -818,7 +819,7 @@ export class Strollers {
       const front = first.side - wall * (first.step.forward ? 0.78 : -0.78);
       const [a, b] = front > low - 0.05 && front < high + 0.05 ? [0.78, one.beside * (first.friends.length > 1 ? 0.42 : 0.12)] : [0.12, one.beside * 0.62];
       const [tx, ty] = [first.x + ux * a - uy * b, first.y + uy * a + ux * b];
-      const far = Math.hypot(tx - one.x, ty - one.y);
+      const far = hypot(tx - one.x, ty - one.y);
       this.go(one, dt, far < 0.18 ? Math.atan2(first.y - one.y, first.x - one.x) : Math.atan2(ty - one.y, tx - one.x), far < 0.18 ? 0 : Math.min(0.8, far * 1.6), player);
     } else {
       const second = first.friends[0] !== one;
@@ -891,7 +892,7 @@ export class Strollers {
       const [wx, wy] = [near[i + 2] - ux * speed, near[i + 3] - uy * speed];
       const w = wx * wx + wy * wy;
       const t = w > 0.01 ? clamp(-(dx * wx + dy * wy) / w, 0, 2.8) : 0;
-      const closest = Math.hypot(dx + wx * t, dy + wy * t);
+      const closest = hypot(dx + wx * t, dy + wy * t);
       if (closest < need) price += (1 - closest / need) * (3.4 / (0.5 + t));
       if (Math.abs(across) < need * 0.72 && along > 0.05) free = Math.min(free, along + ROOM - need + Math.max(0, near[i + 2] * ux + near[i + 3] * uy) * 0.7);
     }
@@ -911,7 +912,7 @@ export class Strollers {
     // ---- What they look at
     const { time } = this;
     const [dx, dy] = [player.x - one.x, player.y - one.y];
-    const [far, angle] = [Math.hypot(dx, dy), turned(Math.atan2(dy, dx) - one.heading)];
+    const [far, angle] = [hypot(dx, dy), turned(Math.atan2(dy, dx) - one.heading)];
     const chats = Math.max(0, Math.sin(time * 0.5 + (one.with ?? one).own * 50));
     if (one.with && one.doing !== "talk") one.look = one.behind ? 0 : -one.beside * 0.95 * chats;
     else if (one.friends.length && one.doing === "walk") one.look = one.friends[0].beside * 0.95 * Math.max(0, Math.sin(time * 0.5 + one.own * 50 + 1.4));

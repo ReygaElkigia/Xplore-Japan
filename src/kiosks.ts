@@ -1,7 +1,8 @@
+import { LARGE } from "./art";
 import { along, freeOf, nearestOther, randomAt } from "./avenue";
 import { latOf, lengthOf, lonOf, MAP, mapTile, metresPerDegree, pavementOf, type Point, remember, stoneStreets } from "./map-data";
 import { type Mesh, type P2, type P3, type Paint, type Region, Stuff } from "./mesh";
-import { inside, nearestOn } from "./shapes";
+import { hypot, inside, nearestOn } from "./shapes";
 import { SIGNS } from "./street-sheet";
 import { standingNear } from "./survey";
 
@@ -81,7 +82,7 @@ export const kiosksIn = remember(60, async (_, tx, ty): Promise<Kiosk[]> => {
   }
   return found.map(({ at: _at, ...one }) => one);
 });
-const away = (a: P2, b: P2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const away = (a: P2, b: P2) => hypot(a[0] - b[0], a[1] - b[1]);
 
 /** Those near a square, and whether one of them takes the room at a spot, in metres from the middle of the square. */
 export async function kiosksNear(tx: number, ty: number, lon: number, lat: number): Promise<{ kiosks: (Kiosk & { at: P2 })[]; taken(at: P2, room?: number): boolean }> {
@@ -111,6 +112,8 @@ const BLUE = paint(Stuff.Lacquer, 20, 66, 156);
 const PANE = paint(Stuff.Glass, 150, 176, 186);
 const TUBE = paint(Stuff.Glow, 240, 246, 255);
 const LIT = paint(Stuff.LitSheet, 255, 255, 255);
+const POSTER = paint(Stuff.Art, 255, 255, 255);
+const BILLS = Object.values(LARGE);
 /** For what is printed on white. Lit from inside, that would only dazzle at night. */
 const PAPER = paint(Stuff.Cutout, 240, 240, 236);
 /** How steep the stairs are. The shader has the same number, see model-paint.ts. */
@@ -187,7 +190,7 @@ export function entrance(m: Mesh, { long, wide, glass, exit }: Kiosk, rise: numb
   for (const s of [-1, 1]) m.quad(TUBE, [[s * w * 0.55 - 0.06, begin + 0.5, topAt(begin + 0.5) - 0.012], [s * w * 0.55 + 0.06, begin + 0.5, topAt(begin + 0.5) - 0.012], [s * w * 0.55 + 0.06, y - 0.4, topAt(y - 0.4) - 0.012], [s * w * 0.55 - 0.06, y - 0.4, topAt(y - 0.4) - 0.012]]);
 
   // ---- Signs: over the way in, on both sides, and the number of the exit on the roof
-  const picture = (region: Region, at: P3, along_: P2, long_: number, tall: number, color = LIT) => m.wall(color, [at[0] - (along_[0] * long_) / 2, at[1] - (along_[1] * long_) / 2], [at[0] + (along_[0] * long_) / 2, at[1] + (along_[1] * long_) / 2], at[2] - tall / 2, at[2] + tall / 2, region);
+  const picture = (region: Region, at: P3, along_: P2, long_: number, tall: number, color = LIT, light = 0) => m.wall(color, [at[0] - (along_[0] * long_) / 2, at[1] - (along_[1] * long_) / 2], [at[0] + (along_[0] * long_) / 2, at[1] + (along_[1] * long_) / 2], at[2] - tall / 2, at[2] + tall / 2, region, light);
   const band = high - 0.2;
   m.box(BLUE, -x - 0.12, begin - 0.05, band - 0.21, x + 0.12, begin + 0.07, band + 0.21, true);
   picture(SIGNS.subway, [0, begin - 0.056, band], [1, 0], Math.min(1.6, wide - 0.2), Math.min(1.6, wide - 0.2) / 4.27);
@@ -207,7 +210,7 @@ export function entrance(m: Mesh, { long, wide, glass, exit }: Kiosk, rise: numb
   m.box(FRAME, -w + 0.06, y - 0.03, board - 0.52, w - 0.06, y + 0.05, board + 0.52, true);
   const [each, first] = [Math.min(0.86, w * 0.6), w > 1.1 ? [-w * 0.45, w * 0.42] : [-w * 0.38, w * 0.44]];
   picture(SIGNS.timetable, [-first[0], y + 0.056, board], [-1, 0], each, 0.88, PAPER);
-  picture(SIGNS.ads[(exit * 5) % SIGNS.ads.length], [-first[1], y + 0.056, board], [-1, 0], 0.47, 0.94);
+  picture(BILLS[(exit * 5) % BILLS.length].region, [-first[1], y + 0.056, board], [-1, 0], 0.62, 0.877, POSTER, 0.9);
   m.lamp(0, begin - 0.5, [0.84, 0.94, 1], 8, 0.85);
   m.lamp(0, y + 0.9, [0.84, 0.94, 1], 4, 0.4);
 }
@@ -221,7 +224,7 @@ export function lift(m: Mesh, wide: number, deep: number): void {
   for (const u of [-x, x]) for (const v of [-y, y]) m.box(FRAME, u - 0.06, v - 0.06, 0, u + 0.06, v + 0.06, top);
   // Panes on low walls, with white dots so that nobody walks into them, and the rails of the cage behind.
   const side = (a: P2, b: P2) => {
-    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const length = hypot(b[0] - a[0], b[1] - a[1]);
     const [ux, uy] = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
     const on = (t: number, out = 0): P2 => [a[0] + ux * t + uy * out, a[1] + uy * t - ux * out];
     m.wall(CAP, a, b, 0.03, sill);
@@ -266,12 +269,12 @@ export function lift(m: Mesh, wide: number, deep: number): void {
   }
   // Boards on the back: how to use it, and what is on in town.
   if (x > 0.8) {
-    const board = (u: number, half: number, tall: number, region: Region, color: Paint) => {
+    const board = (u: number, half: number, tall: number, region: Region, color: Paint, light = 0) => {
       m.box(FRAME, u - half - 0.04, y + 0.01, 1.42 - tall / 2 - 0.04, u + half + 0.04, y + 0.05, 1.42 + tall / 2 + 0.04, true);
-      m.wall(color, [u + half, y + 0.056], [u - half, y + 0.056], 1.42 - tall / 2, 1.42 + tall / 2, region);
+      m.wall(color, [u + half, y + 0.056], [u - half, y + 0.056], 1.42 - tall / 2, 1.42 + tall / 2, region, light);
     };
     board(-x * 0.5, 0.32, 0.64, SIGNS.timetable, PAPER);
-    board(x * 0.5, 0.33, 1.32, SIGNS.ads[Math.floor((wide + deep) * 10) % SIGNS.ads.length], LIT);
+    board(x * 0.5, 0.33, 0.933, BILLS[Math.floor((wide + deep) * 10) % BILLS.length].region, POSTER, 0.9);
   }
   m.quad(paint(Stuff.Stairs, 226, 178, 34), [[-door, -y - 0.72, 0.072], [door, -y - 0.72, 0.072], [door, -y - 0.42, 0.072], [-door, -y - 0.42, 0.072]], [[-door, 0], [door, 0], [door, 0.3], [-door, 0.3]], undefined, 1);
   m.lamp(0, -y - 0.6, [0.84, 0.94, 1], 5.5, 0.7);

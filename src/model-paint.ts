@@ -399,23 +399,27 @@ vec3 model(FragmentInput fsInput, inout float gloss) {
     }
     case 19: { gloss = 0.8; return c; }
     case 20: {
-      // A video screen: extra pictures below each other, one after the other.
-      float turn = czm_frameNumber / 420.0 + floor(s.x * 4.0) * 0.37 + floor(s.y * 2.0) * 0.61;
-      float shown = floor(turn), wipe = smoothstep(0.0, 0.07, fract(turn));
-      float which = mod(shown + step(wipe, fract(s.x * 4.0)) * (extra - 1.0), extra);
-      vec2 at = vec2(s.x, s.y - which * 0.125);
-      vec2 dots = s * vec2(2048.0, 2048.0) / 3.0;
+      // A video screen. Its own pictures, extra of them below each other, and the lying ones from art.ts take turns.
+      vec2 at = fract(s * vec2(3.0, 8.0)), dx = dFdx(s) * czm_xFine, dy = dFdy(s) * czm_xFine;
+      float program = floor(s.x * 3.0) * 2.0 + floor(s.y * 2.0), turn = czm_xTime / 7.0 + program * 0.31;
+      // A new picture comes in from the left.
+      float shown = floor(turn) - step(smoothstep(0.0, 0.07, fract(turn)), at.x), pair = floor(shown / 2.0), photo = mod(pair * 3.0 + program, 7.0);
+      vec2 dots = s * vec2(1536.0, 2048.0) / 3.0;
       float led = 1.0 - 0.18 * near(dots.x) * step(0.7, max(fract(dots.x), fract(dots.y)));
-      vec3 shown_ = pow(textureGrad(u_sheet, at, dFdx(s) * czm_xFine, dFdy(s) * czm_xFine).rgb, vec3(2.0)) * led;
+      vec3 shown_ = (mod(shown, 2.0) < 0.5 ? textureGrad(u_sheet, vec2(s.x, s.y - mod(pair, extra) * 0.125), dx, dy)
+        : textureGrad(czm_xArt, vec2((mod(photo, 4.0) + at.x) * 0.25, 0.75 + (floor(photo / 4.0) + 1.0 - at.y) * 0.125), dx, dy)).rgb;
+      shown_ = pow(shown_, vec3(2.0)) * led;
       glowing = shown_ * 1.15 * czm_xNight;
       return shown_ * mix(1.55, 0.2, czm_xNight);
     }
-    case 36: {
-      vec3 shown = pow(texture(czm_xCounter, s, log2(czm_xFine)).rgb, vec3(2.2));
+    case 36:
+    case 37: {
+      vec3 shown = pow((stuff < 36.5 ? texture(czm_xCounter, s, log2(czm_xFine)) : texture(czm_xArt, s, log2(czm_xFine))).rgb, vec3(2.2));
       // Cloth neither shines nor glows, but some light comes through.
       if (extra < 0.0) { glowing = shown * czm_xSky * 0.12; return shown; }
       glowing = shown * extra * czm_xNight;
-      gloss = 0.35;
+      // Prints are dull: the sun would make dark ones pale.
+      if (stuff < 36.5) gloss = 0.35;
       return shown * mix(1.0, 1.0 - 0.7 * min(extra, 1.0), czm_xNight);
     }
     case 21: { gloss = 1.0; return c * 0.35; }

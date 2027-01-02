@@ -4,7 +4,7 @@ import { columnsOf, type End, type Lane, PER_SPOT, WallGrid } from "./lanes";
 import { chain, crowdOn, cut, halfOf, isStone, joinUp, keyOf, kinksOn, latOf, lonOf, MAP, mapTile, metresPerDegree, type Point, raisedAt, type Road, ROUNDS, sew, signalOf, stopsOf, xOf, yOf } from "./map-data";
 import type { P2, P3 } from "./mesh";
 import { spotsAlong } from "./carpet";
-import { nearestOn } from "./shapes";
+import { hypot, nearestOn } from "./shapes";
 import { paintedNear } from "./survey";
 import { type Block, type Path, PER_STEP, type Walkways, walkways } from "./walkways";
 
@@ -23,6 +23,9 @@ export interface Net extends Walkways {
   /** 0 for quiet streets with houses, 1 for a city centre with large buildings. */
   urban: number;
 }
+
+/** Roads go on far beyond what was asked for. Nobody gets further than so many metres there before the streets are learnt once more. */
+const BEYOND = 50;
 
 /**
  * The streets around a spot, as far as `reach` metres, joined over the edges of map tiles. Heights count from that
@@ -43,13 +46,13 @@ export async function netAround(lon: number, lat: number, reach: number, origin:
       things.push(kiosksIn(MAP, tx, ty).then((all) => all.map(({ lon, lat, way, long, wide }) => ({ at: [(lon - origin.lon) * perLon, (lat - origin.lat) * perLat], turn: way, long, wide }))));
       tiles.push(mapTile(MAP, tx, ty).then(({ roads, buildings }) => {
         for (const { ring, size } of buildings) {
-          if (Math.hypot(ring[0][0] - x, ring[0][1] - y) > far) continue;
+          if (hypot(ring[0][0] - x, ring[0][1] - y) > far) continue;
           count.all++;
           if (size > 0) count.large++;
           const line = ring.map(local);
           line.forEach(([u, v], i) => {
             const [s, t] = line[(i + 1) % line.length];
-            if (Math.hypot(s - u, t - v) > 2.5) walls.push(u, v, s, t);
+            if (hypot(s - u, t - v) > 2.5) walls.push(u, v, s, t);
           });
         }
         return roads.filter(({ kind }) => kind === "road" || kind === "path").flatMap((road) => cut(road.points, tx, ty).map((points) => ({ ...road, points })));
@@ -66,7 +69,16 @@ export async function netAround(lon: number, lat: number, reach: number, origin:
   const spots = lines.map((line) => spotsAlong(line, 0, lengthOfLine(line), 5));
   const middles = junctions.map(({ at }) => local(at));
   const low = spots.flatMap((line, i) => line.map(() => !roads[i].deck));
-  const heights = await streetAt(Float64Array.from([...spots.flat().map(({ at }) => at), ...middles].flatMap(([u, v]) => [origin.lon + u / perLon, origin.lat + v / perLat])), (i) => !!low[i]);
+  const [east, north] = local([x, y]);
+  /** How high streets are at some spots, NaN for those too far away to matter. To level the land for these, too, took longer than all the rest. */
+  const heightsOf = async (all: P2[], low: boolean[]): Promise<Float32Array> => {
+    const near = all.flatMap(([u, v], i) => (hypot(u - east, v - north) < reach + BEYOND ? [i] : []));
+    const found = await streetAt(Float64Array.from(near.flatMap((i) => [origin.lon + all[i][0] / perLon, origin.lat + all[i][1] / perLat])), (i) => !!low[near[i]]);
+    const out = new Float32Array(all.length).fill(NaN);
+    near.forEach((i, k) => (out[i] = found[k]));
+    return out;
+  };
+  const heights = await heightsOf([...spots.flat().map(({ at }) => at), ...middles], low);
   const high = (i: number) => (Number.isNaN(heights[i]) ? 0 : heights[i] - origin.height);
 
   const index = new Map(roads.map((road, i) => [road, i]));
@@ -104,14 +116,14 @@ export async function netAround(lon: number, lat: number, reach: number, origin:
   });
   const blocks = (await Promise.all(things)).flat().map((block): Block => ({ ...block, pass: passing(block, lines, lanes) }));
   const ways = walkways(lanes, nodes, paths, blocks);
-  const steps = ways.walks.flatMap(({ line }) => Array.from({ length: line.length / PER_STEP }, (_, i): P2 => [origin.lon + line[i * PER_STEP] / perLon, origin.lat + line[i * PER_STEP + 1] / perLat]));
+  const steps = ways.walks.flatMap(({ line }) => Array.from({ length: line.length / PER_STEP }, (_, i): P2 => [line[i * PER_STEP], line[i * PER_STEP + 1]]));
   const below = ways.walks.flatMap(({ line, lane, bridge }) => Array.from({ length: line.length / PER_STEP }, () => !(bridge || lanes[lane]?.bridge)));
-  const ground = await streetAt(Float64Array.from(steps.flat()), (i) => below[i]);
+  const ground = await heightsOf(steps, below);
   let step = 0;
   for (const { line } of ways.walks)
     for (let i = 2; i < line.length; i += PER_STEP, step++) {
       if (!Number.isNaN(ground[step])) line[i] += ground[step] - origin.height;
-      line[i] += raisedAt([xOf(steps[step][0]), yOf(steps[step][1])]);
+      line[i] += raisedAt([xOf(origin.lon + steps[step][0] / perLon), yOf(origin.lat + steps[step][1] / perLat)]);
     }
   const urban = Math.min(1, Math.max(0, (count.large / Math.max(1, count.all) - 0.15) / 0.45));
   return { lanes, nodes, walls: Float32Array.from(walls), urban, ...ways };
@@ -133,11 +145,11 @@ function passing({ at, turn, wide }: Omit<Block, "pass">, lines: P2[][], lanes: 
   return side;
 }
 
-const lengthOfLine = (line: P2[]) => line.reduce((sum, [u, v], i) => (i ? sum + Math.hypot(u - line[i - 1][0], v - line[i - 1][1]) : 0), 0);
+const lengthOfLine = (line: P2[]) => line.reduce((sum, [u, v], i) => (i ? sum + hypot(u - line[i - 1][0], v - line[i - 1][1]) : 0), 0);
 function toLine([x, y]: P2, [ax, ay]: P2, [bx, by]: P2): number {
   const [dx, dy] = [bx - ax, by - ay];
   const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
-  return Math.hypot(x - ax - dx * t, y - ay - dy * t);
+  return hypot(x - ax - dx * t, y - ay - dy * t);
 }
 
 /** Splits a path in two where something stands in the middle of it. */
@@ -145,7 +157,7 @@ function around(line: P2[], things: [x: number, y: number, away: number][]): P2[
   for (const [x, y, away] of things)
     for (let i = 1; i < line.length; i++) {
       const [a, b] = [line[i - 1], line[i]];
-      const long = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const long = hypot(b[0] - a[0], b[1] - a[1]);
       const [ux, uy] = [(b[0] - a[0]) / long, (b[1] - a[1]) / long];
       const [s, side] = [(x - a[0]) * ux + (y - a[1]) * uy, (y - a[1]) * ux - (x - a[0]) * uy];
       if (Math.abs(side) > away * 0.6 || s < away * 2 || s > long - away * 2) continue;

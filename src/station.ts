@@ -3,6 +3,7 @@ import { Use } from "./handles";
 import type { Site } from "./landmarks";
 import { STATION } from "./map-data";
 import { Mesh, type P2, type Paint, type Region, Stuff } from "./mesh";
+import { hypot } from "./shapes";
 import { WIDE_SIGNS } from "./signs";
 import { goods } from "./street-details";
 import { BOARDS } from "./street-sheet";
@@ -75,7 +76,7 @@ function side(m: Mesh, w: number, z: number, top: (x: number) => number, look: L
 /** A roof whose ridge runs from the front to the back, `long` metres, over walls that are `w` apart. */
 function gabled(m: Mesh, w: number, long: number, z: number, rise: number, { roof, timber }: Look, over = 1.2): void {
   const [half, low, top] = [w / 2 + over, z - (rise * over) / (w / 2), z + rise];
-  const slope = Math.hypot(half, top - low);
+  const slope = hypot(half, top - low);
   const [front, back] = [-over, long + over];
   // Sheet metal has seams from the ridge down, slates lie in rows.
   const seams = roof.stuff === Stuff.Shutter;

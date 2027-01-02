@@ -1,3 +1,5 @@
+import { hypot } from "./shapes";
+
 /**
  * Finds trees on aerial photos: a dark and uneven green, where a lawn is lighter and smooth.
  * Some photos were taken in winter. Then many trees are only a tangle of grey twigs.
@@ -125,7 +127,7 @@ export function crownsOn(data: Uint8ClampedArray, n: number, metre: number, park
     for (let a = -1; a <= 1 && free; a++)
       for (let b = -1; b <= 1 && free; b++)
         for (const other of near.get(keyOf(x + a * cell, y + b * cell)) ?? [])
-          if (Math.hypot(other.x - x, other.y - y) < (other.radius + radius) * (kind === bare ? 1.02 : 0.84)) {
+          if (hypot(other.x - x, other.y - y) < (other.radius + radius) * (kind === bare ? 1.02 : 0.84)) {
             free = false;
             break;
           }

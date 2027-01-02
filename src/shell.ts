@@ -1,4 +1,5 @@
 import { type P2, type P3, type Region, type Span, toGlb } from "./mesh";
+import { hypot } from "./shapes";
 
 /** What a surface is made of, and its own colour from 0 to 255. */
 export interface Look {
@@ -8,7 +9,7 @@ export interface Look {
 }
 
 const unit = ([x, y, z]: P3): P3 => {
-  const l = Math.hypot(x, y, z) || 1;
+  const l = hypot(x, y, z) || 1;
   return [x / l, y / l, z / l];
 };
 export const cross = (a: P3, b: P3): P3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -93,7 +94,7 @@ export class Shell {
         const [i0, i1] = [Math.max(0, i - 1), Math.min(last, i + 1)];
         let across = minus(row[k1], row[k0]);
         // At a tip all points of a row are the same. The next row knows the way.
-        if (Math.hypot(...across) < 1e-5) across = minus(rows[i ? i - 1 : 1][k1], rows[i ? i - 1 : 1][k0]);
+        if (hypot(...across) < 1e-5) across = minus(rows[i ? i - 1 : 1][k1], rows[i ? i - 1 : 1][k0]);
         return this.corner(p, cross(minus(rows[i1][k], rows[i0][k]), across), spot(i, k), typeof look === "function" ? look(i) : look);
       }),
     );
@@ -132,7 +133,7 @@ export class Shell {
     const spots = (typeof a === "number" ? [[a, b], [c, b], [c, d], [a, d]] : [a, b, c, d]) as P2[];
     const at = p.map((q, i) => this.corner(q, n, spots[i], look));
     const both = [at[0], at[1], at[2], at[0], at[2], at[3]];
-    const wide = Math.sqrt(Math.hypot(...n));
+    const wide = Math.sqrt(hypot(...n));
     for (let k = 0; k < (this.near ? NEAR : STEPS.length); k++) if (wide > this.least * STEPS[k]) this.shapes[k].push(...both);
   }
 

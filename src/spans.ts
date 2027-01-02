@@ -1,6 +1,7 @@
 import { type Deck, heightOn, longOf } from "./decks";
 import { type Mesh, type P2, type P3, type Paint, Stuff } from "./mesh";
 import { spotsAlong } from "./carpet";
+import { hypot } from "./shapes";
 
 /**
  * What the bridges of decks.ts look like: a deck on girders and piers, with a railing and pillars at its ends.
@@ -252,7 +253,7 @@ function railing(m: Mesh, look: Look, timber: boolean, style: Style, stations: S
         const [x, y, z] = between(t);
         m.at(x, y, z, turn, draw);
       };
-      const long = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      const long = hypot(q[0] - p[0], q[1] - p[1]);
       const ends = b === stations.at(-1) || isOpen(flat(on(stations[stations.indexOf(b) + 1] ?? b, s * edge, 0))) ? [0, 1] : [0];
       m.together(...middle, () => {
         if (look === "stone") {

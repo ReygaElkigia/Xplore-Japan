@@ -37,7 +37,7 @@ export class Swatches {
 
   async lay(): Promise<void> {
     const all = [
-      { file: speck({ _FEATURE_ID_0: numbers(1), _FIT_A: numbers(4), _FIT_B: numbers(4) }), look: houseLook() },
+      { file: speck({ _FEATURE_ID_0: numbers(1), _FIT_A: numbers(4), _FIT_B: numbers(4), _FIT_C: numbers(4) }), look: houseLook() },
       { file: speck(PAINTED), look: { customShader: thingShader() } },
       { file: speck({ ...DRAWN, TEXCOORD_2: numbers(2), TEXCOORD_3: numbers(2) }), look: roadLook() },
       { file: speck(MOVING), look: { customShader: Fleet.shader() } },

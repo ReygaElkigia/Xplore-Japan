@@ -1,5 +1,6 @@
 import { BIG, type Column, type Lane, lanesOf, NEEDS, PER_SPOT } from "./lanes";
 import type { Net, Node } from "./net";
+import { hypot } from "./shapes";
 import { carsSee, type Signal } from "./signals";
 
 /** Measures of a kind of car, in metres. */
@@ -168,13 +169,13 @@ export class Traffic {
 
   /** Looks which streets are near enough to be filled with cars. */
   private measure(x: number, y: number, reach: number): void {
-    if (Math.hypot(this.measured[0] - x, this.measured[1] - y) < 12) return;
+    if (hypot(this.measured[0] - x, this.measured[1] - y) < 12) return;
     this.measured = [x, y];
     this.weights = this.net.lanes.map((lane, i) => {
       if (!this.open[i][0] && !this.open[i][1]) return 0;
       const { spots, length } = lane;
       let near = 0;
-      for (let k = 0; k < spots.length; k += PER_SPOT) if (Math.hypot(spots[k] - x, spots[k + 1] - y) < reach) near++;
+      for (let k = 0; k < spots.length; k += PER_SPOT) if (hypot(spots[k] - x, spots[k + 1] - y) < reach) near++;
       return ((flowOf(lane) * length * near * PER_SPOT) / spots.length) * (this.open[i][0] && this.open[i][1] ? 1 : 0.6);
     });
     this.room = this.weights.reduce((a, b) => a + b, 0);
@@ -195,7 +196,7 @@ export class Traffic {
     let tried = 0;
     cars.forEach((car, i) => {
       car.share = Math.min(1, car.share + dt * 3);
-      const away = Math.hypot(car.x - x, car.y - y);
+      const away = hypot(car.x - x, car.y - y);
       // Out of sight, cars go away when they are far, when there are too many, or when they are stuck.
       if (!car.out && (away > reach * 1.1 || ((away > reach * 0.7 || i >= wanted || car.waits > 45) && tried < 4 && (tried++, !seen(car.x, car.y))))) car.out = true;
       if (car.out && i < wanted && tried++ < 4) this.enter(car, { x, y, reach, seen });
@@ -208,7 +209,7 @@ export class Traffic {
   fill(busy: number, { x, y, reach }: Pick<Watcher, "x" | "y" | "reach">): void {
     this.measure(x, y, reach * 0.7);
     const wanted = Math.min(this.cars.length, Math.round(this.room * busy));
-    const seen = (u: number, v: number) => Math.hypot(u - x, v - y) < 7;
+    const seen = (u: number, v: number) => hypot(u - x, v - y) < 7;
     this.cars.forEach((car, i) => {
       car.out = true;
       for (let n = 0; n < 12 && car.out && i < wanted; n++) this.enter(car, { x, y, reach, seen });
@@ -244,10 +245,10 @@ export class Traffic {
     layLane(path, lane, forward, columns[column].offset, 0);
     // The way starts at the beginning of the street, behind the car.
     const [x, y] = spotOn(path, s - from - car.size.length / 2);
-    const away = Math.hypot(x - px, y - py);
-    if (this.cars.some((o) => !o.out && Math.hypot(o.x - x, o.y - y) < (o.size.length + car.size.length) / 2 + 9)) return;
+    const away = hypot(x - px, y - py);
+    if (this.cars.some((o) => !o.out && hypot(o.x - x, o.y - y) < (o.size.length + car.size.length) / 2 + 9)) return;
     const [ahead, aside] = spotOn(path, s - from + 5);
-    const comes = ((px - x) * (ahead - x) + (py - y) * (aside - y)) / (away * Math.hypot(ahead - x, aside - y) || 1);
+    const comes = ((px - x) * (ahead - x) + (py - y) * (aside - y)) / (away * hypot(ahead - x, aside - y) || 1);
     const place = () => {
       Object.assign(car, { out: false, path, s: s - from, lane: i, forward, column, gates: [], waits: 0, share: 0 });
       this.extend(car);
@@ -403,7 +404,7 @@ export class Traffic {
     const { path } = car;
     for (let beyond = 0.5; beyond < need && near.length; beyond += 2) {
       const [x, y] = spotOn(path, gate.exit + beyond);
-      if (near.some((o) => Math.hypot(x - o.x, y - o.y) < o.size.length / 2 + 0.6 && Math.abs((x - o.x) * Math.sin(o.heading) - (y - o.y) * Math.cos(o.heading)) < 1.5)) return false;
+      if (near.some((o) => hypot(x - o.x, y - o.y) < o.size.length / 2 + 0.6 && Math.abs((x - o.x) * Math.sin(o.heading) - (y - o.y) * Math.cos(o.heading)) < 1.5)) return false;
     }
     return true;
   }
@@ -441,7 +442,7 @@ export class Traffic {
           if (at < 0 || at > look) continue;
           const [qx, qy] = [px + (dx * k) / parts - ax, py + (dy * k) / parts - ay];
           const t = Math.min(1, Math.max(0, (qx * ex + qy * ey) / long));
-          if (Math.hypot(qx - ex * t, qy - ey * t) < clear) return at;
+          if (hypot(qx - ex * t, qy - ey * t) < clear) return at;
         }
       }
       return Infinity;
@@ -449,7 +450,7 @@ export class Traffic {
     for (const other of this.cars) {
       if (other === car || other.out) continue;
       const [dx, dy] = [other.x - cx, other.y - cy];
-      const far = Math.hypot(dx, dy);
+      const far = hypot(dx, dy);
       const reach = (other.size.length + size.length) / 2;
       if (far > look + reach || dx * ux + dy * uy < -reach * 0.4) continue;
       const [vx, vy, half] = [Math.cos(other.heading), Math.sin(other.heading), other.size.length / 2 - 0.7];
@@ -554,7 +555,7 @@ const nameOf = ({ spots, length }: Lane) => `${Math.round(spots[0])},${Math.roun
 function nearest({ nodes }: Pick<Net, "nodes">, [x, y]: readonly number[]): number {
   let [best, away] = [-1, 1.5];
   nodes.forEach(({ at }, i) => {
-    const d = Math.hypot(at[0] - x, at[1] - y);
+    const d = hypot(at[0] - x, at[1] - y);
     if (d < away) [best, away] = [i, d];
   });
   return best;
@@ -576,7 +577,7 @@ function layLane(path: number[], lane: Lane, forward: boolean, offset: number, a
   let laid = at;
   const add = (x: number, y: number, z: number) => {
     const before = path.length ? path.slice(-PER_POINT) : undefined;
-    if (before) laid += Math.hypot(x - before[0], y - before[1]);
+    if (before) laid += hypot(x - before[0], y - before[1]);
     path.push(x, y, z, laid, limit);
   };
   for (let n = 0; n < count; n++) {
@@ -585,7 +586,7 @@ function layLane(path: number[], lane: Lane, forward: boolean, offset: number, a
     const point = [spots[i] + spots[i + 3] * side, spots[i + 1] + spots[i + 4] * side, spots[i + 2]];
     if (last) {
       const j = (forward ? n - 1 : count - n) * PER_SPOT;
-      const step = Math.hypot(spots[i] - spots[j], spots[i + 1] - spots[j + 1]);
+      const step = hypot(spots[i] - spots[j], spots[i + 1] - spots[j + 1]);
       const next = s + step;
       const mix = (t: number) => add(last![0] + (point[0] - last![0]) * t, last![1] + (point[1] - last![1]) * t, last![2] + (point[2] - last![2]) * t);
       if (step > 0.01 && next > from && s < to) {
@@ -606,7 +607,7 @@ function layLane(path: number[], lane: Lane, forward: boolean, offset: number, a
 function join(path: number[], next: number[], limit: number, now: number, tightest: number, beside: number): number | undefined {
   const way = (list: number[], i: number) => {
     const [dx, dy] = [list[i + PER_POINT] - list[i], list[i + PER_POINT + 1] - list[i + 1]];
-    const l = Math.hypot(dx, dy) || 1;
+    const l = hypot(dx, dy) || 1;
     return [dx / l, dy / l];
   };
   let [ux, uy] = way(path, path.length - 2 * PER_POINT);
@@ -643,15 +644,15 @@ function join(path: number[], next: number[], limit: number, now: number, tighte
   const e = path.length - PER_POINT;
   const [ax, ay, az] = [path[e], path[e + 1], path[e + 2]];
   const [bx, by, bz] = [next[0], next[1], next[2]];
-  const all = Math.hypot(bx - ax, by - ay) || 1;
+  const all = hypot(bx - ax, by - ay) || 1;
   const add = (x: number, y: number, speed: number) => {
     const l = path.length - PER_POINT;
-    const step = Math.hypot(x - path[l], y - path[l + 1]);
+    const step = hypot(x - path[l], y - path[l + 1]);
     if (step < 0.05) return;
-    path.push(x, y, az + (bz - az) * Math.min(1, Math.hypot(x - ax, y - ay) / all), path[l + 3] + step, speed);
+    path.push(x, y, az + (bz - az) * Math.min(1, hypot(x - ax, y - ay) / all), path[l + 3] + step, speed);
   };
   const arc = (px: number, py: number, qx: number, qy: number, hold: number, speed: number) => {
-    const parts = Math.max(2, Math.ceil(Math.hypot(qx - px, qy - py) / 1.3));
+    const parts = Math.max(2, Math.ceil(hypot(qx - px, qy - py) / 1.3));
     for (let i = 1; i <= parts; i++) {
       const t = i / parts;
       const [k0, k1, k2, k3] = [(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3];

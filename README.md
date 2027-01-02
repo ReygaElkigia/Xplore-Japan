@@ -53,18 +53,21 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 
 ## Good to know
 
-- Building shapes, streets and their widths are real. Windows, shops and signs are made up, and so are all surfaces: they are drawn by the app, not photographed.
+- Building shapes, streets and their widths are real. Windows and shops are made up, and so are all surfaces: they are drawn by the app, not photographed.
 - Road markings are the real ones around Shibuya Crossing, Senso-ji, Minato Mirai, Kabukicho, Akihabara and Ginza, where they were surveyed. Elsewhere they follow the usual rules.
 - The time and the season are those in Japan. The weather is not: it follows how often it rains or snows there in each month.
-- Wall colours come from real photos where the data has them. Everything else you see is drawn by the app.
+- Wall colours come from real photos where the data has them.
 - Famous sights are models made for this app: Senso-ji, the castles of Osaka, Himeji and Matsue, Tokyo Tower, Skytree, the TV towers of Nagoya and Sapporo, Tokyo Station, the dome in Hiroshima, and the screens, gates and giant signs of Shibuya, Dotonbori, Kabukicho, Akihabara, Ginza, Gion and Kamakura. Position and size are close to the real ones, the details are simplified.
-- Signs, adverts, drinks and snacks use made-up names and drawings. The real ones are brands, logos and characters that belong to others.
-- The map and the 3D city were measured in different years, so some houses of the city stand in a street of the map. There the street gets narrower, or ends at a few posts.
+- Posters, shop signs and video screens show photographs of Japan and its food, and posters and prints of its past. Everybody may use these: they are in the public domain or under CC0, and [src/art/README.md](src/art/README.md) lists each of them. The shops, prices, films and concerts on them are made up, and so are the names of drinks and snacks. The adverts, logos and characters of today belong to others, and may not be copied.
+- The map and the 3D city were measured in different years, so some houses of the city stand in a street of the map. There the street gets narrower, leads through the house, or ends at a few posts.
+- In the city data, the roofs over shopping streets, platforms and petrol stations are solid blocks. The app opens them and puts them on posts. Footbridges are plain shapes in there, which get steps, handrails and paint.
+- The official terrain is too coarse for the yards of a town. The app makes them about as high as the street in front, so that no shop stands in the ground or over it. It also fills the pits where somebody was building when the land was measured. Houses on a slope that would still be buried get higher walls.
+- The decks in front of Sendai Station are left out, because their files are of up to 120 MB.
 - Nearly all sounds are recordings that everybody may use, in the public domain or under CC0. [src/sounds/README.md](src/sounds/README.md) lists each of them. The app itself works out the wind, sparrows, the cicadas of high summer, and signals. There is no music, and no melody of a station, a shop or an advert.
 - The stamps are drawn by the app, not copies of the real ones. Neither are the fortune slips, which only follow the usual form.
 - Many subway entrances, lifts and bus shelters stand at their real places: those that the city data has as small buildings, and those that were surveyed around Shibuya Crossing, Kabukicho, Senso-ji and Minato Mirai. Which way the stairs lead is mostly a guess. Where no real ones are known, entrances are placed by rule beside the crossings near a platform. You can look down the stairs, but not go down.
 - Poles, wires, lamps, drains, vending machines and street trees are placed by rules along the real streets, not where the real ones stand. So are cars, people and traffic lights. Trees away from the streets stand where the aerial photos show them.
-- Water lies where the map has it. Its walls, walks and railings, and the bridges over it, are made by rules from the map and the shape of the ground. Well-known ones, such as Azuma Bridge or the wooden bridges of the castles, are of their real kind, but not copies.
+- Water lies where the map has it, and streets beside it are no wider than the land. Its walls, walks and railings, and the bridges over it, are made by rules from the map and the shape of the ground. Well-known ones, such as Azuma Bridge or the wooden bridges of the castles, are of their real kind, but not copies.
 - From November on, small lamps light up the trees of ten avenues that are known for it, such as Jozenji Avenue in Sendai. Their dates are about those of the last years.
 - The 5th Station of Mount Fuji and its shops are built after the aerial photo, because the city data ends below the mountain.
 - Some houses are on the map but missing in the city data. Those are built from their outlines, with a guess at their height.
@@ -72,7 +75,7 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 - PLATEAU's streaming service is run as a trial, without a guarantee that it stays available.
 - The main menu only comes once the place behind it is there. After fifteen seconds you need not wait any longer, and a browser that asks websites to save data gets the menu with a photo at once.
 - The first visit takes longer than later ones, because the browser has to prepare the graphics for your device.
-- When the connection drops, everything that is missing is asked for again for half a minute, and the ground for as long as it takes.
+- When the connection drops, everything that is missing is asked for again for half a minute, and the ground, posters and screens for as long as it takes.
 - To stay fast, the app only loads the city around you, only draws the houses that you can see, gives the ground no more points than its shape needs, and keeps the shadows of all that stands still for a while. Only what moves gets a new shadow in every frame. Below full resolution, the picture is stretched along its edges, so that signs and roofs stay sharp.
 - Most laptops with two graphics chips run browsers on the slower one. On Windows, set your browser to "High performance" under Settings > System > Display > Graphics for a sharper picture.
 
@@ -103,8 +106,9 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 | `src/sound-makers.ts`, `src/sound.worker.ts` | Make the few sounds that are not recorded |
 | `src/streaming.ts`, `src/tile-picker.ts` | Load and unload city data around the player, and choose what is needed |
 | `src/patience.ts`, `src/patient-worker.ts` | Ask again for files that got lost on the way, or did not come because the connection dropped, and start workers anew when theirs did not |
-| `src/map-data.ts`, `src/survey.ts` | Read the vector map and the surveyed road markings |
-| `src/land.ts`, `src/land.worker.ts`, `src/relief.ts` | The shape of the ground, with the roads made level |
+| `src/map-data.ts`, `src/survey.ts` | Read the vector map and the surveyed road markings, and fit the streets between houses and shores |
+| `src/land.ts`, `src/land.worker.ts`, `src/relief.ts`, `src/plots.ts` | The shape of the ground, with the roads made level, and the land at the houses about as high as the street |
+| `src/ground-nodes.ts` | How high the street is in front of each house, for shaders and for what hangs on walls |
 | `src/road-plan.ts`, `src/carpet.ts`, `src/road-paint.ts` | Tar, kerbs, gutters, drains, paving and markings of the streets |
 | `src/doorsteps.ts` | Strips of pavement where the houses of the city stand right at a road, or in it |
 | `src/woods.ts`, `src/woods-plan.ts`, `src/plants.ts`, `src/avenue.ts` | Trees, bushes and hedges, how they grow, and the rows along the avenues |
@@ -114,13 +118,18 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 | `src/street.ts`, `src/street-plan.ts`, `src/street-things.ts`, `src/street-details.ts`, `src/street-sheet.ts` | Poles, wires, lamps, signs, machines, bicycles and shelters along the streets |
 | `src/kiosks.ts` | Subway entrances and lifts, and where they and the bus shelters stand |
 | `src/shaders.ts`, `src/facade.ts`, `src/fronts.ts`, `src/interiors.ts`, `src/signs.ts`, `src/pictures.ts` | Walls, windows, shops with rooms behind the glass, roofs and shop signs |
+| `src/art.ts`, `src/art/`, `src/typefaces.ts` | Posters, signs and screens, where their pictures come from, and the typefaces for all that the app writes itself |
 | `src/bays.ts`, `src/frontage.ts` | Which shop or door is where on a wall, and what hangs there or stands in front |
-| `src/wall-fit.ts`, `src/wall-fit.worker.ts`, `src/wall-fitter.ts` | Measure the walls of the city, so that shops, signs and windows fit between corners, roofs and the houses next door |
+| `src/wall-fit.ts`, `src/wall-fit.worker.ts`, `src/wall-fitter.ts` | Measure the walls of the city, so that shops, signs and windows fit between corners, roofs and the houses next door, and a shop goes on around a corner |
+| `src/opening.worker.ts`, `src/carving.ts`, `src/canopies.ts`, `src/passages.ts`, `src/ways.ts`, `src/canopy-look.ts` | Open the roofs over shopping streets, and lead streets through the houses that stand on them |
+| `src/roofs.ts` | Where a roof keeps out rain and snow |
+| `src/uphill.ts` | Gives houses that the land would hide higher walls |
 | `src/house-order.ts`, `src/houses-in-view.ts` | Draw only the houses that one can see |
 | `src/uses.ts` | What the city data says a building is used for, and which ones belong to a castle |
 | `src/houses.ts` | Houses that are on the map but missing in the city data |
 | `src/waters.ts`, `src/quays.ts` | Rivers, moats and ponds, and the walls, walks and railings along them |
-| `src/decks.ts`, `src/spans.ts`, `src/bridges.ts` | Where bridges start and end, how they are built, and which bridges of the city data they replace |
+| `src/decks.ts`, `src/spans.ts`, `src/bridges.ts` | Where bridges over water start and end, how they are built, which bridges of the city data they replace, and where that data lacks a piece of one |
+| `src/bridge-fit.ts`, `src/bridge-look.ts` | Build all other bridges of the city data anew, with steps, railings and paint |
 | `src/shore-plan.ts`, `src/riverside.ts` | Put all that together around the player |
 | `src/daylight.ts`, `src/climate.ts`, `src/weather.ts`, `src/atmosphere.ts` | The clock and the light in Japan, the seasons of a place, the weather, sky, clouds, rain, snow and mist |
 | `src/look.ts`, `src/lens.ts` | What a camera does with all that light: glare, dark corners, reflections, film. Drops on the lens |
@@ -139,7 +148,7 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 | `src/shapes.ts`, `src/triangles.ts`, `src/random.ts` | Geometry: lines and areas on the map, and the triangles of a model. Random numbers that are the same every time |
 | `src/shared.ts`, `src/shader-queue.ts`, `src/swatches.ts`, `src/draw-order.ts` | Values for all shaders, and what is prepared and drawn when |
 | `src/settings.ts`, `src/quality.ts` | The settings window, the guess at what suits the device, and "Auto" |
-| `src/textures.ts`, `src/photo.worker.ts`, `src/unpacking.ts` | Take wall colours from photos, and spare the page needless work while city data loads |
+| `src/textures.ts`, `src/photo.worker.ts`, `src/unpacking.ts`, `src/plain-files.ts` | Take wall colours from photos, read the files of the city, and spare the page needless work while they load |
 | `src/world.ts` | The scene, its terrain and imagery |
 | `scripts/build-catalog.mjs` | Rebuilds `public/data/tilesets.json` with `npm run catalog` |
 | `scripts/build-survey.mjs` | Rebuilds `public/data/markings` and `public/data/things.json` from the surveyed streets |
@@ -149,4 +158,4 @@ The time of day can follow the clock in Japan, run fast, or stand still at an ho
 
 ## Data credits
 
-3D city models, terrain and aerial photos: Project PLATEAU, Ministry of Land, Infrastructure, Transport and Tourism (CC BY 4.0). Maps, road data and aerial photos: [GSI tiles](https://maps.gsi.go.jp/development/ichiran.html), Geospatial Information Authority of Japan. The credits shown in the app are required and must stay visible. Sounds: see [src/sounds/README.md](src/sounds/README.md).
+3D city models, terrain and aerial photos: Project PLATEAU, Ministry of Land, Infrastructure, Transport and Tourism (CC BY 4.0). Maps, road data and aerial photos: [GSI tiles](https://maps.gsi.go.jp/development/ichiran.html), Geospatial Information Authority of Japan. The credits shown in the app are required and must stay visible. Sounds: see [src/sounds/README.md](src/sounds/README.md). Posters, signs and screens: see [src/art/README.md](src/art/README.md).

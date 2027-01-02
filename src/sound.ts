@@ -2,6 +2,7 @@ import type { Climate } from "./climate";
 import type { Gait } from "./gait";
 import type { Place } from "./places";
 import { isRecorded, Recordings, type Round, type Take } from "./recordings";
+import { hypot } from "./shapes";
 import { shared } from "./shared";
 import { Desk, fainter, Loop, type Part, Spot } from "./sound-desk";
 import type { MadeName } from "./sound-makers";
@@ -67,7 +68,7 @@ interface How {
 const clamp = (v: number, low = 0, high = 1) => Math.min(high, Math.max(low, v));
 const between = (v: number, from: number, to: number) => v > from && v < to;
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
-const awayOf = ({ x, y }: Near) => Math.hypot(x, y);
+const awayOf = ({ x, y }: Near) => hypot(x, y);
 /** Somewhere around the player. */
 const somewhere = (from: number, to: number): Near => {
   const [way, far] = [2 * Math.PI * Math.random(), from + (to - from) * Math.random()];
@@ -133,7 +134,7 @@ class Passing {
   }
   follow({ id, x, y, speed, heading, big }: Noise["cars"][number], [right, ahead]: [number, number]): void {
     this.car = id;
-    const away = Math.max(1, Math.hypot(x, y));
+    const away = Math.max(1, hypot(x, y));
     this.spot.put(right, ahead, fainter(away, 5.5));
     // What comes closer sounds higher than what drives away.
     const shift = 343 / (343 + ((x * Math.cos(heading) + y * Math.sin(heading)) / away) * speed);
@@ -426,12 +427,12 @@ export class Sound {
 
   /** Wind, rain and thunder. */
   private blow({ around, wind, gusts, desk }: Running, { covered }: Now, now: number): void {
-    const { rain, wind: blows, storm, flash, bolt, time } = shared;
+    const { rain, roofed, wind: blows, storm, flash, bolt, time } = shared;
     const gust = 0.6 + 0.25 * Math.sin(time * 0.43) + 0.15 * Math.sin(time * 1.13 + 2);
     wind.set((0.01 + 0.2 * blows ** 1.6) * gust);
     gusts.frequency.setTargetAtTime(170 + 620 * blows * gust, desk.context.currentTime, 0.3);
-    around.rain.set(0.6 * rain ** 0.7 * (1 - 0.35 * covered));
-    around.umbrella.set(0.55 * rain ** 0.8 * covered);
+    around.rain.set(0.6 * rain ** 0.7 * (1 - Math.max(0.35 * covered, 0.45 * roofed)));
+    around.umbrella.set(0.55 * rain ** 0.8 * covered * (1 - roofed));
     if (flash > 0.35 && now - this.flashed > 1.2) {
       this.flashed = now;
       // The light is there first.

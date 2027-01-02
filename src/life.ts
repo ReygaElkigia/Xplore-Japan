@@ -10,6 +10,8 @@ import type { Net } from "./net";
 import type { Folk } from "./people";
 import type { Place } from "./places";
 import type { Houses } from "./squares";
+import type { Roofs } from "./roofs";
+import { hypot } from "./shapes";
 import { shared } from "./shared";
 import { walkTime } from "./signals";
 import type { Block, Solid } from "./solid";
@@ -143,6 +145,7 @@ export class Life {
     private readonly cold: () => number,
     private readonly solid: Solid,
     private readonly city: Houses,
+    private readonly roofs: Roofs,
   ) {
     this.beams = new Beams(scene);
   }
@@ -362,21 +365,21 @@ export class Life {
         const missing = this.city.missing(lon, lat, reach);
         more = missing < this.lacked && (!missing || this.city.calm);
       }
-      if (more || Math.hypot(x - this.known[0], y - this.known[1]) > APART) void this.learn(lon, lat, reach);
+      if (more || hypot(x - this.known[0], y - this.known[1]) > APART) void this.learn(lon, lat, reach);
     }
     if (!this.net) return;
     const { walls, urban } = this.net;
     if (dt > 0) {
       const [vx, vy] = [(x - player.x) / dt, (y - player.y) / dt];
-      const calm = Math.hypot(vx, vy) < 12 ? Math.min(1, dt * 8) : 0;
+      const calm = hypot(vx, vy) < 12 ? Math.min(1, dt * 8) : 0;
       Object.assign(player, { x, y, vx: player.vx + (vx - player.vx) * calm, vy: player.vy + (vy - player.vy) * calm });
     }
 
     const turn = (heading * Math.PI) / 180;
     const [east, north] = [Math.sin(turn), Math.cos(turn)];
-    const ahead: Watcher["ahead"] = (u, v) => (u - x) * east + (v - y) * north > 0.3 * Math.hypot(u - x, v - y);
+    const ahead: Watcher["ahead"] = (u, v) => (u - x) * east + (v - y) * north > 0.3 * hypot(u - x, v - y);
     const seen: Watcher["seen"] = (u, v) => {
-      const away = Math.hypot(u - x, v - y);
+      const away = hypot(u - x, v - y);
       // Behind the mist, behind one's back, or behind a house.
       if (away > range * 0.94 || (away > 42 && !ahead(u, v))) return false;
       return away < 5 || !hidden(walls, x, y, u, v);
@@ -415,7 +418,7 @@ export class Life {
     beams.person(...(place(x, y, 0).slice(0, 2) as [number, number]));
     if (crowd && strollers) {
       crowd.show = true;
-      crowd.update(dt, strollers.people, player, place);
+      crowd.update(dt, strollers.people, player, place, this.roofs);
       for (const { out, x: u, y: v, z } of strollers.people) {
         if (out) continue;
         const [s, t] = place(u, v, z);
@@ -453,7 +456,7 @@ export class Life {
   /** What there is to hear on the streets since the last time. */
   listen(): Noise {
     const { net, player: { x, y }, traffic, strollers, crowd } = this;
-    const away = (one: { x: number; y: number }) => Math.hypot(one.x - x, one.y - y);
+    const away = (one: { x: number; y: number }) => hypot(one.x - x, one.y - y);
     const within = <T extends { x: number; y: number; out: boolean }>(reach: number, all: T[] = []) => all.flatMap((one, id) => (one.out || away(one) > reach ? [] : [{ one, id, x: one.x - x, y: one.y - y }]));
     const noise: Noise = {
       cars: within(80, traffic?.cars).map(({ one: { heading, speed, size }, id, x, y }) => {
@@ -471,7 +474,7 @@ export class Life {
     if (!net || shared.hour < 7 || shared.hour > 21) return noise;
     let near = 45;
     for (const { at, arms } of net.nodes) {
-      if (Math.hypot(at[0] - x, at[1] - y) > 70) continue;
+      if (hypot(at[0] - x, at[1] - y) > 70) continue;
       for (const { lane, end, angle } of arms) {
         const { signal, trim, zebra } = net.lanes[lane].ends[end];
         if (!signal || zebra < 0 || !walkTime(signal, shared.time)) continue;
@@ -489,13 +492,13 @@ export class Life {
     const [x, y] = this.metres(lon, lat);
     const found: Block[] = [];
     for (const { out, x: u, y: v, heading, size } of this.traffic?.cars ?? []) {
-      if (out || Math.hypot(u - x, v - y) > 9) continue;
+      if (out || hypot(u - x, v - y) > 9) continue;
       const [a, b] = [(Math.cos(heading) * size.length) / 2, (Math.sin(heading) * size.length) / 2];
       const [c, d] = [(-Math.sin(heading) * size.width) / 2, (Math.cos(heading) * size.width) / 2];
       const [p, q] = [u - x, v - y];
       found.push({ corners: [p + a + c, q + b + d, p - a + c, q - b + d, p - a - c, q - b - d, p + a - c, q + b - d], reach: 0.32 });
     }
-    for (const { out, x: u, y: v } of this.strollers?.people ?? []) if (!out && Math.hypot(u - x, v - y) < 3) found.push({ corners: [u - x, v - y], reach: 0.4 });
+    for (const { out, x: u, y: v } of this.strollers?.people ?? []) if (!out && hypot(u - x, v - y) < 3) found.push({ corners: [u - x, v - y], reach: 0.4 });
     for (const { lon: east, lat: north, solids, bars = [], box: [west, south, most, top] } of this.solids.values()) {
       const [p, q] = this.metres(east, north);
       if (x < west + p || x > most + p || y < south + q || y > top + q) continue;

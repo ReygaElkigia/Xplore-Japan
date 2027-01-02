@@ -1,4 +1,4 @@
-import { Cartesian3, ContextLimits, DrawCommand, Pass, RenderState, type Scene, ShaderSource, WebGLConstants } from "cesium";
+import { Cartesian3, ContextLimits, DrawCommand, Pass, RenderState, type Scene, ShaderSource, Visibility, WebGLConstants } from "cesium";
 import type { Sight } from "./houses-in-view";
 
 /** Models that lie on the ground, such as roads. Most other things stand in front of them. */
@@ -24,25 +24,33 @@ export class DrawOrder {
   private readonly copies = new WeakMap<DrawCommand, DrawCommand>();
   private readonly facing = new WeakMap<DrawCommand, boolean>();
 
-  constructor(private readonly scene: Scene, private readonly sight: Sight) {
+  constructor(private readonly scene: Scene, sight: Sight) {
     scene.logarithmicDepthBuffer = false;
     // The land gives way to the streets on it, by a few pixels at any distance.
     const land = { cull: { enabled: true }, polygonOffset: { enabled: true, factor: 5, units: 5 } };
     const first = RenderState.fromCache({ ...land, depthTest: { enabled: true, func: WebGLConstants.LESS } });
     // A piece of land with more photos than fit into one shader gets the rest of them in a second turn.
-    // Five places are taken in there: by the shape of the ground, its lamps, the lights of cars, their shadows, and noise.
-    ContextLimits._maximumTextureImageUnits -= 5;
+    // Six places are taken in there: by the shape of the ground, the roofs over it, its lamps, the lights of cars, their
+    // shadows, and noise.
+    ContextLimits._maximumTextureImageUnits -= 6;
     // The ground says with its alpha how much it mirrors. So nothing may be blended.
     const again = RenderState.fromCache({ ...land, depthTest: { enabled: true, func: WebGLConstants.LEQUAL } });
     scene.farToNearRatio = 1e7;
     // The second pair is for a camera below the ground, where it is for a moment while a place loads. Cesium makes
     // that pair only if it is the first to set any of these, which it is not when the city's list arrives early.
-    Object.assign(scene.globe._surface.tileProvider, {
+    const { tileProvider } = scene.globe._surface;
+    Object.assign(tileProvider, {
       _renderState: first,
       _blendRenderState: again,
       _disableCullingRenderState: first,
       _disableCullingBlendRenderState: again,
     });
+    // Land behind the mist is not even fetched. What Cesium knows nothing about yet is ten million kilometres away for it.
+    const { computeTileVisibility } = tileProvider;
+    tileProvider.computeTileVisibility = (tile, ...more) => {
+      const seen = computeTileVisibility.call(tileProvider, tile, ...more);
+      return tile._distance > sight.view && tile._distance < 1e9 ? Visibility.NONE : seen;
+    };
     const view = scene._defaultView;
     this.copyLess();
     this.wipeLess();
@@ -119,7 +127,7 @@ export class DrawOrder {
     // What still waits for its shader must not stand there as a black shape.
     const ready = city.filter((command) => this.shaded(command).shaderProgram._program);
     // Further away, the mist hides all of it.
-    const land = take(Pass.GLOBE).filter(({ owner }) => (owner?._distance ?? 0) < this.sight.view);
+    const land = take(Pass.GLOBE);
     const all = [...ready.map((command) => this.depthOf(command)), ...things, ...city, ...flat, ...land];
     commands[Pass.GLOBE] = all;
     indices[Pass.GLOBE] = all.length;

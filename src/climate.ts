@@ -1,5 +1,6 @@
 import { isSouthern } from "./avenue";
 import type { Light } from "./mesh";
+import { hypot } from "./shapes";
 
 /** Mean temperatures in Tokyo, from January to December. */
 const TOKYO = [5.4, 6.1, 9.4, 14.3, 18.8, 21.9, 25.7, 26.9, 23.3, 18, 12.5, 7.7];
@@ -27,7 +28,7 @@ const LIGHTS: (Lights & { lon: number; lat: number; metres: number })[] = [
   { lon: 132.4535, lat: 34.3905, metres: 420, from: 320, to: 2, color: [1, 0.68, 0.36] }, // Peace Boulevard in Hiroshima
   { lon: 130.399, lat: 33.591, metres: 320, from: 315, to: 358, color: [1, 0.68, 0.34] }, // Tenjin
 ];
-export const lightsAt = (lon: number, lat: number): Lights | undefined => LIGHTS.find((at) => Math.hypot((lon - at.lon) * 111_320 * Math.cos((lat * Math.PI) / 180), (lat - at.lat) * 110_950) < at.metres);
+export const lightsAt = (lon: number, lat: number): Lights | undefined => LIGHTS.find((at) => hypot((lon - at.lon) * 111_320 * Math.cos((lat * Math.PI) / 180), (lat - at.lat) * 110_950) < at.metres);
 
 /**
  * What a year is like at a place, from its latitude and its metres above the sea. The numbers are

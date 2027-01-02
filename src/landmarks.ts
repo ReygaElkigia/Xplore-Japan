@@ -9,7 +9,9 @@ import type { Land } from "./land";
 import { type Light, type Mesh, trianglesIn } from "./mesh";
 import { MODEL } from "./model-paint";
 import { SENSO_JI } from "./sensoji";
+import { shareScreens } from "./pictures";
 import { OWN_LIGHT, paintedShader, setPrecinct } from "./shaders";
+import { hypot } from "./shapes";
 import type { Thing } from "./solid";
 import { rest } from "./squares";
 import { FUJI } from "./station";
@@ -40,8 +42,8 @@ export interface Site {
   precinct?: { lon: number; lat: number };
   /** Floodlight at night, as red, green and blue. */
   flood?: Light;
-  /** The picture that signs and lanterns take their writing from, where it is not the one for all streets. */
-  sheet?(): string;
+  /** The picture that signs and lanterns take their writing from, where it is not the one for all streets: what large screens show, or one of its own. */
+  sheet?: "screens" | (() => string);
 }
 
 const NORTH = 110_950;
@@ -98,7 +100,7 @@ const SITES: Site[] = [
   { lat: 34.39548, lon: 132.45357, flood: [0.52, 0.42, 0.28], buildings: [{ id: "bldg_c2de7a05-7e2c-4631-ab13-df79c938b704", east: 0, north: 0, make: hiroshimaDome }] },
 ];
 
-const near = (lon: number, lat: number) => SITES.filter((s) => Math.hypot((lon - s.lon) * east(s.lat), (lat - s.lat) * NORTH) < NEARBY);
+const near = (lon: number, lat: number) => SITES.filter((s) => hypot((lon - s.lon) * east(s.lat), (lat - s.lat) * NORTH) < NEARBY);
 
 /** Models of famous buildings that take the place of the blocks in the city data. */
 export class Landmarks {
@@ -127,16 +129,18 @@ export class Landmarks {
   }
 
   private async build(site: Site, left: () => boolean): Promise<void> {
-    const { buildings, precinct, axis = 0 } = site;
+    const { buildings, precinct, axis = 0, sheet, flood } = site;
+    const shown = sheet === "screens" ? shareScreens(this.scene) : undefined;
     const { lon, lat } = precinct ?? site;
     const spots = await this.land.sample([...buildings.map((b) => Cartographic.fromDegrees(site.lon + b.east / east(site.lat), site.lat + b.north / NORTH)), Cartographic.fromDegrees(lon, lat)]);
+    await shown;
     if (left()) return;
     if (precinct) setPrecinct(Cartographic.toCartesian(spots[buildings.length]));
-    const customShader = paintedShader(MODEL, "model(fsInput, gloss)", { sheet: site.sheet?.(), flood: site.flood });
+    const customShader = paintedShader(MODEL, "model(fsInput, gloss)", { sheet: typeof sheet === "function" ? sheet() : sheet, flood });
     await Promise.all(
       buildings.map(async ({ make, turn = 0 }, i) => {
         const mesh = make();
-        if (site.flood) footlights(mesh, site.flood);
+        if (flood) footlights(mesh, flood);
         const file = mesh.toFile();
         const url = URL.createObjectURL(file);
         const [name, lon, lat, turned] = [`${site.lat}/${i}`, CesiumMath.toDegrees(spots[i].longitude), CesiumMath.toDegrees(spots[i].latitude), CesiumMath.toRadians(turn - axis)];

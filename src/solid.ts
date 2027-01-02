@@ -1,5 +1,5 @@
 import { Cartesian3, Matrix4, type Model, ModelReader, Transforms } from "cesium";
-import { lineAt } from "./shapes";
+import { hypot, lineAt } from "./shapes";
 import { trianglesOf } from "./triangles";
 import { fitter } from "./wall-fitter";
 
@@ -101,7 +101,7 @@ function nearest(corners: number[], x: number, y: number): [x: number, y: number
     const [ax, ay] = [corners[i], corners[i + 1]];
     const [dx, dy] = [corners[j] - ax, corners[j + 1] - ay];
     const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
-    const far = Math.hypot(x - ax - dx * t, y - ay - dy * t);
+    const far = hypot(x - ax - dx * t, y - ay - dy * t);
     if (far < best) [best, bx, by] = [far, ax + dx * t, ay + dy * t];
     turns += Math.sign(dx * (y - ay) - dy * (x - ax));
     wide += ax * corners[j + 1] - corners[j] * ay;
@@ -161,7 +161,7 @@ export class Solid {
     if (!this.sort()) return;
     const [x, y] = this.local(at);
     const now = performance.now();
-    const moved = Math.hypot(x - this.sorted.middle[0], y - this.sorted.middle[1]) > RENEW;
+    const moved = hypot(x - this.sorted.middle[0], y - this.sorted.middle[1]) > RENEW;
     if (!all && !moved && now - this.looked < 250) return;
     this.looked = now;
     const things = this.around(at, REACH + RENEW);
@@ -277,14 +277,14 @@ export class Solid {
     const near = [...this.walls(this.near(x, y, reach + 0.6), z).map((corners): Block => ({ corners, reach })), ...blocks];
     for (const one of near) {
       const [px, py, inside] = nearest(one.corners, fromX, fromY);
-      one.reach = Math.min(one.reach, Math.hypot(fromX - px, fromY - py) * (inside ? -1 : 1) + give);
+      one.reach = Math.min(one.reach, hypot(fromX - px, fromY - py) * (inside ? -1 : 1) + give);
     }
     for (let turn = 0; turn < 8; turn++) {
       let [deep, ux, uy] = [0.003, 0, 0];
       for (const one of near) {
         const [px, py, inside] = nearest(one.corners, x, y);
         const [dx, dy] = [x - px, y - py];
-        const far = Math.hypot(dx, dy);
+        const far = hypot(dx, dy);
         const depth = inside ? one.reach + far : one.reach - far;
         if (depth <= deep || far < 1e-6) continue;
         const s = (inside ? -1 : 1) / far;
@@ -303,7 +303,7 @@ export class Solid {
     for (const corners of this.walls(this.near(x, y, reach), z)) {
       const [px, py, inside] = nearest(corners, x, y);
       const [dx, dy] = [x - px, y - py];
-      const far = Math.hypot(dx, dy);
+      const far = hypot(dx, dy);
       const depth = inside ? reach + far : reach - far;
       if (depth <= deep || far < 1e-4) continue;
       const s = (inside ? -1 : 1) / far;
@@ -332,7 +332,7 @@ export class Solid {
   room(x: number, y: number, z: number): number {
     return Math.min(4, ...this.walls(this.near(x, y, 4), z).map((corners) => {
       const [px, py, inside] = nearest(corners, x, y);
-      return inside ? 0 : Math.hypot(x - px, y - py);
+      return inside ? 0 : hypot(x - px, y - py);
     }));
   }
 
@@ -354,7 +354,7 @@ export class Solid {
       const [px, py] = [x - uy * s, y + ux * s];
       const free = s <= high && walls.every((corners) => {
         const [qx, qy, inside] = nearest(corners, px, py);
-        return !inside && Math.hypot(px - qx, py - qy) > 0.3;
+        return !inside && hypot(px - qx, py - qy) > 0.3;
       });
       if (free) from ??= s;
       else if (from !== undefined) {

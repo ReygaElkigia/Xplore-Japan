@@ -1,3 +1,4 @@
+import { ROOFED } from "./roofs";
 import { LAMPLIGHT, SHEEN } from "./shaders";
 
 /**
@@ -19,6 +20,7 @@ float skyShare = 1.0;
 ${NOISE}
 ${LAMPLIGHT}
 ${SHEEN}
+${ROOFED}
 // Asphalt is small stones in tar, light and dark ones. Other ground has finer grains.
 // Gives how they lean to the east and north, and how much lighter or darker they are.
 vec3 grains(vec2 p, float asphalt) {
@@ -63,20 +65,21 @@ vec2 cracks(vec2 p, float seed, float old, float foot) {
 // is linear light, and the alpha says how much it mirrors.
 vec4 walkedLight(vec3 color, vec2 p, vec3 eye, vec3 nEC, vec3 grain, float asphalt, float hard, float water, float low, float polish) {
   color *= clamp(1.0 + grain.z, 0.35, 1.9);
+  float high = dot(eye, czm_xUp) + czm_xPlayer.z, open = 1.0 - underRoof(vec3(p, high));
   // Water first makes the ground dark, then stands in the hollows.
-  float wet = czm_xWet * (1.0 - water) * mix(0.35, 1.0, hard);
+  float wet = czm_xWet * (1.0 - water) * mix(0.35, 1.0, hard) * open;
   float pool = 0.0;
   if (wet > 0.01 && hard > 0.1) {
     float hollow = noise2(p * 0.42 + 5.0) * 0.6 + noise2(p * 1.35) * 0.28 + noise2(p * 4.6) * 0.12 + low;
     float level = mix(0.80, 0.50, czm_xWet);
-    pool = smoothstep(level, level + 0.07, hollow) * smoothstep(0.25, 0.7, czm_xWet) * hard;
+    pool = smoothstep(level, level + 0.07, hollow) * smoothstep(0.25, 0.7, czm_xWet * open) * hard;
   }
   color *= mix(1.0, 0.50, wet) * (1.0 - 0.35 * pool);
   if (water > 0.0) color = mix(color, color * vec3(0.30, 0.42, 0.46), water * 0.75);
 
   // Snow lies thinner where cars and people have been, and earlier up on a mountain.
   float snow = 0.0;
-  float lies = max(czm_xSnow, 1.15 * clamp((dot(eye, czm_xUp) + czm_xPlayer.z - czm_xSnowline.x) * czm_xSnowline.y, 0.0, 1.0) * step(200.0, length(eye)));
+  float lies = open * max(czm_xSnow, 1.15 * clamp((high - czm_xSnowline.x) * czm_xSnowline.y, 0.0, 1.0) * step(200.0, length(eye)));
   if (lies > 0.01) {
     // Far up on a mountain it lies in wide fields.
     float patch_ = mix(noise2(p * 0.8) * 0.5 + noise2(p * 3.7) * 0.3 + noise2(p * 17.0) * 0.2,
@@ -95,8 +98,8 @@ vec4 walkedLight(vec3 color, vec2 p, vec3 eye, vec3 nEC, vec3 grain, float aspha
   vec3 soft = (dome * 0.86 + lampsAt(p, 0.0)) * (1.0 - 0.88 * below) + torchAt(eye, n);
   vec3 shade = usedTo(color * soft);
   vec3 light = shade + color * czm_xSun * sun;
-  // Streets shine against a low sun, and wet ones most of all. Grass and earth hardly do.
-  light += czm_xSun * sheen(n, -normalize(eye), max(max(0.10 * hard, 0.85 * wet), polish)) * mix(0.12, 1.0, max(hard, wet)) * (1.0 - below) * (1.0 - snow);
+  // Streets shine against a low sun, and wet ones most of all. Concrete does less, and grass and earth hardly.
+  light += czm_xSun * sheen(n, -normalize(eye), max(max(0.10 * hard, 0.85 * wet), polish)) * mix(0.12, 1.0, max(hard * mix(0.45, 1.0, max(asphalt, step(0.01, polish))), wet)) * (1.0 - below) * (1.0 - snow);
   skyShare = pow(clamp(dot(shade, vec3(1.0)) / max(dot(light, vec3(1.0)), 1e-5), 0.0, 1.0), 0.4545);
   float shine = max(water, max(wet * 0.52, pool * 0.9)) * (1.0 - snow);
   return vec4(light, 1.0 - 0.5 * shine);

@@ -1,6 +1,7 @@
 import type { P2, P3 } from "./mesh";
 import type { Lane } from "./lanes";
 import type { Net, Node } from "./net";
+import { hypot } from "./shapes";
 import type { Signal } from "./signals";
 
 /** Numbers for each point of a walk: x, y and z, the metres from its start, and east and north of the way it runs there. */
@@ -85,7 +86,7 @@ interface Arm {
 }
 
 const PER_SPOT = 5;
-const away = (a: P2, b: P2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const away = (a: P2, b: P2) => hypot(a[0] - b[0], a[1] - b[1]);
 const between = (a: P2, b: P2, t: number): P2 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
 /** Whether cars drive over a spot. */
@@ -97,7 +98,7 @@ export const inTraffic = ({ lanes }: Pick<Net, "lanes">, x: number, y: number): 
       const [ax, ay] = [spots[i - PER_SPOT] - x, spots[i - PER_SPOT + 1] - y];
       const [dx, dy] = [spots[i] - x - ax, spots[i + 1] - y - ay];
       const t = Math.min(1, Math.max(0, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
-      far = Math.min(far, Math.hypot(ax + dx * t, ay + dy * t));
+      far = Math.min(far, hypot(ax + dx * t, ay + dy * t));
     }
     // On some avenues, people walk in the middle.
     return far < half + 0.4 && far >= (middle && middle - 0.4);
@@ -111,7 +112,7 @@ export function sidewalks({ walks }: Pick<Net, "walks">, reach: number): P3[] {
     let last = -Infinity;
     for (let i = 0; i < line.length; i += PER_STEP) {
       const [x, y, z, s] = line.subarray(i, i + 4);
-      if (s - last < 3 || Math.hypot(x, y) > reach) continue;
+      if (s - last < 3 || hypot(x, y) > reach) continue;
       chosen.push([x, y, z]);
       last = s;
     }
@@ -149,7 +150,7 @@ export function walkways(lanes: Lane[], nodes: Node[], paths: Path[], blocks: Bl
       // At a bend, halfway between both directions. That keeps those who walk on its inside from turning in circles.
       const [before, after] = [ways[Math.max(0, i - 1)], ways[Math.min(ways.length - 1, i)]];
       const [x, y] = [before[0] + after[0], before[1] + after[1]];
-      const l = Math.hypot(x, y);
+      const l = hypot(x, y);
       line.set([...at, z, length, ...(l > 0.05 ? [x / l, y / l] : after)], i * PER_STEP);
     });
     const n = walks.push({ line, length, knots: [a, b], ...more }) - 1;
@@ -179,7 +180,7 @@ export function walkways(lanes: Lane[], nodes: Node[], paths: Path[], blocks: Bl
     const want = Math.min(length, Math.max(0, s));
     for (let i = 1; i < count; i++) {
       const [j, k] = [(i - 1) * PER_SPOT, i * PER_SPOT];
-      const step = Math.hypot(spots[k] - spots[j], spots[k + 1] - spots[j + 1]);
+      const step = hypot(spots[k] - spots[j], spots[k + 1] - spots[j + 1]);
       if (walked + step >= want || i === count - 1) {
         const t = step ? Math.min(1, (want - walked) / step) : 0;
         const at = between([spots[j], spots[j + 1]], [spots[k], spots[k + 1]], t);
@@ -443,7 +444,7 @@ class Streets {
       const [ax, ay] = [list[i + 1], list[i + 2]];
       const [dx, dy] = [list[i + 3] - ax, list[i + 4] - ay];
       const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
-      if (Math.hypot(x - ax - dx * t, y - ay - dy * t) < reach(list[i])) return list[i];
+      if (hypot(x - ax - dx * t, y - ay - dy * t) < reach(list[i])) return list[i];
     }
     return -1;
   }
@@ -468,9 +469,9 @@ class Streets {
     for (let k = PER_SPOT; k < spots.length; k += PER_SPOT) {
       const [ax, ay] = [spots[k - PER_SPOT], spots[k - PER_SPOT + 1]];
       const [dx, dy] = [spots[k] - ax, spots[k + 1] - ay];
-      const step = Math.hypot(dx, dy) || 1e-6;
+      const step = hypot(dx, dy) || 1e-6;
       const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (step * step)));
-      const far = Math.hypot(x - ax - dx * t, y - ay - dy * t);
+      const far = hypot(x - ax - dx * t, y - ay - dy * t);
       if (far < best) [best, s, side] = [far, walked + step * t, dx * (y - ay) - dy * (x - ax) > 0 ? 1 : -1];
       walked += step;
     }

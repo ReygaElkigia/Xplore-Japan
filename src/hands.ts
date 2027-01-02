@@ -11,6 +11,7 @@ import type { Usable } from "./nearby";
 import { type Mark, Phone } from "./phone";
 import { type Place, PLACES } from "./places";
 import type { Take } from "./recordings";
+import { hypot } from "./shapes";
 import { shared } from "./shared";
 import { ShopMenu } from "./shop-menu";
 import type { Stage } from "./stage";
@@ -266,7 +267,7 @@ export class Hands {
     const near = walker.sits ? undefined : nearby.find(walker, (one) => this.can(one));
     // Whoever only passes by is no reason to say something.
     const { vx, vy } = walker.going;
-    const who = near || Math.hypot(vx, vy) > 0.8 ? -1 : life.facing(walker);
+    const who = near || hypot(vx, vy) > 0.8 ? -1 : life.facing(walker);
     if (who !== this.who) [this.who, this.since] = [who, performance.now()];
     const greets = who >= 0 && performance.now() - this.since > PATIENCE;
     let [words, sign] = ["", "hello"];

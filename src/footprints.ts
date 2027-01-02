@@ -1,41 +1,49 @@
 import type { P2 } from "./mesh";
-import { groundAt } from "./relief";
-import { type Crossing, lineAt, withinHouses } from "./shapes";
+import { type Crossing, eachUnder, hypot, lineAt, withinHouses } from "./shapes";
 
 /** Numbers for each triangle of a wall: its corners as metres east, north and up, and which building it belongs to. */
 export const PER_WALL = 10;
+/** Stands there instead of a building when the triangle is no wall, but what one sees of a bridge or an open roof from below. */
+export const COVER = -1;
 /** The walls of the 3D city around a spot, see `CityStreamer.wallsAround`. */
 export type Walls = Float32Array<ArrayBuffer>;
 /** Metres over the ground at which walls are looked at. */
 const LEVEL = 1;
-/** Metres between the spots at which the height of the ground is asked for. */
-const STEP = 12;
 /** Metres beyond the edges of a square for which its houses are known. */
 export const MARGIN = 9;
 /** Metres to a side of the squares in which walls are looked up, and of those that are inside of a house or not. */
 const CELL = 4;
 const FINE = 0.5;
+/** Metres of height that people need. */
+const PERSON = 2.4;
+/** What lies lower than that under the street is a bridge on which the street is. */
+const BELOW = -0.4;
 
-/** Where the houses of the 3D city really stand in a square, which is up to a metre or two off the map. */
+/** Where the houses and bridges of the 3D city really stand in a square, which is up to a metre or two off the map. */
 export class Footprints {
   /** Six numbers for each wall, those of `lineAt`. */
   private readonly walls: number[] = [];
   private readonly cells = new Map<number, number[]>();
   private readonly side: number;
   private readonly inner: Uint8Array;
+  /** How many metres over the ground a bridge begins, for each small square. Only there when there is a bridge. */
+  private lids?: Float32Array;
 
-  private constructor(
-    triangles: Float32Array,
-    /** Metres from the middle that are known. */
+  /** All within `half` metres east, north, west and south of a spot. `ground` tells how high the street is there, see ground-nodes.ts. */
+  constructor(
+    triangles: Walls,
     private readonly half: number,
-    /** The height of the ground, above the ellipsoid. */
-    readonly ground: (x: number, y: number) => number,
+    ground: (x: number, y: number) => number,
   ) {
     this.side = Math.ceil((2 * half) / FINE);
     this.inner = new Uint8Array(this.side * this.side);
     /** For every row of small squares, where it goes into a house and out of it. */
     const rows: Crossing[][] = Array.from({ length: this.side }, () => []);
     for (let i = 0; i < triangles.length; i += PER_WALL) {
+      if (triangles[i + 9] === COVER) {
+        this.cover(triangles.subarray(i, i + 9), ground);
+        continue;
+      }
       const [x, y] = [(triangles[i] + triangles[i + 3] + triangles[i + 6]) / 3, (triangles[i + 1] + triangles[i + 4] + triangles[i + 7]) / 3];
       const z = ground(x, y) + LEVEL;
       const line = Number.isNaN(z) ? undefined : lineAt(triangles, i, z);
@@ -43,7 +51,7 @@ export class Footprints {
       const [ax, ay, bx, by, nx] = line;
       const at = this.walls.length;
       this.walls.push(...line);
-      const parts = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (CELL / 2)));
+      const parts = Math.max(1, Math.ceil(hypot(bx - ax, by - ay) / (CELL / 2)));
       let last = -1;
       for (let k = 0; k <= parts; k++) {
         const key = this.key(ax + ((bx - ax) * k) / parts, ay + ((by - ay) * k) / parts);
@@ -65,18 +73,13 @@ export class Footprints {
     });
   }
 
-  /** For a square with this spot in its middle, or nothing where the 3D city is not known. */
-  static async of(triangles: Float32Array | undefined, lon: number, lat: number, half: number, [perLon, perLat]: readonly [number, number]): Promise<Footprints | undefined> {
-    if (!triangles?.length) return;
-    const count = Math.ceil((2 * half) / STEP) + 1;
-    const points = new Float64Array(count * count * 2);
-    for (let j = 0; j < count; j++) for (let i = 0; i < count; i++) points.set([lon + (i * STEP - half) / perLon, lat + (j * STEP - half) / perLat], (j * count + i) * 2);
-    const heights = await groundAt(points);
-    return new Footprints(triangles, half, (x, y) => {
-      const [u, v] = [(x + half) / STEP, (y + half) / STEP].map((w) => Math.min(count - 1.001, Math.max(0, w)));
-      const [i, j] = [Math.floor(u), Math.floor(v)];
-      const at = (a: number, b: number) => heights[(j + b) * count + i + a];
-      return (at(0, 0) * (1 - u + i) + at(1, 0) * (u - i)) * (1 - v + j) + (at(0, 1) * (1 - u + i) + at(1, 1) * (u - i)) * (v - j);
+  private cover(triangle: Walls, ground: (x: number, y: number) => number): void {
+    const { half, side } = this;
+    const lids = (this.lids ??= new Float32Array(side * side).fill(Infinity));
+    eachUnder(triangle, half, side, FINE, (column, row, high) => {
+      const z = high - ground((column + 0.5) * FINE - half, (row + 0.5) * FINE - half);
+      const at = row * side + column;
+      if (z > BELOW && z < lids[at]) lids[at] = z;
     });
   }
 
@@ -106,32 +109,57 @@ export class Footprints {
       const [ax, ay, dx, dy] = [walls[at], walls[at + 1], walls[at + 2] - walls[at], walls[at + 3] - walls[at + 1]];
       const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
       const to: P2 = [ax + dx * t, ay + dy * t];
-      const far = Math.hypot(x - to[0], y - to[1]);
+      const far = hypot(x - to[0], y - to[1]);
       if (far <= (best?.far ?? most)) best = { far, to, out: [walls[at + 4], walls[at + 5]] };
     }
     return best;
   }
 
-  /** Whether something as wide as this would be in a house, or in its wall. */
-  blocks(x: number, y: number, radius: number): boolean {
-    return this.inside(x, y) || !!this.nearest(x, y, radius);
+  /** How high over the ground a bridge begins that is within so many metres of a spot. */
+  lid(x: number, y: number, radius: number): number {
+    let lowest = Infinity;
+    for (const [z] of this.covered(x, y, radius)) lowest = Math.min(lowest, z);
+    return lowest;
+  }
+  /** Metres to the nearest bridge that begins lower than `tall`, as far as it is within `most`. */
+  bridge(x: number, y: number, most: number, tall: number): number {
+    let nearest = Infinity;
+    for (const [z, far] of this.covered(x, y, most)) if (z < tall) nearest = Math.min(nearest, far);
+    return nearest;
+  }
+  /** The small squares near a spot that lie under a bridge: how high that is, and how far away they are. */
+  private *covered(x: number, y: number, radius: number): Generator<[lid: number, far: number]> {
+    const { lids, half, side } = this;
+    if (!lids) return;
+    const [u, v] = [(x + half) / FINE - 0.5, (y + half) / FINE - 0.5];
+    const reach = radius / FINE + 0.5;
+    for (let j = Math.max(0, Math.ceil(v - reach)); j <= Math.min(side - 1, v + reach); j++)
+      for (let i = Math.max(0, Math.ceil(u - reach)); i <= Math.min(side - 1, u + reach); i++) {
+        const far = Math.max(0, hypot(i - u, j - v) - 0.5) * FINE;
+        if (far <= radius && lids[j * side + i] < Infinity) yield [lids[j * side + i], far];
+      }
+  }
+
+  /** Whether something as wide and as high as this would be in a house or its wall, or in a bridge. */
+  blocks(x: number, y: number, radius: number, tall = PERSON): boolean {
+    return this.inside(x, y) || !!this.nearest(x, y, radius) || this.lid(x, y, radius) < tall;
   }
 
   /**
-   * The nearest spot where something has room between the houses, or nothing within `most` metres.
-   * That may be where it is already.
+   * The nearest spot where something has room between the houses and not under a bridge, or nothing within
+   * `most` metres. That may be where it is already.
    */
-  free([x, y]: P2, radius: number, most: number): P2 | undefined {
+  free([x, y]: P2, radius: number, most: number, tall = PERSON): P2 | undefined {
     const [x0, y0] = [x, y];
     for (let turn = 0; turn < 4; turn++) {
       const within = this.inside(x, y);
       const wall = this.nearest(x, y, within ? most + 0.5 : radius);
-      if (!wall) return within ? undefined : [x, y];
+      if (!wall) return within || this.lid(x, y, radius) < tall ? undefined : [x, y];
       const { far, to, out } = wall;
       const [dx, dy] = far > 0.02 ? [(x - to[0]) / far, (y - to[1]) / far].map((v) => (within ? -v : v)) : out;
       [x, y] = [to[0] + dx * (radius + 0.03), to[1] + dy * (radius + 0.03)];
-      if (Math.hypot(x - x0, y - y0) > most) return;
+      if (hypot(x - x0, y - y0) > most) return;
     }
-    return this.blocks(x, y, radius) ? undefined : [x, y];
+    return this.blocks(x, y, radius, tall) ? undefined : [x, y];
   }
 }

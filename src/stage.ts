@@ -14,17 +14,19 @@ import { Lens } from "./lens";
 import { Life } from "./life";
 import { isUnpaved, metresPerDegree } from "./map-data";
 import { chooseParts } from "./parts";
-import { sharePictures } from "./pictures";
+import { orderPosters, sharePictures } from "./pictures";
 import { Nearby } from "./nearby";
 import { type Place, PLACES } from "./places";
 import { Quality } from "./quality";
 import { Screen } from "./screen";
 import { Riverside } from "./riverside";
+import { Roofs } from "./roofs";
 import type { SettingsMenu } from "./settings";
 import { ShaderQueue } from "./shader-queue";
-import { GROUND, setArrival, setCityStyle, setGround, shareShaders } from "./shaders";
+import { setArrival, setCityStyle, setGround, shareShaders } from "./shaders";
 import { ShadowMaps } from "./shadow-maps";
 import { castSunShadows } from "./shadow-shader";
+import { hypot } from "./shapes";
 import { shared, shareValues } from "./shared";
 import { memory } from "./sheet";
 import { Solid } from "./solid";
@@ -49,6 +51,8 @@ export interface Destination {
   heading: number;
   place?: Place;
 }
+/** After so many metres, the shaders are told about the ground around anew. */
+const AGAIN = 90;
 /** What the world does: load a new place, show itself behind a menu, stand still, or let the player walk. */
 export type Doing = "travel" | "show" | "pause" | "walk";
 
@@ -62,6 +66,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
   castSunShadows();
   shareShaders();
   memory.little = settings.device.tier === "low";
+  orderPosters().catch(() => {});
   Crowd.early();
   const { widget, land } = await createWorld(on.view, on.credits);
   const { scene, camera } = widget;
@@ -115,7 +120,8 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
   const holding = new Holding(scene);
   const onEarth = (at: [number, number, number]) => solid.world(at);
   const room = () => walker.room;
-  const life = new Life(scene, land, () => atmosphere.daylight.climate.cold(atmosphere.daylight.day), solid, city);
+  const roofs = new Roofs(scene, city);
+  const life = new Life(scene, land, () => atmosphere.daylight.climate.cold(atmosphere.daylight.day), solid, city, roofs);
   const nearby = new Nearby();
   const lens = new Lens();
   const sound = new Sound();
@@ -200,22 +206,16 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
   let known = { lon: 0, lat: 0 };
   async function learnGround(lon: number, lat: number): Promise<void> {
     known = { lon, lat };
-    const { cells, step } = GROUND;
-    const [perLon, perLat] = metresPerDegree(start.lat);
-    const east = Math.round((lon - start.lon) * perLon - (cells * step) / 2);
-    const north = Math.round((lat - start.lat) * perLat - (cells * step) / 2);
-    const points: number[] = [];
-    for (let j = 0; j < cells; j++)
-      for (let i = 0; i < cells; i++) points.push(start.lon + (east + i * step) / perLon, start.lat + (north + j * step) / perLat);
     const from = start;
-    const heights = await land.heights(points).catch(() => null);
-    if (heights && from === start) setGround(scene, heights.map((h) => (Number.isNaN(h) ? 0 : h - from.height)), east, north);
+    const picture = await land.picture(lon, lat, settings.options.view + AGAIN, from.height).catch(() => null);
+    if (picture && from === start) setGround(scene, picture, from);
   }
 
   const lookAfter = () => {
     street.update(walker.lon, walker.lat, !arrived);
     woods.update(walker.lon, walker.lat);
     riverside.update(walker.lon, walker.lat);
+    roofs.update(walker.lon, walker.lat);
   };
 
   /** Once another frame is drawn, or half a second later if there is none. */
@@ -294,6 +294,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
     riverside.old = street.style.old;
     const [spots] = await Promise.all([land.sample(Walker.spotsAround(lon, lat)), sharePictures(scene)]);
     if (cancelled()) return false;
+    land.ahead(lon, lat, settings.options.view + AGAIN);
     atmosphere.daylight.climate = new Climate(lon, lat, spots[0].height);
     // All this is made while the city loads. People are dressed for the cold up there.
     const meanwhile = Promise.all([life.choices(lon, lat, spots), landmarks.enter(lon, lat), populate({ folks: place?.folks, shops }, { lon, lat, height: spots[0].height })]);
@@ -323,6 +324,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
     const facing = walker.heading;
     atmosphere.enter(camera.positionWC, range, !!place?.view);
     lamps.enter();
+    roofs.enter();
     start = { lon: walker.lon, lat: walker.lat, height: walker.height };
     life.enter(start);
     sound.enter(place);
@@ -411,7 +413,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
     if (doing === "travel" || now - slowTick < 100) return;
     slowTick = now;
     city.update(walker.lon, walker.lat);
-    if (Math.hypot((walker.lon - known.lon) * 0.82, walker.lat - known.lat) * 111_000 > 90) void learnGround(walker.lon, walker.lat);
+    if (hypot((walker.lon - known.lon) * 0.82, walker.lat - known.lat) * 111_000 > AGAIN) void learnGround(walker.lon, walker.lat);
     lookAfter();
     listen(now);
     onTick();
@@ -452,7 +454,7 @@ export async function createStage(on: { view: HTMLElement; credits: HTMLElement;
 
   if (import.meta.env.DEV)
     Object.assign(window, {
-      xplore: { scene, city, street, woods, riverside, lamps, landmarks, life, menu: settings, shared, quality, walker, atmosphere, widget, shaders, solid, input, body, holding, nearby, sound, stamps, travel, fitter, maps, PLACES, itemOf },
+      xplore: { scene, city, street, woods, riverside, lamps, landmarks, life, menu: settings, shared, quality, walker, atmosphere, widget, shaders, solid, roofs, input, body, holding, nearby, sound, stamps, travel, fitter, maps, PLACES, itemOf },
     });
 
   /** One looks through the camera, and not at one's own hands. */

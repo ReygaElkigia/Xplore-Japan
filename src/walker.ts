@@ -10,6 +10,7 @@ import {
 import type { Looking } from "./body";
 import { soft } from "./gait";
 import type { WalkInput } from "./input";
+import { hypot } from "./shapes";
 import type { Block, Solid } from "./solid";
 
 export const EYE = 1.65;
@@ -201,13 +202,13 @@ export class Walker {
     const [east, north] = [Math.sin(yaw), Math.cos(yaw)];
     const cost = (choice: Choice): number => {
       const [x, y, z] = at(choice);
-      const far = Math.hypot(x - fromX, y - fromY);
+      const far = hypot(x - fromX, y - fromY);
       if ((solid.floor(x, y) ?? z) > z + 2.5) return 1000 + far;
       const room = solid.room(x, y, z) - BODY_RADIUS;
       let bad = far * 0.14 + (choice.busy ? 14 : 0) + 4 * Math.max(0, 0.9 - room) + (room < 0.1 ? 100 : 0) + 0.5 * Math.max(0, 10 - solid.look(x, y, z, yaw));
       for (const [u, v, r] of things) {
         const [dx, dy] = [u - x, v - y];
-        const far = Math.max(0.3, Math.hypot(dx, dy) - r);
+        const far = Math.max(0.3, hypot(dx, dy) - r);
         if (far > 12) continue;
         // How much of the view it covers. Trunks have a crown, and poles carry boxes.
         const covers = Math.min(1.2, (r > 0.25 ? 1.5 : 0.28) / far);
@@ -260,7 +261,7 @@ export class Walker {
     const share = 1 - Math.exp(-dt * (grounded ? EAGER : 2.5));
     this.pace[0] += ((forward * ahead + right * aside) * pace - this.pace[0]) * share;
     this.pace[1] += ((forward * aside - right * ahead) * pace - this.pace[1]) * share;
-    const speed = Math.hypot(...this.pace);
+    const speed = hypot(...this.pace);
     const [east, north] = speed > 0.04 ? this.move(Math.atan2(...this.pace), speed * dt, dt) : [0, 0];
     this.went = dt ? [east / dt, north / dt] : [0, 0];
     if (input.takeJump() && grounded) this.fallSpeed = -JUMP_SPEED;
@@ -272,7 +273,7 @@ export class Walker {
   private rest(dt: number, seat: Seat, turned: number): void {
     const { input, solid } = this;
     const { forward, right } = input.move();
-    if (Math.hypot(forward, right) > 0.3 || input.takeJump()) this.standUp();
+    if (hypot(forward, right) > 0.3 || input.takeJump()) this.standUp();
     const before = seat.share;
     seat.share = CesiumMath.clamp(before + (seat.up ? -dt : dt) / SITS, 0, 1);
     // First to a spot in front of it, turning round, and then back and down.

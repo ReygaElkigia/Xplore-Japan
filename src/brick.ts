@@ -1,4 +1,5 @@
 import { Mesh, type P2, Stuff } from "./mesh";
+import { hypot } from "./shapes";
 import { paint, SIDES, spread } from "./temple";
 
 /** Two brick buildings from the 1910s: Tokyo Station, and the dome in Hiroshima. */
@@ -40,7 +41,7 @@ function mansard(m: Mesh, x0: number, y0: number, x1: number, y1: number, z: num
   const [a, b, c, d] = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as P2[];
   const [e, f, g, h] = [[x0 + lean, y0 + lean], [x1 - lean, y0 + lean], [x1 - lean, y1 - lean], [x0 + lean, y1 - lean]] as P2[];
   for (const [p, q, r, s] of [[a, b, f, e], [b, c, g, f], [c, d, h, g], [d, a, e, h]]) {
-    const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    const l = hypot(q[0] - p[0], q[1] - p[1]);
     m.quad(SLATE, [spot(...p, false), spot(...q, false), spot(...r, true), spot(...s, true)], [[0, 0], [l, 0], [l - lean, height], [lean, height]]);
   }
   m.floor(COPPER, x0 + lean, y0 + lean, x1 - lean, y1 - lean, z + height);
@@ -119,8 +120,8 @@ export function hiroshimaDome(): Mesh {
   const jag = (n: number) => { const s = Math.sin(n * 12.9898) * 43758.5453; return s - Math.floor(s); };
   walls.forEach((a, i) => {
     const b = walls[(i + 1) % walls.length];
-    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const near = Math.hypot((a[0] + b[0]) / 2 + 4, (a[1] + b[1]) / 2 + 1) < 14;
+    const length = hypot(b[0] - a[0], b[1] - a[1]);
+    const near = hypot((a[0] + b[0]) / 2 + 4, (a[1] + b[1]) / 2 + 1) < 14;
     m.at(a[0], a[1], 0, Math.atan2(b[1] - a[1], b[0] - a[0]), () => {
       const bays = Math.max(1, Math.round(length / 3));
       for (let k = 0; k < bays; k++) {

@@ -1,10 +1,11 @@
 import { Cartesian3, type Clock, Material, Matrix4, PixelDatatype, PostProcessStage, PostProcessStageComposite, PostProcessStageSampleMode, Sampler, type Scene, TextureMagnificationFilter, TextureMinificationFilter, Transforms } from "cesium";
 import { Daylight } from "./daylight";
 import { WALKED } from "./ground-light";
+import { HIGHEST } from "./ground-nodes";
 import { blur, BRIGHT, CORNERS, LOOK, SOFTEN } from "./look";
 import type { Options } from "./settings";
 import type { ShadowMaps } from "./shadow-maps";
-import { GROUND as HEIGHTS, lookFrom } from "./shaders";
+import { lookFrom } from "./shaders";
 import { shared } from "./shared";
 import { Weather } from "./weather";
 
@@ -19,7 +20,8 @@ const GROUND = /* glsl */ `
 float surfaceKind = 1.0;
 ${WALKED}
 czm_material czm_getMaterial(czm_materialInput materialInput) { return czm_getDefaultMaterial(materialInput); }
-vec2 leaning(ivec2 at) { return texelFetch(czm_xGround, at, 0).ba; }
+// Height of the street at a node, over that where the player arrived.
+float heightOf(vec4 node) { return dot(floor(node.rg * 255.0 + 0.5), vec2(256.0, 1.0)) * ${(2 * HIGHEST) / 65_535} - ${HIGHEST}.0; }
 // A wall of fitted stones along rivers and around castles.
 vec3 stoneWall(vec2 p, float high, vec2 face) {
   vec2 q = vec2(abs(face.x) > abs(face.y) ? p.y : p.x, high) / vec2(1.25, 0.66);
@@ -56,30 +58,49 @@ vec3 lattice(vec2 p, float high, vec2 face, vec3 grass) {
   float cloud = noise2(p * 0.9) * 0.5 + noise2(vec2(q.x * 9.0, q.y * 1.3)) * 0.5;
   return mix(grass, vec3(0.50, 0.49, 0.45) * (0.68 + 0.50 * cloud), beam);
 }
+// Where the ground of a town makes a step, concrete blocks hold it. They stand on their corners, and water has left its traces.
+vec3 blockWall(vec2 p, float high, vec2 face) {
+  float side = abs(face.x) > abs(face.y) ? p.y : p.x;
+  vec2 q = vec2(side + high * 1.15, high * 1.15 - side) / 0.44, f = 0.5 - abs(fract(q) - 0.5), e = fwidth(q) + 0.002;
+  float wide = max(e.x, e.y), joint = smoothstep(0.02, 0.02 + max(0.04, wide), min(f.x, f.y));
+  float tone = mix(0.88, (0.84 + 0.24 * hash2(floor(q))) * mix(0.60, 1.0, joint), 1.0 - smoothstep(0.25, 0.8, wide));
+  return vec3(0.48, 0.47, 0.44) * tone * (0.66 + 0.26 * noise2(p * 0.7) + 0.24 * noise2(vec2(side * 2.3, high * 0.3)));
+}
 vec4 walkedGround(vec4 painted, vec3 eye, vec3 nEC) {
   // In a second turn over the same piece of land, only what has a photo of its own there counts.
   if (painted.a == 0.0) discard;
   vec2 p = vec2(dot(eye, czm_xEast), dot(eye, czm_xNorth)) + czm_xPlayer.xy;
-  float steep = 0.0;
+  float steep = 0.0, high = dot(eye, czm_xUp) + czm_xPlayer.z;
   vec3 flat_ = normalize(cross(dFdx(eye), dFdy(eye)));
   flat_ *= dot(flat_, eye) > 0.0 ? -1.0 : 1.0;
+  // How much this spot leans to the east and north, and how much the land does for some metres around.
   vec2 face = vec2(dot(flat_, czm_xEast), dot(flat_, czm_xNorth)), way = face;
   // The finest pieces of the terrain are our own, and do not say which way they face.
-  vec2 q = (p - czm_xGroundAt.xy) / ${HEIGHTS.step}.0;
-  if (min(q.x, q.y) > 0.0 && max(q.x, q.y) < ${HEIGHTS.cells - 1}.0) {
+  vec2 q = (p - czm_xGroundAt.xy) * czm_xGroundAt.zw;
+  if (min(q.x, q.y) > 0.0 && all(lessThan(q, vec2(textureSize(czm_xGround, 0) - 1)))) {
     ivec2 i = ivec2(q);
     vec2 f = fract(q);
-    vec2 lean = (mix(mix(leaning(i), leaning(i + ivec2(1, 0)), f.x), mix(leaning(i + ivec2(0, 1)), leaning(i + ivec2(1, 1)), f.x), f.y) * 255.0 - 128.0) / 127.0;
+    vec4 a = texelFetch(czm_xGround, i, 0), b = texelFetch(czm_xGround, i + ivec2(1, 0), 0), c = texelFetch(czm_xGround, i + ivec2(0, 1), 0), d = texelFetch(czm_xGround, i + ivec2(1, 1), 0);
+    vec2 lean = (mix(mix(a.ba, b.ba, f.x), mix(c.ba, d.ba, f.x), f.y) * 255.0 - 128.0) / 127.0;
     nEC = normalize(czm_xEast * lean.x + czm_xNorth * lean.y + czm_xUp * sqrt(max(0.05, 1.0 - dot(lean, lean))));
     steep = length(lean);
     way = lean;
+    // Where two pieces meet, there are upright edges that hide gaps, and triangles as thin as a hair that lean anyhow.
+    // In the sun they would be bright lines. Only a street over water is higher than the ground, and where that is
+    // level, the edge of such a street must not become a wall.
+    bool upper = f.y > f.x;
+    float low = heightOf(a), side = heightOf(upper ? c : b), top = heightOf(d);
+    if (length(face) > 0.03 && abs(low + (side - low) * max(f.x, f.y) + (top - side) * min(f.x, f.y) - high) < 0.06) {
+      face = -(upper ? vec2(top - side, side - low) : vec2(side - low, top - side)) * czm_xGroundAt.zw;
+      flat_ = normalize(czm_xUp + czm_xEast * face.x + czm_xNorth * face.y);
+      face /= length(vec3(face, 1.0));
+    }
     // Next to a wall it knows the height only every few metres.
     if (steep > length(face) + 0.12) {
       nEC = flat_;
       steep = length(face);
     }
   } else {
-    // The upright edges of a piece hide gaps, and have to look like the ground they hang from.
     if (dot(nEC, flat_) < 0.8 && dot(flat_, czm_xUp) > 0.25) nEC = flat_;
   }
   float water = 1.0 - smoothstep(0.55, 0.65, surfaceKind);
@@ -92,7 +113,7 @@ vec4 walkedGround(vec4 painted, vec3 eye, vec3 nEC) {
   // Lawns turn to straw in winter.
   float winter = max(1.0 - czm_xSeason.x, 0.35 * czm_xSeason.y);
   float level = dot(painted.rgb, vec3(0.34, 0.50, 0.16)), lawn = (1.0 - hard) * smoothstep(0.01, 0.09, painted.g - max(painted.r, painted.b));
-  float foot = max(length(dFdx(p)), length(dFdy(p))), high = dot(eye, czm_xUp) + czm_xPlayer.z;
+  float foot = max(length(dFdx(p)), length(dFdy(p)));
   if (lawn > 0.0) {
     // Real lawns are never of one green: some of it is dry, and the ground shows here and there.
     float dry = smoothstep(0.35, 0.80, noise2(p * 0.21) * 0.5 + noise2(p * 0.9) * 0.3 + noise2(p * 4.7) * 0.2);
@@ -111,21 +132,32 @@ vec4 walkedGround(vec4 painted, vec3 eye, vec3 nEC) {
     nEC = normalize(mix(nEC, flat_, bank));
   }
   if (water > 0.5) nEC = czm_xUp;
-  // Grass and low bushes hold the ground on a steep slope.
-  float wild = smoothstep(mix(0.17, 0.27, hard), mix(0.30, 0.42, hard), steep + 0.10 * (noise2(p * 0.55) - 0.5)) * (1.0 - water) * (1.0 - asphalt) * (1.0 - wall) * (1.0 - bank);
+  // That is for steps of a few metres. Nobody walls up a hill.
+  float blocks = smoothstep(0.46, 0.52, length(face)) * (1.0 - smoothstep(0.50, 0.60, length(way))) * smoothstep(0.08, 0.14, dot(flat_, czm_xUp)) * hard * (1.0 - water) * (1.0 - wall) * (1.0 - bank);
+  if (blocks > 0.0) {
+    painted.rgb = mix(painted.rgb, blockWall(p, high, face), blocks);
+    nEC = normalize(mix(nEC, flat_, blocks));
+    asphalt *= 1.0 - blocks;
+  }
+  // Grass and low bushes hold the ground on a steep slope, also on one that is only a few metres long.
+  steep = max(steep, 0.8 * length(face));
+  float wild = smoothstep(mix(0.17, 0.22, hard), mix(0.30, 0.34, hard), steep + 0.10 * (noise2(p * 0.55) - 0.5)) * (1.0 - water) * (1.0 - asphalt) * (1.0 - wall) * (1.0 - bank) * (1.0 - blocks);
   if (wild > 0.0) {
     painted.rgb = mix(painted.rgb, slopeGrass(p, high, face, winter, foot), wild);
     hard *= 1.0 - wild;
   }
   // The painted colours are those of a spring morning. Concrete that is as light as that would be white in the
-  // sun, and asphalt is painted darker than that of the streets.
-  vec3 color = pow(painted.rgb, vec3(2.2)) / 1.42 * (1.0 - 0.24 * hard * (1.0 - asphalt) * (1.0 - water) * (1.0 - bank)) * (1.0 + 0.5 * asphalt);
+  // sun, even more so on uneven land, and asphalt is painted darker than that of the streets.
+  float uneven = max(steep, length(way));
+  vec3 color = pow(painted.rgb, vec3(2.2)) / 1.42 * (1.0 - (0.34 + 0.16 * smoothstep(0.05, 0.20, uneven) * (1.0 - blocks)) * hard * (1.0 - asphalt) * (1.0 - water) * (1.0 - bank)) * (1.0 + 0.5 * asphalt);
   float near = (1.0 - smoothstep(14.0, 34.0, length(eye))) * hard * (1.0 - water) * (1.0 - bank);
   if (near > 0.0) {
     vec2 crack = cracks(p, 7.0, 0.45, foot) * near * mix(0.4, 1.0, asphalt);
     color = mix(color * (1.0 - 0.55 * crack.x), vec3(0.017, 0.017, 0.019), crack.y * asphalt * 0.9);
     color *= mix(vec3(1.0), DIRT, grime(p, 9.0) * near * (1.0 - asphalt));
   }
+  // Nobody walks on a slope and polishes it. There are no puddles on it either.
+  hard *= 1.0 - 0.8 * max(blocks, smoothstep(0.10, 0.30, uneven));
   vec4 light = walkedLight(color, p, eye, nEC, grains(p, asphalt) * (1.0 - water), asphalt, hard, water, 0.0, 0.0);
   return vec4(pow(light.rgb * czm_xStore, vec3(0.4545)), light.a);
 }

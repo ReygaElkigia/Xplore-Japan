@@ -1,5 +1,5 @@
 import { GLEAM, lit, Pen, plant, type Point, randomFrom, SHADE, tone } from "./pen";
-import { GOTHIC, MINCHO } from "./signs";
+import { GOTHIC, MINCHO } from "./typefaces";
 
 /**
  * What one sees through the windows of shops: twelve rooms, each as a picture of the wall at the

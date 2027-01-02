@@ -1,3 +1,5 @@
+import { hypot } from "./shapes";
+
 /** What a surface is made of. The numbers are read by the shader in model-paint.ts. */
 export const Stuff = {
   Plain: 0,
@@ -51,6 +53,8 @@ export const Stuff = {
   Timber: 35,
   /** Part of the picture in counter.ts. The extra number is how much light it gives at night, or below 0 how much it moves in the wind, as cloth. */
   Counter: 36,
+  /** A poster from art.ts. The extra number is the same as for `Counter`. */
+  Art: 37,
 } as const;
 
 export interface Paint {
@@ -85,7 +89,7 @@ const PART = 9;
 const sub = (a: P3, b: P3): P3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a: P3, b: P3): P3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = (a: P3): P3 => {
-  const l = Math.hypot(...a) || 1;
+  const l = hypot(...a) || 1;
   return [a[0] / l, a[1] / l, a[2] / l];
 };
 
@@ -203,7 +207,7 @@ export class Mesh {
 
   /** An upright rectangle from (x0, y0) to (x1, y1). */
   wall(paint: Paint, [x0, y0]: P2, [x1, y1]: P2, z0: number, z1: number, region?: Region, extra = 0): void {
-    const l = Math.hypot(x1 - x0, y1 - y0);
+    const l = hypot(x1 - x0, y1 - y0);
     const [a, b, c, d] = region ?? [0, 0, l, z1 - z0];
     const lying = paint.stuff === Stuff.Timber && l > z1 - z0;
     this.quad(paint, [[x0, y0, z0], [x1, y1, z0], [x1, y1, z1], [x0, y0, z1]], lying ? [[b, a], [b, c], [d, c], [d, a]] : [[a, b], [c, b], [c, d], [a, d]], undefined, extra);
@@ -332,13 +336,13 @@ export class Mesh {
   beam(paint: Paint, points: P3[], width: number, height: number): void {
     const sides = points.map((_, i): P3 => {
       const [dx, dy] = sub(points[Math.min(i + 1, points.length - 1)], points[Math.max(i - 1, 0)]);
-      const l = Math.hypot(dx, dy) || 1;
+      const l = hypot(dx, dy) || 1;
       return [(-dy / l) * (width / 2), (dx / l) * (width / 2), 0];
     });
     const corner = (i: number, side: number, up: number): P3 => [points[i][0] + sides[i][0] * side, points[i][1] + sides[i][1] * side, points[i][2] + up];
     const loop: [number, number][] = [[-1, 0], [1, 0], [1, height], [-1, height]];
     for (let i = 1; i < points.length; i++) {
-      const long = Math.hypot(...sub(points[i], points[i - 1]));
+      const long = hypot(...sub(points[i], points[i - 1]));
       for (let k = 0; k < 4; k++) {
         const [a, b] = [loop[k], loop[(k + 1) % 4]];
         const wide = k % 2 ? height : width;
@@ -385,7 +389,7 @@ export class Mesh {
       start += own.length;
       const [x, y, z] = low.map((v, k) => (v + high[k]) / 2);
       // Leaves and flags move a little.
-      return { span, ball: [x, y, z, Math.hypot(high[0] - x, high[1] - y, high[2] - z) + 0.3], at };
+      return { span, ball: [x, y, z, hypot(high[0] - x, high[1] - y, high[2] - z) + 0.3], at };
     });
     return { file: this.toFile([...cells.values()].flatMap(({ own }) => own)), parts };
   }

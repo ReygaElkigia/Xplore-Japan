@@ -1,5 +1,5 @@
-import { PER_WALL } from "./footprints";
-import { type Crossing, lineAt, withinHouses } from "./shapes";
+import { COVER, PER_WALL } from "./footprints";
+import { type Crossing, hypot, lineAt, withinHouses } from "./shapes";
 import type { Signal } from "./signals";
 
 /** How a street is joined to others at one of its ends. */
@@ -81,6 +81,7 @@ export class WallGrid {
     readonly corners: Float32Array,
   ) {
     for (let i = 0; i < corners.length; i += PER_WALL) {
+      if (corners[i + 9] === COVER) continue;
       const [a, b, c, d, e, f] = [corners[i], corners[i + 3], corners[i + 6], corners[i + 1], corners[i + 4], corners[i + 7]];
       const [u0, u1, v0, v1] = [Math.min(a, b, c), Math.max(a, b, c), Math.min(d, e, f), Math.max(d, e, f)].map((v) => Math.floor(v / CELL));
       for (let u = u0; u <= u1; u++)
@@ -112,7 +113,7 @@ function takenOn({ spots, length, half, ends }: Lane, walls: WallGrid, height: n
   const last = length - Math.max(0, ends[1].trim - 1);
   for (let k = PER_SPOT; k < spots.length; k += PER_SPOT) {
     const j = k - PER_SPOT;
-    const step = Math.hypot(spots[k] - spots[j], spots[k + 1] - spots[j + 1]);
+    const step = hypot(spots[k] - spots[j], spots[k + 1] - spots[j + 1]);
     for (; next < gone + step && next < last; next += STEP) {
       const t = (next - gone) / step;
       const [x, y, z, lx, ly] = [0, 1, 2, 3, 4].map((n) => spots[j + n] + (spots[k + n] - spots[j + n]) * t);

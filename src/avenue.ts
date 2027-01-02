@@ -1,6 +1,7 @@
 import { type Junction, latOf, lengthOf, lonOf, onAvenue, pavementOf, RAISED, raisedAt, type Road } from "./map-data";
 import type { P2 } from "./mesh";
 import type { Tree } from "./plants";
+import { hypot } from "./shapes";
 
 /** What the plans of streets and of woods need to know about a road. */
 
@@ -25,7 +26,7 @@ export interface Street {
 export function along(line: P2[], s: number, side: number): { at: P2; turn: number } {
   for (let i = 1; ; i++) {
     const [[ax, ay], [bx, by]] = [line[i - 1], line[i]];
-    const length = Math.hypot(bx - ax, by - ay) || 1e-6;
+    const length = hypot(bx - ax, by - ay) || 1e-6;
     if (s > length && i < line.length - 1) {
       s -= length;
       continue;
@@ -47,7 +48,7 @@ export function nearestOther(streets: Street[], own: Road, [x, y]: P2): number {
       const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
       // The next piece of the same road starts where this one ends.
       if (t === 0 || t === 1) continue;
-      best = Math.min(best, Math.hypot(x - ax - dx * t, y - ay - dy * t) - road.width / 2);
+      best = Math.min(best, hypot(x - ax - dx * t, y - ay - dy * t) - road.width / 2);
     }
   }
   return best;
@@ -98,7 +99,7 @@ export function avenueOf(own: Street, streets: Street[], junctions: Junction[], 
   if (pavement < 2 || road.deck) return;
   const r = randomAt(road.points[0][0] * 64 + 9, road.points[0][1] * 64);
   const [lon, lat] = [lonOf(road.points[0][0]), latOf(road.points[0][1])];
-  const known = KNOWN.find(([a, b, metres]) => Math.hypot((lon - a) * 111_320 * Math.cos((lat * Math.PI) / 180), (lat - b) * 110_950) < metres)?.[3];
+  const known = KNOWN.find(([a, b, metres]) => hypot((lon - a) * 111_320 * Math.cos((lat * Math.PI) / 180), (lat - b) * 110_950) < metres)?.[3];
   const usual: Tree[] = isSouthern(lat) ? ["camphor", "palm", "oak"] : lat > 39.5 ? ["zelkova", "ginkgo", "maple", "zelkova"] : ["ginkgo", "zelkova", "camphor", "ginkgo", "cherry", "zelkova", "camphor"];
   const any = usual[Math.floor(r() * usual.length)];
   // The wider the pavement, the larger the trees.

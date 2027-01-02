@@ -1,3 +1,5 @@
+import { hypot } from "./shapes";
+
 /** Where someone goes, in metres of the street net, with angles in radians to the left of east. */
 export interface Going {
   x: number;
@@ -142,7 +144,7 @@ export class Gait {
   update(dt: number, going: Going, ground: (x: number, y: number) => number): void {
     const { x, y, z, vx, vy, view, flies, seat } = going;
     if (seat !== undefined) return this.rest(dt, going, seat, ground);
-    const speed = Math.hypot(vx, vy);
+    const speed = hypot(vx, vy);
     this.speed += (speed - this.speed) * Math.min(1, dt * 12);
     this.runs = soft(3.1, 5.6, this.speed);
     const moves = speed > 0.32 && !flies;
@@ -211,7 +213,7 @@ export class Gait {
         const [strike, push] = [mix(0.33 * much, 0.06, this.runs) * Math.max(0, forward), -mix(0.75, 0.95, this.runs) * much * Math.max(0.15, forward)];
         foot.pitch = t < 0.18 ? strike * (1 - t / 0.18) : t < 0.42 ? 0 : push * ease((t - 0.42) / 0.58);
         // Someone who turns on the spot, or is pushed aside, takes their foot along.
-        if (Math.hypot(foot.x - x, foot.y - y) > 0.95) foot.put(...landing());
+        if (hypot(foot.x - x, foot.y - y) > 0.95) foot.put(...landing());
       } else {
         if (foot.step === undefined) foot.raise();
         foot.swing((own - stance) / (1 - stance), ...landing(), much, this.runs, forward);
@@ -225,7 +227,7 @@ export class Gait {
     const yaw = this.facing + foot.side * 0.12;
     if (foot.step === undefined) {
       foot.pitch *= Math.exp(-dt * 12);
-      const wrong = Math.hypot(foot.x - a, foot.y - b) + 0.22 * Math.abs(wrap(foot.yaw - yaw));
+      const wrong = hypot(foot.x - a, foot.y - b) + 0.22 * Math.abs(wrap(foot.yaw - yaw));
       if (wrong < 0.11 || other.step !== undefined) return;
       foot.raise();
     }

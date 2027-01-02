@@ -9,6 +9,7 @@ import { TravelMap } from "./map";
 import { type Place, PLACES } from "./places";
 import { Progress } from "./progress";
 import { detectDevice, SettingsMenu } from "./settings";
+import { hypot } from "./shapes";
 import { createStage, type Destination, type Stage } from "./stage";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -20,14 +21,14 @@ const each = (selector: string, todo: () => void) => {
 /** Where the player was last, in the browser's memory. */
 const SPOT = "xplore-spot";
 /** Metres between two spots, roughly. */
-const between = (a: Destination | Place, b: Destination | Place) => Math.hypot(a.lat - b.lat, (a.lon - b.lon) * 0.82) * 111_000;
+const between = (a: Destination | Place, b: Destination | Place) => hypot(a.lat - b.lat, (a.lon - b.lon) * 0.82) * 111_000;
 const nearest = (to: Destination) => to.place ?? PLACES.reduce((a, b) => (between(b, to) < between(a, to) ? b : a));
 
 /** A spot written as "lat,lon,heading", if it is one in Japan. */
 function parse(text: string | null): Destination | undefined {
   const [lat, lon, heading] = (text ?? "").split(",").map(Number);
   if (!(lat > 20 && lat < 46 && lon > 122 && lon < 154)) return;
-  const spot = { lat, lon, heading: heading || 0 };
+  const spot = { lat, lon, heading: heading % 360 || 0 };
   return { ...spot, place: PLACES.find((place) => between(place, spot) < 420) };
 }
 /** Where one starts to walk: at the spot in the address, where one was last, or in the best-known place. */

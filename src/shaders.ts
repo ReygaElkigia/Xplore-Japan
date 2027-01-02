@@ -17,8 +17,14 @@ import {
   UniformType,
   VaryingType,
 } from "cesium";
+import { DEEPER } from "./bays";
+import { BRIDGE } from "./bridge-look";
 import { FACADE } from "./facade";
+import { type GroundPicture, HIGHEST } from "./ground-nodes";
+import { metresPerDegree } from "./map-data";
 import type { Light } from "./mesh";
+import { NODE } from "./relief";
+import { ROOFED } from "./roofs";
 import { shared } from "./shared";
 import type { TilesetKind } from "./streaming";
 import { fitter } from "./wall-fitter";
@@ -100,18 +106,19 @@ vec3 nearer(vec3 at, float share) {
 }
 `;
 
-/** Heights of the ground around the player, for shops that stand on it, and how it leans for the light. */
-export const GROUND = { cells: 160, step: 4 };
+/** Heights of the street around the player, for shops that stand on it, and how the ground leans for the light. They are those of ground-nodes.ts. */
 const HEIGHTS = /* glsl */ `
 // Metres east and north of where the player arrived.
 vec2 spotOf(vec3 eye) { return czm_xPlayer.xy + vec2(dot(eye, czm_xEast), dot(eye, czm_xNorth)); }
-float whole(ivec2 at) { vec4 texel = texelFetch(czm_xGround, at, 0); return texel.r * 255.0 * 256.0 + texel.g * 255.0; }
-// Height of the street, over that where the player arrived.
+// Phones may read pictures with few digits, but then the nearest whole numbers are the right ones.
+float whole(ivec2 at) { return dot(floor(texelFetch(czm_xGround, at, 0).rg * 255.0 + 0.5), vec2(256.0, 1.0)); }
+// Height of the street, over that where the player arrived. Between the nodes there are two triangles, like those of the ground.
 float groundAt(vec2 at) {
-  vec2 q = clamp((at - czm_xGroundAt.xy) / ${GROUND.step}.0, vec2(0.0), vec2(${GROUND.cells - 1.01}));
+  vec2 q = clamp((at - czm_xGroundAt.xy) * czm_xGroundAt.zw, vec2(0.0), vec2(textureSize(czm_xGround, 0)) - 1.01);
   ivec2 i = ivec2(q);
   vec2 f = fract(q);
-  return mix(mix(whole(i), whole(i + ivec2(1, 0)), f.x), mix(whole(i + ivec2(0, 1)), whole(i + ivec2(1, 1)), f.x), f.y) / 65535.0 * 400.0 - 200.0;
+  float side = whole(i + (f.y > f.x ? ivec2(0, 1) : ivec2(1, 0)));
+  return (side + (whole(i) - side) * (1.0 - max(f.x, f.y)) + (whole(i + ivec2(1, 1)) - side) * min(f.x, f.y)) * ${(2 * HIGHEST) / 65_535} - ${HIGHEST}.0;
 }
 `;
 
@@ -125,7 +132,7 @@ export interface CityStyle {
 
 /** Surfaces that are not buildings. */
 const COLOR: Partial<Record<TilesetKind, string>> = {
-  brid: "mix(vec3(0.42, 0.42, 0.40), real, 0.35) * (0.94 + 0.12 * step(0.06, fract(h / 1.2)))",
+  brid: "bridge(fsInput, up, n, real, gloss)",
   frn: "u_shops == 0.0 && HAS_PHOTO > 0 ? castleWall(fsInput.attributes.positionMC, up, n) : HAS_PHOTO > 0 ? real : vec3(0.20, 0.22, 0.24)",
 };
 
@@ -160,10 +167,12 @@ interface Surface {
   mirror?: string;
   /** One sees through it. */
   clear?: boolean;
+  /** It comes and goes, and is as wet below a roof as elsewhere. */
+  roams?: boolean;
 }
 
 /** Everything in the city stands in the same light; only the surface differs. */
-const source = ({ helpers, color, smooth = false, bend, mirror = "skyLight(dot(bounce, upEC) + 0.05)", clear = false }: Surface) => /* glsl */ `
+const source = ({ helpers, color, smooth = false, bend, mirror = "skyLight(dot(bounce, upEC) + 0.05)", clear = false, roams = false }: Surface) => /* glsl */ `
 #ifdef HAS_BASE_COLOR_TEXTURE
 #define HAS_PHOTO 1
 #else
@@ -191,6 +200,7 @@ ${SKY}
 ${LAMPLIGHT}
 ${SHEEN}
 ${HEIGHTS}
+${roams ? "" : ROOFED}
 ${CLOUDY}${helpers}
 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
   vec3 upEC = czm_xUp;
@@ -215,6 +225,7 @@ void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
 
   if (leafy > 0.5) nEC = normalize(given);
   float facing = dot(nEC, upEC);
+  ${roams ? "" : "if (weathered > 0.0 && czm_xWet + czm_xSnow > 0.01) weathered *= 1.0 - underRoof(vec3(spotOf(fsInput.attributes.positionEC), h));"}
   // Rain darkens what it falls on, and leaves it shining.
   float open = smoothstep(0.25, 0.85, facing);
   float wet = czm_xWet * weathered * mix(0.30, 1.0, open);
@@ -268,30 +279,17 @@ let arrival = 0;
 
 const buildings = () => (["base", "bldg"] as const).map((kind) => cache.get(kind)).filter((s): s is CustomShader => !!s && !s.isDestroyed());
 
-/**
- * Takes heights over the spot of arrival, row by row from the south-west corner, which
- * lies `east` and `north` whole metres from that spot.
- */
-export function setGround(scene: Scene, heights: Float32Array, east: number, north: number): void {
-  const { cells, step } = GROUND;
-  const bytes = new Uint8Array(cells * cells * 4);
-  heights.forEach((h, i) => {
-    const n = Math.max(0, Math.min(65_535, Math.round(((h + 200) / 400) * 65_535)));
-    // How the ground leans to the east and north.
-    const [x, y] = [i % cells, Math.floor(i / cells)];
-    const [a, b] = [Math.max(0, x - 1), Math.min(cells - 1, x + 1)];
-    const [c, d] = [Math.max(0, y - 1), Math.min(cells - 1, y + 1)];
-    const [east_, north_] = [(heights[y * cells + a] - heights[y * cells + b]) / ((b - a) * step), (heights[c * cells + x] - heights[d * cells + x]) / ((d - c) * step)];
-    const long = Math.hypot(east_, north_, 1);
-    bytes.set([n >> 8, n & 255, Math.round((east_ / long) * 127 + 128), Math.round((north_ / long) * 127 + 128)], i * 4);
-  });
-  const source = { width: cells, height: cells, arrayBufferView: bytes };
-  if (shared.ground) shared.ground.copyFrom({ source });
+/** Hands the heights around the player to the shaders. `from` is where they arrived, as all metres count from there. */
+export function setGround(scene: Scene, { x, y, wide, tall, bytes }: GroundPicture, from: { lon: number; lat: number }): void {
+  const source = { width: wide, height: tall, arrayBufferView: bytes };
+  if (shared.ground?.width === wide && shared.ground.height === tall) shared.ground.copyFrom({ source });
   else {
     const exact = { minificationFilter: TextureMinificationFilter.NEAREST, magnificationFilter: TextureMagnificationFilter.NEAREST };
+    shared.ground?.destroy();
     shared.ground = new Texture({ context: scene.context, source, flipY: false, sampler: new Sampler(exact) });
   }
-  Cartesian3.fromElements(east, north, 0, shared.groundAt);
+  const [perLon, perLat] = metresPerDegree(from.lat);
+  Cartesian4.fromElements((x * NODE - 180 - from.lon) * perLon, (y * NODE - 90 - from.lat) * perLat, 1 / (NODE * perLon), 1 / (NODE * perLat), shared.groundAt);
 }
 
 const precinct = { at: new Cartesian3(), on: false, seen: new Cartesian4() };
@@ -302,11 +300,12 @@ export const sheet = (url: string) => ({
 });
 
 /**
- * A surface for models of our own. `sheet` is a picture of their own in place of the signs, `flood` is light on them at
+ * A surface for models of our own. `sheet` is another picture in place of the signs, by its address if nobody shares it. `flood` is light on them at
  * night, and `share` says how much nearer they are drawn, see `NEARER`. All of them have the very same shader, as the
  * graphics driver takes seconds for each one.
  */
 export function paintedShader(helpers: string, color: string, { sheet: own, flood = [0, 0, 0], share = 0 }: { sheet?: string; flood?: Light; share?: number } = {}): CustomShader {
+  const common = own === undefined || own === "screens" ? (own ?? "signs") : undefined;
   const shader = new CustomShader({
     lightingModel: LightingModel.UNLIT,
     varyings: { v_spot: VaryingType.VEC3, v_own: VaryingType.VEC3 },
@@ -319,7 +318,7 @@ export function paintedShader(helpers: string, color: string, { sheet: own, floo
         if (open < 0.99 && open > czm_xShops) v_own = vec3(0.0);
         // Leaves and flags move in the wind.
         vec2 stuff = vsInput.attributes.texCoord_1;
-        if (stuff.x == 25.0 || stuff.x == 31.0 || (stuff.x == 36.0 && stuff.y < 0.0)) {
+        if (stuff.x == 25.0 || stuff.x == 31.0 || (stuff.x >= 36.0 && stuff.y < 0.0)) {
           float gust = czm_xTime * (1.1 + 1.6 * czm_xWind) + dot(v_own.xy, vec2(0.31, 0.23));
           vec3 sway = vec3(sin(gust), cos(gust * 0.83 + 1.0), 0.5 * sin(gust * 2.1)) * 0.6 + vec3(sin(gust * 4.3 + v_own.z * 3.0), sin(gust * 3.7 + v_own.x * 5.0), 0.0) * 0.4;
           v_own += sway * (stuff.x == 25.0 ? 0.03 + 0.16 * czm_xWind : abs(stuff.y) * (0.3 + czm_xWind));
@@ -330,13 +329,13 @@ export function paintedShader(helpers: string, color: string, { sheet: own, floo
     uniforms: {
       u_flood: { type: UniformType.VEC3, value: new Cartesian3(...flood) },
       u_share: { type: UniformType.FLOAT, value: share },
-      u_sheet: own ? sheet(own) : { type: UniformType.SAMPLER_2D, value: new TextureUniform({ typedArray: new Uint8Array(4), width: 1, height: 1 }) },
+      u_sheet: own && !common ? sheet(own) : { type: UniformType.SAMPLER_2D, value: new TextureUniform({ typedArray: new Uint8Array(4), width: 1, height: 1 }) },
     },
     fragmentShaderText: source({ helpers, color, smooth: true }).replaceAll("fsInput.attributes.positionEC", "v_spot").replaceAll("fsInput.attributes.positionMC", "v_own"),
   });
-  // The picture that all others share is on the graphics chip already.
+  // The pictures that many share are on the graphics chip already.
   const { u_sheet: none } = shader.uniformMap;
-  if (!own) shader.uniformMap.u_sheet = () => shared.signs ?? none();
+  if (common) shader.uniformMap.u_sheet = () => shared[common] ?? none();
   return shader;
 }
 
@@ -394,7 +393,7 @@ export function movingShader({ move, moves = "", says = {}, own = {}, more = {},
         v_spot = (czm_modelView * vec4(p, 1.0)).xyz;
         vsOutput.positionMC = nearer(p, 0.04);
       }`,
-    fragmentShaderText: source({ ...surface, smooth: true })
+    fragmentShaderText: source({ ...surface, smooth: true, roams: true })
       .replaceAll("spotOf(fsInput.attributes.positionEC) * 1.4", "v_local.xy * 1.4")
       // Close to its surface, or a car would stand in its own beams.
       .replaceAll("nEC * 1.3", "nEC * 0.12")
@@ -416,17 +415,26 @@ export function shaderFor(kind: TilesetKind): CustomShader {
           u_timber_to: { type: UniformType.FLOAT, value: style.timberTo },
           u_arrival: { type: UniformType.FLOAT, value: arrival },
           u_precinct: { type: UniformType.VEC4, value: Cartesian4.clone(precinct.seen) },
+          u_deeper: { type: UniformType.VEC3, value: deeper() },
         }),
       },
+      // The walls of houses go on into the ground.
+      ...(building && { vertexShaderText: "void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) { vsOutput.positionMC += u_deeper * mod(vsInput.attributes.fit_c.y, 2.0); }" }),
       fragmentShaderText: source(
         building
           ? { helpers: CASTLE_WALL + FACADE, color: "facade(fsInput, up, n, h, gloss)", bend: "along * relief.x + up * relief.y", mirror: "opposite(bounce, normalize(cross(cross(upEC, nEC), upEC)), spotOf(fsInput.attributes.positionEC), gloss)" }
-          : { helpers: kind === "frn" ? CASTLE_WALL : "", color: COLOR[kind]! },
+          : { helpers: kind === "frn" ? CASTLE_WALL : BRIDGE, color: COLOR[kind]!, bend: kind === "frn" ? undefined : "ribs" },
       ),
     });
     cache.set(kind, shader);
   }
   return shader;
+}
+
+/** How far that is, in the axes of the files of the city, where y is up. */
+function deeper(): Cartesian3 {
+  const { x, y, z } = fitter.axes[2];
+  return new Cartesian3(-x * DEEPER, -z * DEEPER, y * DEEPER);
 }
 
 export const cityStyle = (): CityStyle => style;
@@ -439,7 +447,10 @@ export function setCityStyle(next: CityStyle): void {
 /** How high above the ellipsoid the street lies where the player arrived. Heights in the shaders count from there. */
 export function setArrival(height: number): void {
   arrival = height;
-  for (const shader of buildings()) shader.setUniform("u_arrival", height);
+  for (const shader of buildings()) {
+    shader.setUniform("u_arrival", height);
+    shader.setUniform("u_deeper", deeper());
+  }
 }
 
 /** The middle of the grounds of a temple, or nothing where there is none. See `TEMPLE`. */
@@ -466,8 +477,10 @@ export function lookFrom(view: Matrix4): void {
 export function shareShaders(): void {
   const process = GeometryPipelineStage.process;
   GeometryPipelineStage.process = (resources, primitive, frameState) => {
-    const building = buildings().some((shader) => shader === resources.model.customShader);
-    if (building) fitter.attach(primitive, frameState.context);
+    const { customShader } = resources.model;
+    const building = buildings().some((shader) => shader === customShader);
+    if (building) fitter.attach(resources, primitive, frameState.context);
+    if (customShader && customShader === cache.get("brid")) fitter.rebuild(resources, primitive, frameState.context);
     primitive.attributes.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     const own = primitive.material?.metallicRoughness;
     if (own && building) own.baseColorFactor = own.metallicFactor = own.roughnessFactor = undefined;

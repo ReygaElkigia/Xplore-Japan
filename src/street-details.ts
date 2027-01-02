@@ -1,3 +1,4 @@
+import { FLYERS, LARGE, partOf, type Picture, shapeOf, SMALL } from "./art";
 import { Use } from "./handles";
 import { COUNTER } from "./counter";
 import { type Mesh, type P2, type P3, type Paint, type Region, Stuff } from "./mesh";
@@ -14,11 +15,16 @@ const DARK = paint(Stuff.Plain, 44, 46, 50);
 const BLACK = paint(Stuff.Plain, 24, 25, 27);
 const WHITE = paint(Stuff.Lacquer, 232, 232, 228);
 const PICTURE = paint(Stuff.Cutout, 255, 255, 255);
+const PRINT = paint(Stuff.Art, 255, 255, 255);
+const [BILLS, SMALLER] = [Object.values(LARGE), Object.values(SMALL)];
 
 const around = ([a, b, c, d]: Region): [P2, P2, P2, P2] => [[a, b], [c, b], [c, d], [a, d]];
 /** A picture that hangs in the x-z plane at `y`, seen from y < 0, or from the other side when `s` is 1. */
 const picture = (m: Mesh, region: Region, x: number, y: number, z: number, wide: number, tall: number, color: Paint = PICTURE, s = -1, extra = 0) =>
   m.quad(color, [[x + (s * wide) / 2, y, z - tall / 2], [x - (s * wide) / 2, y, z - tall / 2], [x - (s * wide) / 2, y, z + tall / 2], [x + (s * wide) / 2, y, z + tall / 2]], around(region), undefined, extra);
+/** A poster around x and z, as high as its shape asks for. `light` is how much of that comes through it at night. */
+export const print = (m: Mesh, one: Picture, x: number, y: number, z: number, wide: number, light = 0, s = -1): void =>
+  picture(m, one.region, x, y, z, wide, wide * shapeOf(one), PRINT, s, light);
 /** A round disc in the x-z plane at `y`, seen from y < 0. */
 const disc = (m: Mesh, color: Paint, x: number, y: number, z: number, r: number, sides = 14) => {
   const at = (i: number): P3 => [x + Math.cos((i / sides) * 2 * Math.PI) * r, y, z + Math.sin((i / sides) * 2 * Math.PI) * r];
@@ -68,7 +74,7 @@ export function curveMirror(m: Mesh, two: boolean): void {
       m.quad(orange, [[-0.24, -0.16, 0.30], [0.24, -0.16, 0.30], [0.26, 0.02, 0.36], [-0.26, 0.02, 0.36]]);
     });
   }
-  picture(m, SIGNS.posters[3], 0, -0.055, 1.75, 0.2, 0.3);
+  picture(m, SIGNS.notices[2], 0, -0.055, 1.75, 0.2, 0.3);
 }
 
 /** Red post box with two slots. */
@@ -96,7 +102,7 @@ export function cabinet(m: Mesh, r: Random): void {
   m.wall(BLACK, [-0.006, -0.228], [0.006, -0.228], 0.18, 1.38);
   for (const s of [-1, 1]) for (let i = 0; i < 5; i++) m.wall(BLACK, [s * wide * 0.25 - 0.11, -0.228], [s * wide * 0.25 + 0.11, -0.228], 1.16 + i * 0.04, 1.178 + i * 0.04);
   m.wall(BLACK, [0.03, -0.23], [0.07, -0.23], 0.78, 0.9);
-  picture(m, SIGNS.posters[1 + Math.floor(r() * 3)], -wide * 0.25, -0.229, 0.86, 0.17, 0.25);
+  picture(m, pick(SIGNS.notices, r), -wide * 0.25, -0.229, 0.86, 0.17, 0.25);
 }
 
 /** A phone box, as they still stand at stations and parks: clear panes, a green phone, and light at night. One goes in at y < 0. */
@@ -165,11 +171,8 @@ export function busShelter(m: Mesh, r: Random): void {
     for (const z of [0.27, 2.2]) m.box(metal, x - 0.88, 0.51, z, x + 0.88, 0.57, z + 0.04, true);
   }
   // An advertisement stands at the end, across the pavement, lit from inside.
-  m.box(metal, 1.74, -0.6, 0.12, 1.9, 0.48, 2.36, true);
-  for (const s of [-1, 1]) {
-    const x = 1.82 + s * 0.085;
-    m.quad(paint(Stuff.LitSheet, 255, 255, 255), [[x, s * -0.47 - 0.06, 0.3], [x, s * 0.47 - 0.06, 0.3], [x, s * 0.47 - 0.06, 2.18], [x, s * -0.47 - 0.06, 2.18]], around(SIGNS.ads[Math.floor(r() * SIGNS.ads.length)]));
-  }
+  m.box(metal, 1.74, -0.74, 0.12, 1.9, 0.5, 2.36, true);
+  for (const s of [-1, 1]) m.at(1.82, -0.12, 0, (s * Math.PI) / 2, () => print(m, pick(BILLS, r), 0, -0.085, 1.26, 1.14, 0.95));
   const wood = paint(Stuff.Boards, 158, 116, 78);
   for (const y of [0.14, 0.29]) m.box(wood, -1.6, y, 0.42, 1.2, y + 0.13, 0.46, true);
   for (const x of [-1.4, -0.2, 1]) m.box(metal, x - 0.03, 0.18, 0, x + 0.03, 0.4, 0.42);
@@ -307,6 +310,18 @@ export function bollard(m: Mesh, kind: number): void {
   }
 }
 
+/** Steps of concrete in front of a door whose floor, at 0, is `rise` metres over the street. */
+export function doorSteps(m: Mesh, rise: number, wide: number): void {
+  const concrete = paint(Stuff.Concrete, 156, 153, 146);
+  const count = Math.ceil(rise / 0.17);
+  // The highest one is as high as the floor, and they reach a little into the street.
+  for (let i = 0, from = 0.04; i < count; i++) {
+    const to = -0.34 - i * 0.29;
+    m.box(concrete, -wide / 2, to, -rise - 0.3, wide / 2, from, (-i * rise) / count);
+    from = to;
+  }
+}
+
 export function cone(m: Mesh): void {
   const red = paint(Stuff.Plain, 222, 58, 32);
   m.box(red, -0.19, -0.19, 0, 0.19, 0.19, 0.03);
@@ -361,9 +376,8 @@ export function shoppingLamp(m: Mesh): void {
   m.round(metal, 0, -0.66, [[0.21, 4.76], [0.1, 4.86], [0, 4.92]], 12);
   m.lamp(0, -0.9, [1, 0.78, 0.5], 13, 0.6);
   // The whole street has the same flag, printed on both sides.
-  m.bar(metal, [0, 0, 3.75], [0.62, 0, 3.75], 0.025);
-  m.bar(metal, [0, 0, 2.75], [0.62, 0, 2.75], 0.025);
-  for (const s of [-1, 1]) picture(m, SIGNS.posters[0], 0.33, s * 0.008, 3.255, 0.54, 0.95, paint(Stuff.Flag, 255, 255, 255), s, 0.02);
+  for (const z of [3.75, 2.81]) m.bar(metal, [0, 0, z], [0.72, 0, z], 0.025);
+  for (const s of [-1, 1]) print(m, SMALL.blossom, 0.38, s * 0.008, 3.28, 0.64, -0.02, s);
 }
 
 // ---- On walls -------------------------------------------------------------
@@ -408,10 +422,75 @@ export function wallLamp(m: Mesh, z: number): void {
 
 /** The plate with the name of the quarter, on a wall or a pole. */
 export const addressPlate = (m: Mesh, z: number, y = -0.012): void => picture(m, SIGNS.address, 0, y, z, 0.17, 0.34);
-export const poster = (m: Mesh, z: number, which: number): void => {
-  const notice = SIGNS.posters[which];
-  picture(m, notice ?? SIGNS.ads[(which - 4) % SIGNS.ads.length], 0, -0.012, z, notice ? 0.5 : 0.52, notice ? 0.74 : 1.04);
-};
+/** Some posters side by side on a wall, in the size in which most are printed. Now and then there is a notice among them. */
+export function posters(m: Mesh, r: Random, count: number): void {
+  const first = Math.floor(r() * SMALLER.length);
+  for (let i = 0; i < count; i++) {
+    const x = (i - (count - 1) / 2) * 0.55;
+    if (r() < 0.15) picture(m, pick(SIGNS.notices, r), x, -0.012, 1.58, 0.49, 0.728);
+    else print(m, SMALLER[(first + i * 7) % SMALLER.length], x, -0.012, 1.58, 0.515);
+  }
+}
+/** One in a window, stuck to the glass from inside, so that the light of the shop comes through. */
+export const windowPoster = (m: Mesh, one: Picture, z: number, wide: number): void => print(m, one, 0, -0.012, z, wide, 0.3);
+/** One with lamps behind it in a frame of metal, as they hang in passages. `nth` says which. */
+export function lightBox(m: Mesh, nth: number): void {
+  const one = BILLS[nth % BILLS.length];
+  const [wide, z] = [0.86, 1.56];
+  const [x, high] = [wide / 2 + 0.05, (wide * shapeOf(one)) / 2 + 0.05];
+  m.box(paint(Stuff.Steel, 138, 142, 146), -x, -0.09, z - high, x, 0, z + high, true);
+  print(m, one, 0, -0.094, z, wide, 0.8);
+  m.lamp(0, -0.6, one.glow, 3.5, 0.3);
+}
+/** An old one behind glass, in a narrow frame of dark wood. */
+export function framed(m: Mesh, one: Picture, z: number, wide: number): void {
+  const [x, high] = [wide / 2 + 0.03, (wide * shapeOf(one)) / 2 + 0.03];
+  m.box(paint(Stuff.Timber, 62, 40, 27), -x, -0.03, z - high, x, 0, z + high, true);
+  print(m, one, 0, -0.034, z, wide);
+}
+/** The menu of a place to eat with photographs of its dishes: all eight of them, or a row of four. */
+export const photoMenu = (m: Mesh, z: number, wide: number, row?: 0 | 1): void => print(m, row === undefined ? FLYERS.dishes : partOf(FLYERS.dishes, [0, row / 2], [1, (row + 1) / 2]), 0, -0.02, z, wide, 0.4);
+
+/** A folding board that stands on the pavement, with the same poster on both sides. */
+export function easel(m: Mesh, one: Picture): void {
+  const [wood, tall] = [paint(Stuff.Timber, 118, 82, 52), 1.16];
+  /** So many metres up along the board at the side `s`, and out from it. */
+  const on = (s: number, t: number, out = 0): [y: number, z: number] => [s * (0.27 - 0.21 * t + 0.98 * out), 0.98 * t + 0.21 * out];
+  const lay = (s: number, color: Paint, half: number, from: number, to: number, out: number, region: Region) => {
+    const [[y0, z0], [y1, z1]] = [on(s, from, out), on(s, to, out)];
+    m.quad(color, [[s * half, y0, z0], [-s * half, y0, z0], [-s * half, y1, z1], [s * half, y1, z1]], around(region));
+  };
+  for (const s of [-1, 1]) {
+    for (const x of [-0.325, 0.325]) m.bar(wood, [x, ...on(s, 0)], [x, ...on(s, tall)], 0.036);
+    for (const t of [0.17, tall - 0.02]) m.bar(wood, [-0.325, ...on(s, t)], [0.325, ...on(s, t)], 0.036);
+    lay(s, wood, 0.32, 0.17, tall, 0, [0, 0, 1, 1]);
+    lay(s, PRINT, 0.3, 0.235, 0.235 + 0.6 * shapeOf(one), 0.012, one.region);
+  }
+}
+
+/** The notice board of a neighbourhood: posters and slips of paper on green felt, below a small roof. */
+export function noticeBoard(m: Mesh, r: Random): void {
+  const [steel, felt] = [paint(Stuff.Steel, 128, 112, 92), paint(Stuff.Plain, 52, 88, 66)];
+  for (const x of [-0.98, 0.98]) m.box(steel, x - 0.03, -0.03, 0, x + 0.03, 0.03, 2.06);
+  m.box(steel, -1, -0.045, 0.86, 1, 0.03, 1.94, true);
+  m.wall(felt, [-0.94, -0.05], [0.94, -0.05], 0.92, 1.88);
+  m.quad(steel, [[-1.08, -0.27, 1.96], [1.08, -0.27, 1.96], [1.08, 0.12, 2.12], [-1.08, 0.12, 2.12]]);
+  m.quad(steel, [[-1.08, -0.27, 1.92], [1.08, -0.27, 1.92], [1.08, -0.27, 1.96], [-1.08, -0.27, 1.96]]);
+  m.quad(steel, [[-1.08, -0.27, 1.92], [1.08, -0.27, 1.92], [1.08, 0.12, 2.08], [-1.08, 0.12, 2.08]]);
+  const first = Math.floor(r() * SMALLER.length);
+  for (let i = 0; i < 4; i++) {
+    const [x, z] = [-0.69 + i * 0.46 + (r() - 0.5) * 0.03, 1.42 + (r() - 0.5) * 0.14];
+    if (r() < 0.3) picture(m, pick(SIGNS.notices, r), x, -0.055, z, 0.4, 0.59);
+    else print(m, SMALLER[(first + i * 3) % SMALLER.length], x, -0.055, z, 0.42);
+  }
+}
+
+/** A long cloth on a wall or a rail, with a cord at each corner. `z` is its middle. */
+export function cloth(m: Mesh, one: Picture, z: number, wide: number, y = -0.06): void {
+  const [half, high] = [wide / 2, (wide * shapeOf(one)) / 2];
+  print(m, one, 0, y, z, wide, -0.012);
+  for (const s of [-1, 1]) for (const t of [-1, 1]) m.string(WHITE, [s * half, y, z + t * high], [s * (half + 0.16), y + 0.05, z + t * (high + 0.07)], 0.012);
+}
 export const poleAd = (m: Mesh, z: number, which: number): void => {
   // Wrapped around the pole.
   m.round({ stuff: Stuff.Cutout, color: [255, 255, 255] }, 0, 0, [[0.166, z], [0.163, z + 1.2]], 10, SIGNS.poleAds[which % 4]);

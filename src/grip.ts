@@ -2,6 +2,8 @@ import { FINGERS } from "./body-shape";
 import type { FoodShape } from "./held-shapes";
 import type { P2, P3 } from "./mesh";
 import { type Pose, unit } from "./pose";
+import { hypot } from "./shapes";
+import { minus } from "./shell";
 
 /** How the right hand holds something. */
 export interface Hold {
@@ -24,7 +26,7 @@ const TURN = Math.PI * 2;
 /** From a spot beside a circle along its edge, on the side of the fingers or on that of the thumb: how steep that goes down. */
 function along([x, z]: P2, [cx, cz]: P2, r: number, side: 1 | -1, before: number): number {
   const [dx, dz] = [cx - x, cz - z];
-  const way = Math.atan2(-dz, dx) - side * Math.asin(Math.min(1, r / Math.hypot(dx, dz)));
+  const way = Math.atan2(-dz, dx) - side * Math.asin(Math.min(1, r / hypot(dx, dz)));
   // Always goes on around, and not back.
   return way + Math.round((before + 0.7 - way) / TURN) * TURN;
 }
@@ -39,7 +41,7 @@ export function around(r: number, x: number, lean = 0, yaw = 0.5, upsideDown = f
     let at: P2 = [joints[0][0], joints[0][2]];
     let before = 0;
     return [0, 1, 2].map((k) => {
-      const long = Math.hypot(joints[k + 1][0] - joints[k][0], joints[k + 1][1] - joints[k][1]);
+      const long = hypot(joints[k + 1][0] - joints[k][0], joints[k + 1][1] - joints[k][1]);
       const way = Math.max(before, along(at, middle, r + radii[k + 1] + 0.0004, 1, before));
       at = [at[0] + Math.cos(way) * long, at[1] - Math.sin(way) * long];
       const bend = Math.min([1.6, 1.9, 1.3][k], way - before);
@@ -52,7 +54,7 @@ export function around(r: number, x: number, lean = 0, yaw = 0.5, upsideDown = f
   let before = 0.4;
   // It also goes a little up along the pole.
   const ways = [0.5, 0.3, 0.16].map((up, k): P3 => {
-    const long = Math.hypot(...joints[k + 1].map((v, i) => v - joints[k][i])) * Math.cos(up);
+    const long = hypot(...minus(joints[k + 1], joints[k])) * Math.cos(up);
     const way = along(at, middle, r + radii[k + 1] + 0.0004, -1, before);
     at = [at[0] + Math.cos(way) * long, at[1] - Math.sin(way) * long];
     before = way - 0.7;

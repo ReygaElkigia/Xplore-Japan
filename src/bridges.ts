@@ -1,3 +1,5 @@
+import type { P3 } from "./mesh";
+import { hypot } from "./shapes";
 import type { Look } from "./spans";
 
 /** Bridges over water that everybody knows. All others are made up from their size and what is around, see shore-plan.ts. */
@@ -27,7 +29,7 @@ const KNOWN: KnownBridge[] = [
 ];
 export function knownBridge(lon: number, lat: number): KnownBridge | undefined {
   const perLon = 111_320 * Math.cos((lat * Math.PI) / 180);
-  return KNOWN.find((one) => Math.hypot((lon - one.lon) * perLon, (lat - one.lat) * 110_950) < one.reach);
+  return KNOWN.find((one) => hypot((lon - one.lon) * perLon, (lat - one.lat) * 110_950) < one.reach);
 }
 
 /** Bridges of the city data that ours take the place of. They have no street on them, and lie higher than the roads around. */
@@ -45,4 +47,20 @@ export const REPLACED = [
   "brid_77b23301-d21e-4d50-bb0b-fe82ec3c758c", // Azuma Bridge
   "brid_f8259118-3542-4e82-bf7d-c8b230cc6277", // Kototoi Bridge
   "brid_e136eee0-996f-4038-9c12-b5e447b4edb0", // Gokuraku Bridge
+];
+
+/**
+ * Where the city data leaves a gap between two decks, or between a deck and the house it leads to. Each piece of deck that
+ * closes one is given by its corners as longitude, latitude and height: left and right of where it begins, then right and
+ * left of where it ends. See bridge-fit.ts.
+ */
+export const LINKS: { corners: [P3, P3, P3, P3]; doors?: boolean }[] = [
+  // From the footbridge over Meiji-dori into Miyashita Park
+  { corners: [[139.7019708, 35.6614383, 58.46], [139.7019738, 35.6614676, 58.46], [139.7019362, 35.6614676, 58.46], [139.7019317, 35.6614383, 58.46]], doors: true },
+  // From the decks east of Shibuya Station into the tower there
+  { corners: [[139.7026513, 35.6582037, 58.21], [139.702677, 35.6582123, 58.21], [139.7026764, 35.6582135, 58.21], [139.7026506, 35.658205, 58.21]], doors: true },
+  // Those decks are half a metre higher than the ones south of the crossing, and a little higher than the one to the west.
+  { corners: [[139.7029713, 35.6580021, 58.21], [139.7028862, 35.6579834, 58.21], [139.7029284, 35.6579418, 57.71], [139.7030212, 35.6579648, 57.71]] },
+  { corners: [[139.7033423, 35.6580826, 58.21], [139.7032875, 35.6580706, 58.21], [139.7033058, 35.6580175, 57.71], [139.7033746, 35.6580344, 57.71]] },
+  { corners: [[139.7026832, 35.6581414, 58.21], [139.702653, 35.6582042, 58.21], [139.7026237, 35.6581952, 58.01], [139.7026519, 35.6581286, 58.01]] },
 ];

@@ -6,6 +6,7 @@ import type { Life } from "./life";
 import { Mesh, type P2, type P3, type Paint, type Region, Stuff } from "./mesh";
 import type { Nearby } from "./nearby";
 import { type Place, PLACES } from "./places";
+import { hypot } from "./shapes";
 import type { Solid } from "./solid";
 import { stand } from "./squares";
 import { thingShader } from "./street";
@@ -236,21 +237,21 @@ export class StampStand {
     let faces = way + Math.PI;
     const off = solid.aside(x, y, z, NEAR);
     if (off) {
-      const deep = Math.hypot(...off);
+      const deep = hypot(...off);
       faces = Math.atan2(off[0], off[1]);
       const move = (deep - NEAR + BEHIND) / deep;
       [x, y] = [x + off[0] * move, y + off[1] * move];
     }
     const [ux, uy] = [Math.sin(faces), Math.cos(faces)];
     const [dx, dy] = [x0 - x, y0 - y];
-    const away = Math.hypot(dx, dy);
+    const away = hypot(dx, dy);
     if (away < 3.4 || (dx * ux + dy * uy) / away < 0.3) return;
     // Not on the road, and not in front of a door or a drinks machine.
     const [middle, ...ends] = [0, -1, 1].map((k) => this.onMap([x - uy * half * k, y + ux * half * k, z]));
     if ([middle, ...ends].some(([lon, lat]) => this.life.busy(lon, lat)) || this.uses.around(middle[0], middle[1], 2).length) return;
     // Room for it, and for somebody in front of it.
     const spots = [-1, -0.5, 0, 0.5, 1].flatMap((k) => [0, 0.9].map((front): P2 => [x - uy * half * k + ux * front, y + ux * half * k + uy * front]));
-    if (things.some(([u, v, r]) => spots.some(([p, q]) => Math.hypot(u + x0 - p, v + y0 - q) < r + 0.45))) return;
+    if (things.some(([u, v, r]) => spots.some(([p, q]) => hypot(u + x0 - p, v + y0 - q) < r + 0.45))) return;
     const open = spots.every(([u, v]) => {
       const h = walker.level(u, v);
       return h !== null && Math.abs(h - z) < 0.16 && (solid.floor(u, v) ?? h) < h + 0.2 && solid.room(u, v, z) > BEHIND - 0.16;

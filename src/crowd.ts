@@ -3,6 +3,8 @@ import { Movers } from "./movers";
 import { type Random, randomFrom } from "./pen";
 import { BONES, type Folk, makeUp, PEOPLE_PIECES, type Person, Tailor } from "./people";
 import { peopleShader, PER_PERSON, plasticShader } from "./people-shader";
+import type { Roofs } from "./roofs";
+import { hypot } from "./shapes";
 import { shared } from "./shared";
 import { Sheet } from "./sheet";
 import { Shell } from "./shell";
@@ -151,7 +153,7 @@ export class Crowd {
   }
 
   /** Shows everybody where they are now, except for somebody right in front of the eyes of the player. `place` turns metres of the street net into those of the shaders. */
-  update(dt: number, strollers: Stroller[], player: { x: number; y: number }, place: (x: number, y: number, z: number) => [number, number, number]): void {
+  update(dt: number, strollers: Stroller[], player: { x: number; y: number }, place: (x: number, y: number, z: number) => [number, number, number], roofs: Roofs): void {
     const { movers, bodies } = this;
     const { values } = movers;
     movers.follow(shared.player);
@@ -161,17 +163,18 @@ export class Crowd {
         movers.take(slot);
         continue;
       }
-      const at = movers.put(slot, ...place(one.x, one.y, one.z), one.heading);
-      const [body, away] = [bodies[slot], Math.hypot(one.x - player.x, one.y - player.y)];
+      const spot = place(one.x, one.y, one.z);
+      const at = movers.put(slot, ...spot, one.heading);
+      const [body, away] = [bodies[slot], hypot(one.x - player.x, one.y - player.y)];
       const last = body.phase;
-      this.move(dt, one, body, at, slot);
+      this.move(dt, one, body, at, slot, roofs.over(...spot));
       if (away < HEARD && body.walks > 0.5 && Math.floor(2 * body.phase) !== Math.floor(2 * last) && this.landed.length < 40) this.landed.push({ who: slot, time: shared.time });
       values[at + 23] = one.share * clamp((away - 0.24) / 0.16, 0, 1);
     }
     movers.send();
   }
 
-  private move(dt: number, one: Stroller, body: Body, at: number, slot: number): void {
+  private move(dt: number, one: Stroller, body: Body, at: number, slot: number, roofed: boolean): void {
     const { values } = this.movers;
     const person = this.people[slot];
     const { own, side } = body;
@@ -188,7 +191,7 @@ export class Crowd {
 
     // Everybody opens the umbrella a little sooner or later, and in snow only some do.
     const falls = Math.max(shared.rain, own < 0.55 ? shared.flakes * 0.8 : 0);
-    body.umbrella = person.folk !== "worker" && falls > (body.umbrella ? 0.08 : 0.16 + 0.2 * own);
+    body.umbrella = !roofed && person.folk !== "worker" && falls > (body.umbrella ? 0.08 : 0.16 + 0.2 * own);
     const phone = one.doing === "phone" && !body.umbrella;
 
     // ---- Legs. Who stands has the weight on one leg, and shifts it now and then.
@@ -205,7 +208,7 @@ export class Crowd {
     const sway = mix(0.022 * rests, 0.017 * Math.sin(TURN * (t - 0.06)), walks);
     feet.forEach(([ahead, z, up], i) => {
       const s = i ? -1 : 1;
-      const long = Math.min(2 * BONE * 0.9995, Math.hypot(ahead, high - z));
+      const long = Math.min(2 * BONE * 0.9995, hypot(ahead, high - z));
       const bend = Math.acos(clamp((long * long) / (2 * BONE * BONE) - 1, -1, 1));
       // Feet come down closer to the middle than the hips are wide.
       values.set([Math.atan2(ahead, high - z) + bend / 2, bend, up, s * mix(0.012, gown ? -0.06 : -0.048, walks)], at + 4 + i * 4);

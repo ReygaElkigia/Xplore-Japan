@@ -1,9 +1,9 @@
 import { type Front, hasShops, spotOn } from "./bays";
 import { type Mesh, type P2, type P3, Stuff, toGlb } from "./mesh";
-import { areaOf } from "./shapes";
+import { areaOf, hypot } from "./shapes";
 import type { Random } from "./street-things";
 import { paint, roof, type Trim } from "./temple";
-import { fitRun, measure } from "./wall-fit";
+import { fitRun, joinCorners, measure } from "./wall-fit";
 
 /**
  * Houses that stand on the map, but are missing in the 3D data, where signs and eaves would float over an
@@ -31,7 +31,7 @@ function boxAround(ring: P2[]): { at: P2; turn: number; w: number; d: number } {
   let [long, turn] = [0, 0];
   ring.forEach(([x, y], i) => {
     const [u, v] = ring[(i + 1) % ring.length];
-    const l = Math.hypot(u - x, v - y);
+    const l = hypot(u - x, v - y);
     if (l > long) [long, turn] = [l, Math.atan2(v - y, u - x)];
   });
   const [c, s] = [Math.cos(turn), Math.sin(turn)];
@@ -61,7 +61,7 @@ function triangles(ring: P2[]): number[] {
   return found;
 }
 
-/** A house that will stand there: its walls at the street, and what builds it on ground of some height. */
+/** A house that will stand there: its walls at the street, whose height counts from the ground, and what builds it on ground of some height. */
 export interface Planned {
   fronts: Front[];
   build(z: number): void;
@@ -77,6 +77,7 @@ export class Houses {
   private readonly owners: number[] = [];
   private readonly along: number[] = [];
   private readonly around: number[] = [];
+  private readonly turns: number[] = [];
   private readonly corners: number[] = [];
 
   /**
@@ -103,7 +104,7 @@ export class Houses {
     };
     ring.forEach((a, i) => {
       const b = ring[(i + 1) % ring.length];
-      const long = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const long = hypot(b[0] - a[0], b[1] - a[1]);
       if (long < 0.05) return;
       const high = top + (tiled ? 0 : 0.45);
       face([[...a, -DEEP], [...b, -DEEP], [...b, high], [...a, high]], [(b[1] - a[1]) / long, (a[0] - b[0]) / long, 0], [0, 1, 2, 0, 2, 3]);
@@ -111,7 +112,7 @@ export class Houses {
     if (!tiled) face(ring.map(([x, y]): P3 => [x, y, top]), [0, 0, 1], triangles(ring));
 
     const part = measure(new Float32Array(points), new Uint32Array(corners), undefined, new Float32Array(normals), UPRIGHT);
-    const fronts = part.runs.map((run): Front => {
+    for (const run of part.runs)
       fitRun(part, run, (distances) => {
         const found: [number, number][] = [];
         for (let s = 0; s < run.long; s += LOOK) {
@@ -120,8 +121,8 @@ export class Houses {
         }
         return found;
       });
-      return { ...run, id, use: 0, large: false, shops: !old && hasShops(id, 0, shops), own: true };
-    });
+    joinCorners(part.runs.map((run) => ({ run, part, at: [0, 0, 0] })));
+    const fronts = part.runs.map((run): Front => ({ ...run, id, use: 0, large: false, shops: !old && hasShops(id, 0, shops) }));
 
     return {
       fronts,
@@ -132,6 +133,7 @@ export class Houses {
         this.owners.push(...Array<number>(points.length / 3).fill(id));
         this.along.push(...part.along);
         this.around.push(...part.around);
+        this.turns.push(...part.turns);
         this.corners.push(...corners.map((i) => first + i));
         if (!tiled) return;
         const [w, d] = [box.w + 2 * OVERHANG, box.d + 2 * OVERHANG];
@@ -144,6 +146,6 @@ export class Houses {
   /** The walls and flat roofs as a glTF file, with z up, or nothing without any. */
   toFile(): Blob | undefined {
     if (!this.corners.length) return undefined;
-    return toGlb({ POSITION: [3, new Float32Array(this.points)], NORMAL: [3, new Float32Array(this.normals)], _FEATURE_ID_0: [1, new Float32Array(this.owners)], _FIT_A: [4, new Float32Array(this.along)], _FIT_B: [4, new Float32Array(this.around)] }, this.corners);
+    return toGlb({ POSITION: [3, new Float32Array(this.points)], NORMAL: [3, new Float32Array(this.normals)], _FEATURE_ID_0: [1, new Float32Array(this.owners)], _FIT_A: [4, new Float32Array(this.along)], _FIT_B: [4, new Float32Array(this.around)], _FIT_C: [4, new Float32Array(this.turns)] }, this.corners);
   }
 }

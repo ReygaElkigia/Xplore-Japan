@@ -1,5 +1,6 @@
 import { metresPerDegree, ownData } from "./map-data";
 import type { P2 } from "./mesh";
+import { hypot } from "./shapes";
 
 /** One thing that is painted on a street: a line, an arrow, a word, a crossing. Points are longitude and latitude. */
 export interface Painted {
@@ -49,7 +50,7 @@ export const kioskNames = async (): Promise<string[]> => (await readKiosks()).ma
 export async function standingNear(lon: number, lat: number, metres: number): Promise<Standing[]> {
   const all = await (standing ??= readStanding());
   const [perLon, perLat] = metresPerDegree(lat);
-  return all.filter((one) => Math.hypot((one.lon - lon) * perLon, (one.lat - lat) * perLat) < metres);
+  return all.filter((one) => hypot((one.lon - lon) * perLon, (one.lat - lat) * perLat) < metres);
 }
 
 async function read({ id, lon, lat }: Survey): Promise<Painted[]> {
@@ -71,7 +72,7 @@ async function read({ id, lon, lat }: Survey): Promise<Painted[]> {
 export async function paintedNear(lon: number, lat: number, metres: number): Promise<Painted[]> {
   const all = await (surveys ??= ownData("markings/index.json").then((res) => res.json() as Promise<Survey[]>));
   const [perLon, perLat] = metresPerDegree(lat);
-  const near = all.filter((s) => Math.hypot((s.lon - lon) * perLon, (s.lat - lat) * perLat) < RADIUS + metres);
+  const near = all.filter((s) => hypot((s.lon - lon) * perLon, (s.lat - lat) * perLat) < RADIUS + metres);
   const found = await Promise.all(
     near.map((s) => {
       if (!files.has(s.id)) files.set(s.id, read(s));

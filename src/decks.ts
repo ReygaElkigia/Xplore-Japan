@@ -1,7 +1,7 @@
 import { cut, halfOf, keyOf, latOf, lonOf, MAP, mapTile, metresPerDegree, metresPerUnit, type Point, remember, type Road, sew, xOf, yOf } from "./map-data";
 import type { P2 } from "./mesh";
 import { groundAt } from "./relief";
-import { inside } from "./shapes";
+import { hypot, inside } from "./shapes";
 import { LEDGE, SLOPE } from "./waters";
 
 /**
@@ -29,7 +29,7 @@ export interface Deck {
 const ARCH = { driven: 1 / 130, walked: 1 / 50 };
 const HIGHEST = 1;
 
-export const longOf = ({ marks }: Deck) => marks.at(-1)!;
+export const longOf = ({ marks }: Pick<Deck, "marks">) => marks.at(-1)!;
 /** Height over the ellipsoid, so many metres from the start. */
 export function heightOn(deck: Deck, s: number): number {
   const { ends: [a, b], bend } = deck;
@@ -37,8 +37,13 @@ export function heightOn(deck: Deck, s: number): number {
   return a + ((b - a) * s) / long + (bend * s * (long - s)) / 2;
 }
 
+/** A deck of which one only knows where it is. To tell how high it is takes the land at its ends, and at those of all that are joined to it, which may be far away. */
+export interface Plan extends Omit<Deck, "ends"> {
+  raised(): Promise<Deck>;
+}
+
 /** All decks that reach into a map tile. */
-export const decksIn = remember(60, async (_, tx, ty): Promise<Deck[]> => {
+export const decksIn = remember(60, async (_, tx, ty): Promise<Plan[]> => {
   const [pieces, seen]: [Road[], Set<string>] = [[], new Set()];
   /** Where other streets end, and whether cars drive there. */
   const others = new Map<string, boolean>();
@@ -81,7 +86,7 @@ export const decksIn = remember(60, async (_, tx, ty): Promise<Deck[]> => {
   /** So many metres straight on from the start of a line, or from its end. */
   const beyond = (points: Point[], end: number, metres: number): Point => {
     const [a, b] = end ? [points.at(-1)!, points.at(-2)!] : points;
-    const long = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
+    const long = hypot(a[0] - b[0], a[1] - b[1]) || 1;
     return [a[0] + ((a[0] - b[0]) / long) * metres * metre, a[1] + ((a[1] - b[1]) / long) * metres * metre];
   };
   /** The ends on land, and whether cars come from there. */
@@ -106,10 +111,10 @@ export const decksIn = remember(60, async (_, tx, ty): Promise<Deck[]> => {
   const marks = roads.map(({ points }) => {
     const [perLon, perLat] = metresPerDegree(latOf(points[0][1]));
     let s = 0;
-    return points.map(([x, y], i) => (s += i ? Math.hypot((lonOf(x) - lonOf(points[i - 1][0])) * perLon, (latOf(y) - latOf(points[i - 1][1])) * perLat) : 0));
+    return points.map(([x, y], i) => (s += i ? hypot((lonOf(x) - lonOf(points[i - 1][0])) * perLon, (latOf(y) - latOf(points[i - 1][1])) * perLat) : 0));
   });
-  /** Where decks begin and end, with those that do so there. */
-  const nodes = new Map<string, { decks: number[]; height: number; landed: boolean; around: Point[] }>();
+  /** Where decks begin and end, with those that do so there, and where the ground counts for that. */
+  const nodes = new Map<string, { decks: number[]; landed: boolean; around: Point[] }>();
   const endsOf = ({ points }: Road) => [keyOf(points[0]), keyOf(points.at(-1)!)];
   roads.forEach(({ points }, i) =>
     [points[0], points.at(-1)!].forEach((at, end) => {
@@ -117,39 +122,53 @@ export const decksIn = remember(60, async (_, tx, ty): Promise<Deck[]> => {
       if (node) return void node.decks.push(i);
       // Streets are level up to the water. Paths end where the bank goes down already, so the height is that of its top.
       const around = landings.get(keyOf(at)) ? [at] : [0, 2, 4, 5.5].map((metres) => beyond(points, end, metres));
-      nodes.set(keyOf(at), { decks: [i], height: 0, landed: landings.has(keyOf(at)), around });
+      nodes.set(keyOf(at), { decks: [i], landed: landings.has(keyOf(at)), around });
     }),
   );
-  const all = [...nodes.values()];
-  const ground = await groundAt(Float64Array.from(all.flatMap(({ around }) => around.flatMap(([x, y]) => [lonOf(x), latOf(y)]))), true);
-  let next = 0;
-  for (const node of all) node.height = Math.max(...node.around.map(() => ground[next++] || 0));
-
+  /** How high the ends of decks are that are joined, by their names. */
+  const levels = async (ends: string[], bend: number): Promise<Map<string, number>> => {
+    const spots = ends.map((key) => nodes.get(key)!.around);
+    const ground = await groundAt(Float64Array.from(spots.flatMap((around) => around.flatMap(([x, y]) => [lonOf(x), latOf(y)]))), true);
+    let next = 0;
+    const heights = new Map(ends.map((key, i) => [key, Math.max(...spots[i].map(() => ground[next++] || 0))]));
+    for (let turn = 0; turn < 60; turn++)
+      for (const key of ends) {
+        const { landed, decks } = nodes.get(key)!;
+        if (landed) continue;
+        let [sum, weight] = [0, 0];
+        for (const i of decks) {
+          const [a, b] = endsOf(roads[i]);
+          const long = marks[i].at(-1)! || 1;
+          sum += heights.get(a === key ? b : a)! / long + (bend * long) / 2;
+          weight += 1 / long;
+        }
+        heights.set(key, sum / weight);
+      }
+    return heights;
+  };
   // Those that are joined over the water bend together.
-  const bends: number[] = [];
+  const joined: { bend: number; heights: () => Promise<Map<string, number>> }[] = [];
   roads.forEach((_, first) => {
-    if (bends[first] !== undefined) return;
+    if (joined[first]) return;
     const group = new Set([first]);
     for (const i of group) for (const key of endsOf(roads[i])) if (!nodes.get(key)!.landed) for (const next of nodes.get(key)!.decks) group.add(next);
     const long = Math.max(...[...group].map((i) => marks[i].at(-1)!)) * (group.size > 1 ? 1.8 : 1);
     const arch = [...group].every((i) => roads[i].kind === "path") ? ARCH.walked : ARCH.driven;
-    for (const i of group) bends[i] = (8 * Math.min(HIGHEST, long * arch)) / (long * long || 1);
+    const bend = (8 * Math.min(HIGHEST, long * arch)) / (long * long || 1);
+    const own = new Set([...group].flatMap((i) => endsOf(roads[i])));
+    const ends = [...nodes.keys()].filter((key) => own.has(key));
+    let known: Promise<Map<string, number>> | undefined;
+    const heights = () => {
+      if (!known) (known = levels(ends, bend)).catch(() => (known = undefined));
+      return known;
+    };
+    for (const i of group) joined[i] = { bend, heights };
   });
-  for (let turn = 0; turn < 60; turn++)
-    for (const [key, node] of nodes) {
-      if (node.landed) continue;
-      let [sum, weight] = [0, 0];
-      for (const i of node.decks) {
-        const [a, b] = endsOf(roads[i]);
-        const long = marks[i].at(-1)! || 1;
-        sum += nodes.get(a === key ? b : a)!.height / long + (bends[i] * long) / 2;
-        weight += 1 / long;
-      }
-      node.height = sum / weight;
-    }
-  return roads.map((road, i): Deck => {
-    const [a, b] = endsOf(road).map((key) => nodes.get(key)!);
-    return { points: road.points, marks: marks[i], width: road.width, half: halfOf(road), walked: road.kind === "path", ends: [a.height, b.height], bend: bends[i], landed: [a.landed, b.landed] };
+  return roads.map((road, i): Plan => {
+    const { bend, heights } = joined[i];
+    const [a, b] = endsOf(road);
+    const plan = { points: road.points, marks: marks[i], width: road.width, half: halfOf(road), walked: road.kind === "path", bend, landed: [a, b].map((key) => nodes.get(key)!.landed) as [boolean, boolean] };
+    return { ...plan, raised: async () => heights().then((high) => ({ ...plan, ends: [high.get(a)!, high.get(b)!] })) };
   });
 });
 
@@ -159,11 +178,11 @@ export function placeOn(line: P2[], marks: number[], x: number, y: number): { fa
   for (let i = 1; i < line.length; i++) {
     const [[ax, ay], [bx, by]] = [line[i - 1], line[i]];
     const [dx, dy] = [bx - ax, by - ay];
-    const long = Math.hypot(dx, dy) || 1e-6;
+    const long = hypot(dx, dy) || 1e-6;
     const s = ((x - ax) * dx + (y - ay) * dy) / long;
     if ((i === 1 && s < -0.4) || (i === line.length - 1 && s > long + 0.4)) continue;
     const on = Math.min(long, Math.max(0, s));
-    const far = Math.hypot(x - ax - (dx * on) / long, y - ay - (dy * on) / long);
+    const far = hypot(x - ax - (dx * on) / long, y - ay - (dy * on) / long);
     if (!best || far < best.far) best = { far, s: marks[i - 1] + on };
   }
   return best;
@@ -175,14 +194,16 @@ export function placeOn(line: P2[], marks: number[], x: number, y: number): { fa
  */
 export async function streetAt(points: Float64Array, low: (i: number) => boolean = () => false): Promise<Float32Array> {
   const out = await groundAt(points, true);
-  const tiles = new Map<string, Point>();
+  const tiles = new Set<number>();
   // Wide bridges reach over the edge of the tile that they are in.
   const near = 0.05;
   for (let i = 0; i < points.length; i += 2) {
     const [x, y] = [xOf(points[i]), yOf(points[i + 1])];
-    for (const u of [Math.floor(x - near), Math.floor(x + near)]) for (const v of [Math.floor(y - near), Math.floor(y + near)]) tiles.set(`${u}/${v}`, [u, v]);
+    for (let u = Math.floor(x - near); u <= x + near; u++) for (let v = Math.floor(y - near); v <= y + near; v++) tiles.add(u * 2 ** MAP + v);
   }
-  const decks = new Set((await Promise.all([...tiles.values()].map(([x, y]) => decksIn(MAP, x, y)))).flat());
+  const decks = new Set((await Promise.all([...tiles].map((key) => decksIn(MAP, Math.floor(key / 2 ** MAP), key % 2 ** MAP)))).flat());
+  /** The points on each of them or near it. */
+  const found: { deck: Promise<Deck>; on: [i: number, far: number, s: number][] }[] = [];
   for (const deck of decks) {
     const [lon, lat] = [lonOf(deck.points[0][0]), latOf(deck.points[0][1])];
     const [perLon, perLat] = metresPerDegree(lat);
@@ -190,16 +211,21 @@ export async function streetAt(points: Float64Array, low: (i: number) => boolean
     const [reach, long] = [deck.width / 2 + 5, longOf(deck)];
     const [xs, ys] = [line.map(([x]) => x), line.map(([, y]) => y)];
     const [west, east, south, north] = [Math.min(...xs) - reach, Math.max(...xs) + reach, Math.min(...ys) - reach, Math.max(...ys) + reach];
+    const spots: [i: number, far: number, s: number][] = [];
     for (let i = 0; i < points.length; i += 2) {
       const [x, y] = [(points[i] - lon) * perLon, (points[i + 1] - lat) * perLat];
       if (x < west || x > east || y < south || y > north) continue;
       const on = placeOn(line, deck.marks, x, y);
-      if (!on || on.far > reach || (on.s > 5 && on.s < long - 5 && low(i / 2))) continue;
-      const height = heightOn(deck, on.s);
-      const ground = out[i / 2];
-      // The round corner of a side road may stick out over the water.
-      if (on.far < deck.width / 2 + 0.7 ? !(ground > height) : ground < height - 1.2) out[i / 2] = height;
+      if (on && on.far <= reach && !(on.s > 5 && on.s < long - 5 && low(i / 2))) spots.push([i / 2, on.far, on.s]);
     }
+    if (spots.length) found.push({ deck: deck.raised(), on: spots });
   }
+  for (const { deck, on } of await Promise.all(found.map(async ({ deck, on }) => ({ deck: await deck, on }))))
+    for (const [i, far, s] of on) {
+      const height = heightOn(deck, s);
+      const ground = out[i];
+      // The round corner of a side road may stick out over the water.
+      if (far < deck.width / 2 + 0.7 ? !(ground > height) : ground < height - 1.2) out[i] = height;
+    }
   return out;
 }

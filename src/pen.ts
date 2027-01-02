@@ -1,5 +1,5 @@
 import type { Random } from "./random";
-import { GOTHIC, MINCHO } from "./signs";
+import { GOTHIC, MINCHO } from "./typefaces";
 
 export { type Random, randomFrom } from "./random";
 export type Point = readonly [number, number];

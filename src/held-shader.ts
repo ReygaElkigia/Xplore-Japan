@@ -221,7 +221,7 @@ vec3 seeThrough(FragmentInput fsInput, vec3 toEye, inout vec3 nEC, inout float g
       if (here > drop) { drop = here; shine = lens_(small, -1.0); }
     }
     // Where one lands, a ring spreads for a moment.
-    if (czm_xRain > 0.03) {
+    if (czm_xRain * (1.0 - czm_xRoofed) > 0.03) {
       vec2 q = vec2(across, s.y) / 0.034, at = floor(q);
       float a = hash(dot(at, vec2(5.3, 91.7)) + panel), turn = czm_xTime * (1.2 + 1.5 * a) + a * 9.0, age = fract(turn), on = step(hash(floor(turn) * 1.7 + a * 31.0), 0.10 + 0.5 * czm_xRain);
       float far = length(fract(q) - 0.35 - 0.3 * vec2(hash(floor(turn) + a), hash(floor(turn) * 3.1 + a))) * 0.034;

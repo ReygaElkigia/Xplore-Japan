@@ -1,3 +1,5 @@
+import { hypot } from "./shapes";
+
 /**
  * A file of the city holds hundreds of houses in one long list of triangles, and the graphics chip goes through
  * all of it for the two or three that one sees. Here the triangles of each house are put next to each other,
@@ -36,9 +38,9 @@ const spread = (n: number): number => {
 /**
  * Sorts a list of triangles: first all houses, neighbours after each other, then the floors that nobody sees from
  * above, and at the end what is there twice, as in all houses of one part of Tokyo. Also gives how many triangles there are
- * without floors, and how many with them.
+ * without floors, and how many with them. Those that are `open` are roofs on posts, and have none.
  */
-export function sortHouses(points: Float32Array, [x, y, z]: Float32Array[], corners: Uint32Array, whose: Uint32Array, houses: number): Order & { walls: number; once: number } {
+export function sortHouses(points: Float32Array, [x, y, z]: Float32Array[], corners: Uint32Array, whose: Uint32Array, houses: number, open?: ReadonlySet<number>): Order & { walls: number; once: number } {
   const many = Math.floor(corners.length / 3);
   const box = new Float32Array(houses * SIX);
   for (let i = 0; i < box.length; i++) box[i] = i % SIX < 3 ? Infinity : -Infinity;
@@ -63,10 +65,10 @@ export function sortHouses(points: Float32Array, [x, y, z]: Float32Array[], corn
     const owner = whose[a];
     const low = box[owner * SIX + 2];
     if (twice[t]) what[t] = TWICE;
-    else if (Math.max(z[a], z[b], z[c]) < low + FLAT && box[owner * SIX + 5] > low + LOWEST) {
+    else if (Math.max(z[a], z[b], z[c]) < low + FLAT && box[owner * SIX + 5] > low + LOWEST && !open?.has(owner)) {
       const [ux, uy, uz, vx, vy, vz] = [x[b] - x[a], y[b] - y[a], z[b] - z[a], x[c] - x[a], y[c] - y[a], z[c] - z[a]];
       const up = Math.abs(ux * vy - uy * vx);
-      if (up > 0.95 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, up)) what[t] = FLOOR;
+      if (up > 0.95 * hypot(uy * vz - uz * vy, uz * vx - ux * vz, up)) what[t] = FLOOR;
     }
     counts[what[t] * houses + owner]++;
   }

@@ -2,8 +2,9 @@ import { type Scene, Sampler, Texture, TextureMagnificationFilter, TextureMinifi
 import { SCREEN } from "./held-shapes";
 import { stopOf } from "./line";
 import { type Place, PLACES } from "./places";
+import { hypot } from "./shapes";
 import { shared } from "./shared";
-import { GOTHIC } from "./signs";
+import { GOTHIC } from "./typefaces";
 
 const WIDE = 352;
 const TALL = Math.round((WIDE * SCREEN.tall) / SCREEN.wide);
@@ -134,7 +135,7 @@ export class Phone {
 
   private words(lon: number, lat: number, now: string): void {
     const { c } = this;
-    const metres = (place: Place) => Math.hypot(place.lat - lat, (place.lon - lon) * Math.cos((lat * Math.PI) / 180)) * 111_000;
+    const metres = (place: Place) => hypot(place.lat - lat, (place.lon - lon) * Math.cos((lat * Math.PI) / 180)) * 111_000;
     const near = PLACES.reduce((a, b) => (metres(b) < metres(a) ? b : a));
     const far = metres(near);
     c.fillStyle = "#18222d";

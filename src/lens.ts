@@ -13,8 +13,8 @@ export class Lens {
 
   /** `covered` is 1 below an open umbrella, `up` the way one looks in radians, and `runs` is 1 while running. */
   update(dt: number, covered: number, up: number, runs: number): void {
-    const { rain, flakes, cold } = shared;
-    const falls = Math.max(rain, 0.3 * flakes) * (1 - covered) * clamp(0.75 + up);
+    const { rain, flakes, cold, roofed } = shared;
+    const falls = Math.max(rain, 0.3 * flakes) * (1 - Math.max(covered, roofed)) * clamp(0.75 + up);
     // They come one by one, and are gone some seconds after it stops.
     shared.lens = clamp(shared.lens + dt * (falls > 0.02 ? 0.16 * falls : -0.14), 0, Math.max(falls, shared.lens));
     this.tired += (runs - this.tired) * (1 - Math.exp(-dt / (runs > this.tired ? 4 : 9)));

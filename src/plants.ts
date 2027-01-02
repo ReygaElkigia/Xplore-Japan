@@ -1,4 +1,5 @@
 import { type Mesh, type P2, type P3, type Paint, type Region, Stuff } from "./mesh";
+import { hypot } from "./shapes";
 import { FLOWERS, FROND, GINKGO, LEAF, MAPLE, NEEDLES, TWIGS } from "./street-sheet";
 
 /** Trees, bushes, hedges and pots, built from cards with leaves on them. Sizes in metres. */
@@ -47,7 +48,7 @@ function foliage(m: Mesh, r: Random, kind: number, color: Color, [x, y, z]: P3, 
     if (whole) {
       // The same for the crown that this is a part of: little light gets to its middle, or below it.
       const d: P3 = [(cx - whole.middle[0]) / whole.wide, (cy - whole.middle[1]) / whole.wide, (cz - whole.middle[2]) / whole.tall];
-      const far = Math.hypot(...d);
+      const far = hypot(...d);
       light *= 0.42 + 0.68 * Math.min(1, Math.max(0, 0.75 * far + 0.42 * d[2] - 0.08));
       [ox, oy, oz] = [ox * 0.7 + d[0] * 0.4, oy * 0.7 + d[1] * 0.4, oz * 0.7 + d[2] * 0.4];
     }

@@ -1,6 +1,7 @@
 import { castleAt, fromStation, latOf, lonOf, lots, MAP, mapTile, type Point, remember, stones, xOf, yOf } from "./map-data";
 import { fileFrom } from "./patience";
-import { inside, nearestOn } from "./shapes";
+import { levelPlots } from "./plots";
+import { hypot, inside, nearestOn, ramp } from "./shapes";
 import { isDeep, LEDGE, SLOPE, watersOf } from "./waters";
 
 /**
@@ -18,9 +19,11 @@ export const LEVEL = 15;
 const CELLS = 256;
 const NODES = CELLS + 1;
 /** Nodes beyond the edges that are looked at too, so that neighbouring tiles meet. */
-const EDGE = 26;
+const EDGE = 40;
 const WIDE = NODES + 2 * EDGE;
 const DEGREES = 180 / 2 ** LEVEL;
+/** Degrees from one node to the next, to the east as well as to the north. */
+export const NODE = DEGREES / CELLS;
 const TERRAIN = "https://tile.plateauview.mlit.go.jp/terrain";
 /** How far along the road heights are averaged, in metres. */
 const SMOOTH = 10;
@@ -109,38 +112,33 @@ function blur(values: Float32Array, weights: Float32Array, reachX: number, reach
 const sharesFor = (reach: number) => Float64Array.from({ length: Math.min(EDGE / 2, Math.ceil(reach * 2.2)) + 1 }, (_, k) => Math.exp((-k * k) / (2 * reach * reach)));
 /** Adds up what lies around each node, the less the further away: along the rows, and then along the columns. */
 function gather(of: Float32Array, reachX: number, reachY: number): Float32Array {
-  const [across, out, row] = [new Float32Array(of.length), new Float32Array(of.length), new Float64Array(WIDE)];
-  let shares = sharesFor(reachX);
-  let most = shares.length - 1;
+  const [along, upward] = [sharesFor(reachX), sharesFor(reachY)];
+  const [left, below] = [along.length - 1, upward.length - 1];
+  // There is nothing beyond the edges.
+  const line = new Float64Array(WIDE + 2 * left);
+  const across = new Float32Array((WIDE + 2 * below) * WIDE);
   for (let j = 0; j < WIDE; j++) {
-    row.fill(0);
+    line.set(of.subarray(j * WIDE, (j + 1) * WIDE), left);
     for (let i = 0; i < WIDE; i++) {
-      const value = of[j * WIDE + i];
-      // Most of a town is no road.
-      if (!value) continue;
-      const end = Math.min(WIDE - 1, i + most);
-      for (let k = Math.max(0, i - most); k <= end; k++) row[k] += value * shares[k < i ? i - k : k - i];
+      let sum = line[left + i];
+      for (let k = 1; k <= left; k++) sum += (line[left + i - k] + line[left + i + k]) * along[k];
+      across[(below + j) * WIDE + i] = sum;
     }
-    across.set(row, j * WIDE);
   }
-  shares = sharesFor(reachY);
-  most = shares.length - 1;
+  const out = new Float32Array(of.length);
+  const row = new Float64Array(WIDE);
   for (let j = 0; j < WIDE; j++) {
-    row.fill(0);
+    const middle = (below + j) * WIDE;
+    row.set(across.subarray(middle, middle + WIDE));
     // Row by row here too, as the numbers lie in the memory like that.
-    for (let from = Math.max(0, j - most); from <= Math.min(WIDE - 1, j + most); from++) {
-      const [start, share] = [from * WIDE, shares[Math.abs(from - j)]];
-      for (let i = 0; i < WIDE; i++) row[i] += across[start + i] * share;
+    for (let k = 1; k <= below; k++) {
+      const [up, down, share] = [middle - k * WIDE, middle + k * WIDE, upward[k]];
+      for (let i = 0; i < WIDE; i++) row[i] += (across[up + i] + across[down + i]) * share;
     }
     out.set(row, j * WIDE);
   }
   return out;
 }
-
-const ramp = (low: number, high: number, x: number) => {
-  const t = Math.min(1, Math.max(0, (x - low) / (high - low)));
-  return t * t * (3 - 2 * t);
-};
 
 const SIDES = [1, -1, WIDE, -WIDE];
 const AROUND = [...SIDES, WIDE + 1, WIDE - 1, 1 - WIDE, -WIDE - 1];
@@ -248,7 +246,7 @@ async function levelled(x: number, y: number): Promise<Heights | null> {
       for (let i = x0; i <= x1; i++) {
         const [ex, ey] = [(i - a[0]) * cellX, (j - a[1]) * cellY];
         const t = Math.min(1, Math.max(0, (ex * dx + ey * dy) / length));
-        each(j * WIDE + i, Math.hypot(ex - dx * t, ey - dy * t));
+        each(j * WIDE + i, hypot(ex - dx * t, ey - dy * t));
       }
   };
   const mark = (a: Point, b: Point, half: number) => beside(a, b, half + 5, (at, far) => (away[at] = Math.min(away[at], far - half)));
@@ -261,7 +259,7 @@ async function levelled(x: number, y: number): Promise<Heights | null> {
   for (const { corners } of stones) {
     // The stone floors are long rectangles: their middle line will do.
     const [a, b, c, d] = corners.map(place);
-    const half = (p: Point, q: Point) => Math.hypot((p[0] - q[0]) * cellX, (p[1] - q[1]) * cellY) / 2;
+    const half = (p: Point, q: Point) => hypot((p[0] - q[0]) * cellX, (p[1] - q[1]) * cellY) / 2;
     mark([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], [(c[0] + d[0]) / 2, (c[1] + d[1]) / 2], half(a, b));
   }
   /** Where a node is, in degrees. */
@@ -288,13 +286,14 @@ async function levelled(x: number, y: number): Promise<Heights | null> {
   });
 
   const known = land.map((h) => (Number.isNaN(h) ? 0 : 1));
-  const roads = away.map((d, i) => (d < 0.6 ? known[i] : 0));
-  const first = blur(land, roads, SMOOTH / cellX, SMOOTH / cellY);
-  // Then once more with less trust in points that stick out.
-  const steady = roads.map((w, i) => (w ? Math.exp(-(((land[i] - first.mean[i]) / 0.6) ** 2)) + 0.02 : 0));
-  const road = blur(land, steady, SMOOTH / cellX, SMOOTH / cellY);
-  const soft = blur(land, known, 5 / cellX, 5 / cellY);
-
+  /** Numbers of the houses on the nodes, from 1 on. */
+  const houses = new Uint16Array(WIDE * WIDE);
+  const tall = [false];
+  for (const { buildings } of tiles)
+    for (const { ring, size } of buildings) {
+      const spots = ring.map(place);
+      if (spots.some(([i, j]) => i > 0 && i < WIDE && j > 0 && j < WIDE)) flood([spots], houses, tall.push(size > 0) - 1);
+    }
   // Which nodes have water, and how many metres each is from the shore.
   const wet = new Uint8Array(WIDE * WIDE);
   const shore = new Float32Array(WIDE * WIDE).fill(99);
@@ -317,7 +316,7 @@ async function levelled(x: number, y: number): Promise<Heights | null> {
         const [a, parts] = [spots[i - 1] ?? b, 8];
         for (let n = 1; n <= parts; n++) {
           const [x, y] = [a[0] + ((b[0] - a[0]) * n) / parts, a[1] + ((b[1] - a[1]) * n) / parts].map(Math.round);
-          if (x >= 0 && y >= 0 && x < WIDE && y < WIDE && wet[y * WIDE + x] && !heads.some(([u, v]) => Math.hypot((u - x) * cellX, (v - y) * cellY) < 6)) return true;
+          if (x >= 0 && y >= 0 && x < WIDE && y < WIDE && wet[y * WIDE + x] && !heads.some(([u, v]) => hypot((u - x) * cellX, (v - y) * cellY) < 6)) return true;
         }
       });
       if (!crosses && kind !== "road") continue;
@@ -327,6 +326,35 @@ async function levelled(x: number, y: number): Promise<Heights | null> {
           if (crosses) dam[at] = Math.min(dam[at], far - width / 2);
         });
     }
+  // The round end of a wide street can reach into the water. There it does not tell how high the street is.
+  const roads = away.map((d, i) => (d < 0.6 && !(wet[i] && dam[i] > 0.6) ? known[i] : 0));
+  const first = blur(land, roads, SMOOTH / cellX, SMOOTH / cellY);
+  // Then once more with less trust in points that stick out.
+  const steady = roads.map((w, i) => (w ? Math.exp(-(((land[i] - first.mean[i]) / 0.6) ** 2)) + 0.02 : 0));
+  const road = blur(land, steady, SMOOTH / cellX, SMOOTH / cellY);
+
+  /** Metres from the nearest railway, whose cuttings and banks stay. */
+  const track = new Float32Array(WIDE * WIDE).fill(99);
+  for (const { points } of tiles.flatMap(({ rails }) => rails)) points.map(place).forEach((b, i, all) => i && beside(all[i - 1], b, 12, (at, far) => (track[at] = Math.min(track[at], far))));
+  // Stairs climb by themselves.
+  const climbing = new Uint8Array(WIDE * WIDE);
+  for (const { points, width } of tiles.flatMap(({ roads }) => roads.filter(({ kind }) => kind === "stairs"))) points.map(place).forEach((b, i, all) => i && beside(all[i - 1], b, width / 2, (at) => (climbing[at] = 1)));
+  const climb = climbing.includes(1) ? blur(land, known, 5 / cellX, 5 / cellY).mean : land;
+  const built = blur(Float32Array.from(houses, Math.sign), known, 12 / cellX, 12 / cellY).mean;
+  const castle = castleAt(west + DEGREES / 2, south + DEGREES / 2, 600);
+  /** From 0 to 1, how much the land at a node may change. */
+  const loose = known.map((k, at) => (k && !wet[at] && !(castle && castleAt(...spotOf(at))) ? ramp(5, 12, track[at]) : 0));
+  levelPlots(land, {
+    wide: WIDE,
+    cellX,
+    cellY,
+    houses,
+    tall,
+    streets: land.map((_, at) => (roads[at] ? road.mean[at] : climbing[at] ? climb[at] : NaN)),
+    town: built.map((share, at) => ramp(0.08, 0.2, share) * loose[at]),
+    free: loose.map((much, at) => much * ramp(10, 17, shore[at])),
+  });
+  const soft = blur(land, known, 5 / cellX, 5 / cellY);
   const bank = waters.length ? banks(land, known, wet, waters, shore, cellX, cellY) : undefined;
   /** Metres from the nearest house at the water. The land below houses stays. */
   const house = new Float32Array(bank ? WIDE * WIDE : 0).fill(99);
@@ -382,7 +410,7 @@ async function levelled(x: number, y: number): Promise<Heights | null> {
 }
 
 /** Gives all nodes inside of some rings the same value. */
-function flood(rings: Point[][], values: Uint8Array | Float32Array, value: number): void {
+function flood(rings: Point[][], values: Uint8Array | Uint16Array | Float32Array, value: number): void {
   const rows = rings.flatMap((ring) => ring.map(([, j]) => j));
   for (let j = Math.max(0, Math.ceil(Math.min(...rows))); j <= Math.min(WIDE - 1, Math.max(...rows)); j++) {
     const cuts: number[] = [];
@@ -424,32 +452,33 @@ export async function tileHeights(x: number, y: number, level: number, size: num
 }
 
 /** Height of the ground at any point, or that of the `streets`, or NaN. Loads the tiles it needs. */
-export async function groundAt(points: Float64Array, streets = false): Promise<Float32Array> {
+export const groundAt = (points: Float64Array, streets = false): Promise<Float32Array> =>
+  heightsAt(points, async (x, y) => (await levelTile(LEVEL, x, y))?.[streets ? "streets" : "ground"]);
+/** The same with all bumps of the official map, which takes much less time. */
+export const roughlyAt = (points: Float64Array): Promise<Float32Array> => heightsAt(points, async (x, y) => (await rawTile(LEVEL, x, y)) ?? undefined);
+
+async function heightsAt(points: Float64Array, tile: (x: number, y: number) => Promise<Float32Array | undefined>): Promise<Float32Array> {
   const out = new Float32Array(points.length / 2);
-  const tiles = new Map<string, Heights | null>();
-  const keyOf = (i: number) => `${Math.floor((points[i] + 180) / DEGREES)}/${Math.floor((90 - points[i + 1]) / DEGREES)}`;
-  for (let i = 0; i < points.length; i += 2) tiles.set(keyOf(i), null);
-  await Promise.all(
-    [...tiles.keys()].map(async (key) => {
-      const [x, y] = key.split("/").map(Number);
-      tiles.set(key, await levelTile(LEVEL, x, y));
-    }),
-  );
+  const tiles = new Map<number, Float32Array | undefined>();
+  const keyOf = (i: number) => Math.floor((points[i] + 180) / DEGREES) * 2 ** LEVEL + Math.floor((90 - points[i + 1]) / DEGREES);
+  for (let i = 0; i < points.length; i += 2) tiles.set(keyOf(i), undefined);
+  await Promise.all([...tiles.keys()].map(async (key) => tiles.set(key, await tile(Math.floor(key / 2 ** LEVEL), key % 2 ** LEVEL))));
   for (let i = 0; i < points.length; i += 2) {
-    const heights = tiles.get(keyOf(i))?.[streets ? "streets" : "ground"];
+    const heights = tiles.get(keyOf(i));
     const u = ((points[i] + 180) / DEGREES % 1) * CELLS;
     const v = (1 - (((90 - points[i + 1]) / DEGREES) % 1)) * CELLS;
-    const [a, b] = [Math.min(CELLS - 1, Math.floor(u)), Math.min(CELLS - 1, Math.floor(v))];
-    const [s, t] = [u - a, v - b];
-    const at = b * NODES + a;
-    if (!heights) {
-      out[i / 2] = NaN;
-      continue;
-    }
-    // Two triangles, as Cesium draws them. They meet in a line that runs north-east.
-    const [low, high] = [heights[at], heights[at + NODES + 1]];
-    const side = heights[t > s ? at + NODES : at + 1];
-    out[i / 2] = low + (side - low) * Math.max(s, t) + (high - side) * Math.min(s, t);
+    out[i / 2] = heights ? between(heights, NODES, u, v) : NaN;
   }
   return out;
+}
+
+/** The height at a spot between nodes that are given row by row from the south-west, `wide` in each. */
+export function between(heights: Float32Array, wide: number, u: number, v: number): number {
+  const [a, b] = [Math.min(wide - 2, Math.floor(u)), Math.min(heights.length / wide - 2, Math.floor(v))];
+  const [s, t] = [u - a, v - b];
+  const at = b * wide + a;
+  // Two triangles, as Cesium draws them. They meet in a line that runs north-east.
+  const [low, high] = [heights[at], heights[at + wide + 1]];
+  const side = heights[t > s ? at + wide : at + 1];
+  return low + (side - low) * Math.max(s, t) + (high - side) * Math.min(s, t);
 }

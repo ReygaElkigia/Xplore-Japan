@@ -1,6 +1,7 @@
 import { LINE, numberOf } from "./line";
 import { setupPanel } from "./panel";
 import type { Place } from "./places";
+import { hypot } from "./shapes";
 import type { Destination } from "./stage";
 
 const TILE = 256;
@@ -135,7 +136,7 @@ export class TravelMap {
   private touch(place: Place): void {
     const scale = TILE * 2 ** this.at.zoom;
     const own = this.pins.find((p) => p.place === place)!;
-    const near = this.pins.filter((p) => !p.el.hidden && Math.hypot(p.at[0] - own.at[0], p.at[1] - own.at[1]) * scale < 20);
+    const near = this.pins.filter((p) => !p.el.hidden && hypot(p.at[0] - own.at[0], p.at[1] - own.at[1]) * scale < 20);
     if (near.length < 2 || !own.el.classList.contains("dot")) return this.pick({ ...place, place });
     const spots = near.map((p) => [p.place.lon, p.place.lat]);
     const [lons, lats] = [spots.map(([lon]) => lon), spots.map(([, lat]) => lat)];
@@ -174,7 +175,7 @@ export class TravelMap {
   /** How far a place is from the player, as a share of the whole map. */
   private far({ lon, lat }: Place): number {
     const [x, y] = toMap(lon, lat);
-    return Math.hypot(x - this.player!.x, y - this.player!.y);
+    return hypot(x - this.player!.x, y - this.player!.y);
   }
 
   // ---- Moving about
@@ -190,7 +191,7 @@ export class TravelMap {
     const from = { ...this.at };
     const { wide } = this.size;
     // Metres would do as well: how many screens it is from here to there.
-    const far = (Math.hypot(to.x - from.x, to.y - from.y) * TILE * 2 ** Math.min(from.zoom, to.zoom)) / wide;
+    const far = (hypot(to.x - from.x, to.y - from.y) * TILE * 2 ** Math.min(from.zoom, to.zoom)) / wide;
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const hop = far > 1.2 ? Math.min(Math.log2(far), Math.max(0, Math.min(from.zoom, to.zoom) - LEAST)) : 0;
     this.flight = { from, to: { ...to, zoom: clamp(to.zoom, LEAST, MOST) }, start: performance.now(), time: still ? 1 : 420 + 90 * Math.min(9, Math.abs(to.zoom - from.zoom) + hop * 1.6), hop };
@@ -235,11 +236,11 @@ export class TravelMap {
       const before = held.get(e.pointerId);
       if (!before) return;
       const now = spot(e);
-      moved += Math.hypot(now[0] - before[0], now[1] - before[1]);
+      moved += hypot(now[0] - before[0], now[1] - before[1]);
       const other = [...held].find(([id]) => id !== e.pointerId)?.[1];
       if (other) {
         // Two fingers: closer or further, around the one that rests.
-        const [a, b] = [before, now].map(([x, y]) => Math.max(20, Math.hypot(x - other[0], y - other[1])));
+        const [a, b] = [before, now].map(([x, y]) => Math.max(20, hypot(x - other[0], y - other[1])));
         this.at = this.around(this.at, this.at.zoom + Math.log2(b / a), other[0], other[1]);
         this.shift((now[0] - before[0]) / 2, (now[1] - before[1]) / 2);
       } else if (moved > 4) this.shift(now[0] - before[0], now[1] - before[1]);

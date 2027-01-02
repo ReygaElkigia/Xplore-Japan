@@ -5,7 +5,7 @@ import { castleAt, isUnpaved, latOf, lonOf, MAP, mapTile, metresPerDegree, middl
 import { Mesh, type P2, type Parted } from "./mesh";
 import { buildQuay, measures, quaysOf } from "./quays";
 import { groundAt } from "./relief";
-import { nearestOn } from "./shapes";
+import { hypot, nearestOn } from "./shapes";
 import { buildSpan, type Look } from "./spans";
 import type { Furnished } from "./street-plan";
 import { watersOf } from "./waters";
@@ -39,11 +39,12 @@ export async function shoreOf(px: number, py: number, old: boolean): Promise<Sho
   const isHere = ([x, y]: P2) => x >= -half && x < half && y >= -half && y < half;
 
   // The outer moats belong to it as well.
-  const castle = !!castleAt(lon, lat, 200) || Math.hypot((lon - PALACE[0]) * perLon, (lat - PALACE[1]) * perLat) < PALACE[2];
+  const castle = !!castleAt(lon, lat, 200) || hypot((lon - PALACE[0]) * perLon, (lat - PALACE[1]) * perLat) < PALACE[2];
   const rustic = old || castle || isUnpaved(lon, lat);
   const ways = tile.roads.map((road) => ({ road, line: road.points.map(local) }));
-  const quays = quaysOf(watersOf(tile, tx, ty), local, ways.map(({ road, line }) => ({ line, width: road.width, walked: road.kind !== "road", over: !!road.deck })), tile.buildings.map(({ ring }) => [...ring, ring[0]].map(local)), isHere);
-  const decks = (await decksIn(MAP, tx, ty)).map((deck) => ({ deck, line: deck.points.map(local) })).filter(({ line, deck }) => line.some((p, i) => i && nearestOn([line[i - 1], p], 0, 0).far < half * 1.5 + deck.width));
+  const quays = quaysOf(watersOf(tile, tx, ty), local, ways.map(({ road, line }) => ({ line, width: road.width, met: [!!road.past?.[0], !!road.past?.[1]], walked: road.kind !== "road", over: !!road.deck })), tile.buildings.map(({ ring }) => [...ring, ring[0]].map(local)), isHere);
+  const near = (await decksIn(MAP, tx, ty)).map((plan) => ({ plan, line: plan.points.map(local) })).filter(({ line, plan }) => line.some((p, i) => i && nearestOn([line[i - 1], p], 0, 0).far < half * 1.5 + plan.width));
+  const decks = await Promise.all(near.map(async ({ plan, line }) => ({ deck: await plan.raised(), line })));
   if (!quays.length && !decks.length) return null;
 
   // First everything is measured, and then built.
@@ -68,7 +69,7 @@ export async function shoreOf(px: number, py: number, old: boolean): Promise<Sho
   const m = new Mesh();
   for (const quay of quays) buildQuay(m, quay, rustic, castle);
   decks.forEach(({ deck, line }, i) => {
-    const others = ways.filter(({ road }) => road.kind !== "stairs" && !road.points.some((p) => deck.points.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-9 && road.deck && road.width === deck.width)));
+    const others = ways.filter(({ road }) => road.kind !== "stairs" && !road.points.some((p) => deck.points.some((q) => hypot(p[0] - q[0], p[1] - q[1]) < 1e-9 && road.deck && road.width === deck.width)));
     const long = deck.marks.at(-1)!;
     buildSpan(m, deck, lookOf(deck, rustic), {
       line,

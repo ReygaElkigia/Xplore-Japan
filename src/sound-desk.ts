@@ -1,3 +1,5 @@
+import { hypot } from "./shapes";
+
 /** What one can set apart: the streets and the sky, the people on them, and what the player does. */
 export type Part = "streets" | "crowds" | "own";
 const PARTS: Part[] = ["streets", "crowds", "own"];
@@ -121,11 +123,11 @@ export class Spot {
 
   /** So many metres to the right of the player and ahead of them. What is far away or behind them is duller. At once if `soon` is 0. */
   put(right: number, ahead: number, loud: number, soon = 0.1): void {
-    const away = Math.hypot(right, ahead);
+    const away = hypot(right, ahead);
     const now = this.context.currentTime;
     const behind = Math.max(0, -ahead / Math.max(1, away));
     // Right next to one's head, both ears hear it.
-    const pan = (0.92 * right) / Math.hypot(1.2, away);
+    const pan = (0.92 * right) / hypot(1.2, away);
     for (const [what, to] of [[this.gain.gain, loud], [this.pan.pan, pan], [this.in.frequency, (1_100 + 10_000 * Math.exp(-away / 22)) * (1 - 0.45 * behind)]] as const) {
       if (soon) what.setTargetAtTime(to, now, soon);
       else what.setValueAtTime(to, now);

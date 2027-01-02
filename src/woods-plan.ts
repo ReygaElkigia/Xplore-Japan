@@ -1,14 +1,15 @@
 import { avenueOf, isSouthern, randomAt } from "./avenue";
 import { lightsAt } from "./climate";
 import { type Crown, crownsOn } from "./crowns";
-import { Footprints, MARGIN } from "./footprints";
+import { Footprints, MARGIN, type Walls } from "./footprints";
+import { streetAround } from "./ground-nodes";
 import { kiosksNear } from "./kiosks";
 import { castleAt, crowdOn, GSI, isUnpaved, latOf, lonOf, MAP, mapTile, metresPerDegree, onLot, PARTS, pavementOf, type Point, raisedAt, remember, xOf, yOf } from "./map-data";
 import { Mesh, type P2, type Parted } from "./mesh";
 import { fileFrom } from "./patience";
 import { bush, tree, type Tree, TREES } from "./plants";
 import { groundAt } from "./relief";
-import { inside, nearestOn } from "./shapes";
+import { hypot, inside, nearestOn } from "./shapes";
 import type { Furnished } from "./street-plan";
 import { isDeep, LEDGE, SLOPE, watersOf } from "./waters";
 
@@ -134,13 +135,13 @@ const plantsIn = remember(60, async (_, px, py): Promise<Planted | null> => {
     const gap = Math.min(1.6, 0.5 + wide * 0.35);
     if (houses.some(({ ring, ...box }) => x > box.west - gap && x < box.east + gap && y > box.south - gap && y < box.north + gap && (inside(ring, x, y) || nearestOn(ring, x, y).far < gap))) continue;
     if (waters.some(({ rings, shore, room }) => rings.reduce((odd, ring) => (inside(ring, x, y) ? !odd : odd), false) || (room && shore.some((edge) => nearestOn(edge, x, y).far < room)))) continue;
-    if (plants.some(({ at }, i) => Math.hypot(at[0] - x, at[1] - y) < (i < rows ? 3.5 : 1.2))) continue;
+    if (plants.some(({ at }, i) => hypot(at[0] - x, at[1] - y) < (i < rows ? 3.5 : 1.2))) continue;
     if (wide < BUSH) plants.push({ at: [x, y], name: "bush", wide, room: wide });
     else plants.push({ at: [x, y], name: kindOf(crown, [x, y], 1 / pixel, lat, middle[0], r), wide, room: wide * 1.25 });
   }
   if (!isUnpaved(lon, lat)) {
     // Something small and green all alone between houses is no bush, but an awning or a car.
-    const alone = plants.filter(({ name, at }) => name === "bush" && !plants.some((other) => other.at !== at && Math.hypot(other.at[0] - at[0], other.at[1] - at[1]) < 7));
+    const alone = plants.filter(({ name, at }) => name === "bush" && !plants.some((other) => other.at !== at && hypot(other.at[0] - at[0], other.at[1] - at[1]) < 7));
     for (const plant of alone) plants.splice(plants.indexOf(plant), 1);
   }
   if (!plants.length) return null;
@@ -149,7 +150,7 @@ const plantsIn = remember(60, async (_, px, py): Promise<Planted | null> => {
   const level = (plant: Omit<Plant, "z">, [here, east, north]: Float32Array) => {
     if (Number.isNaN(here + east + north)) return 0;
     // On a slope, a bush reaches the ground on its lower side too.
-    return here - middle[0] - (plant.name === "bush" ? Math.min(0.9, Math.hypot(east - here, north - here) * plant.wide * 0.55) : 0);
+    return here - middle[0] - (plant.name === "bush" ? Math.min(0.9, hypot(east - here, north - here) * plant.wide * 0.55) : 0);
   };
   const up = streets.some(({ road }) => road.raised) ? ([x, y]: P2) => raisedAt([xOf(lon + x / perLon), yOf(lat + y / perLat)]) : () => 0;
   return { plants: plants.map((plant, i) => ({ ...plant, z: level(plant, heights.subarray(i * 3, i * 3 + 3)) + up(plant.at) })), lon, lat, height: middle[0] };
@@ -159,23 +160,25 @@ const plantsIn = remember(60, async (_, px, py): Promise<Planted | null> => {
  * Everything that grows in a square: every tree in full, or all of them in a simple shape for far away. The
  * `walls` are those of the 3D city around, see `CityStreamer.wallsAround`.
  */
-export async function grow({ x, y }: Square, far: boolean, walls?: Float32Array): Promise<Wood | null> {
+export async function grow({ x, y }: Square, far: boolean, walls?: Walls): Promise<Wood | null> {
   const found = await plantsIn(0, x, y);
   if (!found) return null;
   const { lon, lat, height } = found;
-  const metres = metresPerDegree(lat);
-  const real = await Footprints.of(walls, lon, lat, ((lonOf(1 / PARTS) - lonOf(0)) / 2) * metres[0] + MARGIN, metres);
+  const reach = ((lonOf(1 / PARTS) - lonOf(0)) / 2) * metresPerDegree(lat)[0] + MARGIN;
+  const real = walls?.length ? new Footprints(walls, reach, await streetAround(lon, lat, reach)) : undefined;
   const m = new Mesh();
   const solids: number[] = [];
   for (const { at, name, wide, room: most, lit, z } of found.plants) {
     const r = randomAt(at[0] + 17, at[1] - 5);
-    // Neither does a trunk stand in a wall, nor do branches reach through one.
-    if (real?.blocks(...at, name === "bush" ? wide * 0.7 : 0.7)) continue;
-    const room = Math.min(most, Math.max(0.9, (real?.nearest(...at, 7)?.far ?? 10) * 0.9));
+    const size = name === "bush" ? 1 : Math.min(2.1, Math.max(0.75, wide / TREES[name].wide));
+    const tall = name === "bush" ? 1.6 : TREES[name].tall * Math.max(1, size);
+    // Neither does a trunk stand in a wall or under a bridge, nor do branches reach through one.
+    if (real?.blocks(...at, name === "bush" ? wide * 0.7 : 0.7, tall)) continue;
+    const room = Math.min(most, Math.max(0.9, Math.min(real?.nearest(...at, 7)?.far ?? 10, real?.bridge(...at, 7, tall) ?? 10) * 0.9));
     m.together(at[0], at[1], () =>
       m.at(at[0], at[1], z, r() * 6, () => {
         if (name === "bush") bush(m, r, wide, far);
-        else tree(m, name, r, { size: Math.min(2.1, Math.max(0.75, wide / TREES[name].wide)), room, far, lit });
+        else tree(m, name, r, { size, room, far, lit });
       }),
     );
     solids.push(...at, name === "bush" ? wide * 0.5 : 0.3, 0);

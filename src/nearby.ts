@@ -1,5 +1,6 @@
 import { HANDLE, Use } from "./handles";
 import { metresPerDegree } from "./map-data";
+import { hypot } from "./shapes";
 
 /** Something that one can use, and where it is. */
 export interface Usable {
@@ -51,7 +52,7 @@ export class Nearby {
     for (const list of this.all.values())
       for (const one of list) {
         const [x, y] = [(one.lon - lon) * perLon, (one.lat - lat) * perLat];
-        const far = Math.hypot(x, y);
+        const far = hypot(x, y);
         if (far > REACH[one.use] || Math.abs(one.height - height) > 1.2) continue;
         const aside = Math.abs(wrap(Math.atan2(x, y) - (heading * Math.PI) / 180));
         // Nobody can use it from behind, or without a look at it.
@@ -66,6 +67,6 @@ export class Nearby {
   /** All of these within so many metres, for a map. */
   around(lon: number, lat: number, metres: number): Usable[] {
     const [perLon, perLat] = metresPerDegree(lat);
-    return [...this.all.values()].flatMap((list) => list.filter((one) => Math.hypot((one.lon - lon) * perLon, (one.lat - lat) * perLat) < metres));
+    return [...this.all.values()].flatMap((list) => list.filter((one) => hypot((one.lon - lon) * perLon, (one.lat - lat) * perLat) < metres));
   }
 }

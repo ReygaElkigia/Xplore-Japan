@@ -1,4 +1,5 @@
 import { type P2, type P3, type Span, toGlb } from "./mesh";
+import { hypot } from "./shapes";
 import { cross, minus } from "./shell";
 
 /** What the body is made of. The numbers are read by the shader in body-shader.ts. */
@@ -31,7 +32,7 @@ interface Finger {
   up: P3;
 }
 const unit = ([x, y, z]: P3): P3 => {
-  const l = Math.hypot(x, y, z) || 1;
+  const l = hypot(x, y, z) || 1;
   return [x / l, y / l, z / l];
 };
 const add = (a: P3, b: P3, k = 1): P3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
@@ -74,9 +75,9 @@ function rod(x: number, y: number, z: number, a: P3, b: P3, ra: number, rb: numb
   const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
   const [px, py, pz] = [x - a[0], y - a[1], z - a[2]];
   const t = clamp((px * ux + py * uy + pz * uz) / (ux * ux + uy * uy + uz * uz));
-  return Math.hypot(px - ux * t, py - uy * t, pz - uz * t) - (ra + (rb - ra) * t);
+  return hypot(px - ux * t, py - uy * t, pz - uz * t) - (ra + (rb - ra) * t);
 }
-const ball = (x: number, y: number, z: number, [a, b, c]: P3, r: number) => Math.hypot(x - a, y - b, z - c) - r;
+const ball = (x: number, y: number, z: number, [a, b, c]: P3, r: number) => hypot(x - a, y - b, z - c) - r;
 /** Two shapes that melt into each other over `k` metres. */
 const melt = (a: number, b: number, k: number) => {
   const h = Math.max(k - Math.abs(a - b), 0) / k;
@@ -112,8 +113,8 @@ function palm(x: number, y: number, z: number): number {
   const s = Math.max(0, -x);
   const [w, t, end] = [0.0285 + 0.06 * s, 0.0195 + 0.082 * s, 0.04];
   const [qx, qy, qz] = [Math.max(0, x) / end, y / w, z / t];
-  const k = Math.hypot(qx, qy, qz);
-  const arm = (k * (k - 1)) / Math.max(1e-4, Math.hypot(qx / end, qy / w, qz / t));
+  const k = hypot(qx, qy, qz);
+  const arm = (k * (k - 1)) / Math.max(1e-4, hypot(qx / end, qy / w, qz / t));
   d = melt(d, arm, 0.016);
   return melt(d, ball(x, y, z, [-0.012, -0.019, 0.0105], 0.0092), 0.014);
 }
@@ -284,7 +285,7 @@ export class Figure {
     const one = new Int32Array(stuffs.length);
     for (const group of groups.values()) {
       const middle = [0, 1, 2].map((k) => group.reduce((sum, i) => sum + points[i * 3 + k], 0) / group.length);
-      const off = (i: number) => Math.hypot(...middle.map((v, k) => points[i * 3 + k] - v));
+      const off = (i: number) => hypot(...(middle.map((v, k) => points[i * 3 + k] - v) as P3));
       const best = group.reduce((a, b) => (off(b) < off(a) ? b : a));
       for (const i of group) one[i] = best;
     }
@@ -399,7 +400,7 @@ function onFinger(p: P3): { finger: number; bones: Hold; mark: P3 } {
     const way = minus(joints[k + 1], joints[k]);
     const t = dot(minus(p, joints[k]), way) / dot(way, way);
     const spot = add(joints[k], way, clamp(t));
-    const d = Math.hypot(...minus(p, spot));
+    const d = hypot(...minus(p, spot));
     if (d < off) [bone, off, along] = [k, d, k + (k === 2 ? Math.max(0, t) : k ? clamp(t) : Math.min(1, t))];
   }
   const way = unit(minus(joints[bone + 1], joints[bone]));

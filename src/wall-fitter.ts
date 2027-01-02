@@ -1,6 +1,9 @@
-import { Buffer, BufferUsage, Cartesian3, ComponentDatatype, Matrix4, type Model, type ModelAttribute, type ModelPrimitive, ModelReader, ModelUtility, Transforms, type VertexBuffer } from "cesium";
+import { Buffer, BufferUsage, Cartesian3, ComponentDatatype, Matrix4, type Model, type ModelAttribute, type ModelPrimitive, ModelReader, ModelUtility, type PartToDraw, Transforms, type VertexBuffer } from "cesium";
 import type { Front, Kind } from "./bays";
+import type { Link, Rebuilt } from "./bridge-fit";
+import { buffersOf, type Given } from "./carving";
 import type { P3, Triangles } from "./mesh";
+import type { Known, OpenReply, OpenRequest } from "./opening.worker";
 import type { Part } from "./wall-fit";
 import type { FitReply, FitRequest } from "./wall-fit.worker";
 
@@ -16,7 +19,10 @@ export interface Measured extends Pick<Part, "low" | "uprights" | "whose" | "plo
   /** The numbers for the shader: here, and once they are on the graphics chip. */
   along: Uint16Array<ArrayBuffer>;
   around: Int16Array<ArrayBuffer>;
-  buffers?: [along: VertexBuffer, around: VertexBuffer];
+  turns: Uint16Array<ArrayBuffer>;
+  buffers?: [along: VertexBuffer, around: VertexBuffer, turns: VertexBuffer];
+  /** And those of a bridge that was built anew. */
+  more?: VertexBuffer[];
   /** Where the origin of the part is, once its file is open: in the world, and in metres east, north and up of where the trip began. */
   origin?: Cartesian3;
   at?: P3;
@@ -24,6 +30,13 @@ export interface Measured extends Pick<Part, "low" | "uprights" | "whose" | "plo
   houses?: boolean;
   /** All of its shape, as it was unpacked. Of houses, what lies near the ground is enough. */
   whole?: Triangles;
+  /** What is over the street: bridges, see `coversOf`, or open roofs, and which houses those belong to. */
+  covers?: Float32Array;
+  covering?: Uint32Array;
+  /** How to draw a bridge. */
+  rebuilt?: Omit<Rebuilt, "solid">;
+  /** How many corners there are, where that is not what the file says. */
+  many?: number;
 }
 
 /** The ways east, north and up at some spot. */
@@ -35,13 +48,17 @@ const seenFrom = (spot: Cartesian3, axes: Cartesian3[], at: Cartesian3) => axes.
 
 export type Placed = Measured & Required<Pick<Measured, "origin" | "at">>;
 
-/** Hands the shapes of the city to a worker while they are being unpacked, and what that finds out to the shader. */
+/** What a worker says to whom it was asked by. */
+type Answer<What extends string> = (FitReply | OpenReply) & { what: What };
+
+/** Hands the shapes of the city to two workers while they are being unpacked, one after the other, and what those find out to the shader. */
 class WallFitter {
+  private readonly opener = new Worker(new URL("./opening.worker.ts", import.meta.url), { type: "module" });
   private readonly worker = new Worker(new URL("./wall-fit.worker.ts", import.meta.url), { type: "module" });
-  private readonly waiting = new Map<number, (reply: FitReply) => void>();
+  private readonly waiting = new Map<number, (reply: FitReply | OpenReply) => void>();
   private readonly parts = new Map<number, Measured>();
   /** Parts and their shapes by the numbers of their points, and parts by the buffer that those went into. */
-  private readonly byPoints = new WeakMap<object, [Measured, Triangles]>();
+  private readonly byPoints = new WeakMap<object, [Measured, Triangles, at: number]>();
   private readonly byBuffer = new WeakMap<object, Measured>();
   private next = 0;
   private handed = 0;
@@ -51,31 +68,42 @@ class WallFitter {
   axes = axesAt(this.middle);
 
   constructor() {
+    const answer = (reply: (FitReply | OpenReply) & { id: number }) => {
+      this.waiting.get(reply.id)?.(reply);
+      this.waiting.delete(reply.id);
+    };
+    this.opener.onmessage = ({ data }: MessageEvent<OpenReply>) => answer(data);
     this.worker.onmessage = ({ data }: MessageEvent<FitReply>) => {
       if (data.what === "fitted") {
         this.settled = data.placed;
-        for (const { id, along } of data.parts) {
+        for (const { id, along, turns } of data.parts) {
           const part = this.parts.get(id);
           if (!part) continue;
-          part.along = along;
+          Object.assign(part, { along, turns });
           part.buffers?.[0].copyFromArrayView(along);
+          part.buffers?.[2].copyFromArrayView(turns);
         }
-      } else {
-        this.waiting.get(data.id)?.(data);
-        this.waiting.delete(data.id);
-      }
+      } else answer(data);
     };
     const { createVertexBuffer } = Buffer;
     Buffer.createVertexBuffer = (options) => {
       const buffer = createVertexBuffer.call(Buffer, options);
-      const known = options.typedArray && this.byPoints.get(options.typedArray.buffer);
-      if (known) this.follow(...known, buffer);
+      const { typedArray } = options;
+      const [part, shape, at] = (typedArray && this.byPoints.get(typedArray.buffer)) ?? [];
+      if (part && at === typedArray!.byteOffset) this.follow(part, shape!, buffer);
       return buffer;
     };
   }
 
-  private post(request: FitRequest, transfer: Transferable[] = []): void {
-    this.worker.postMessage(request, transfer);
+  private post(request: FitRequest): void {
+    this.worker.postMessage(request);
+  }
+  /** Asks a worker, and waits for what it says to that. */
+  private ask<What extends string>(worker: Worker, request: (FitRequest | OpenRequest) & { id: number }, transfer: Transferable[] = []): Promise<Answer<What>> {
+    return new Promise((resolve) => {
+      this.waiting.set(request.id, resolve as (reply: FitReply | OpenReply) => void);
+      worker.postMessage(request, transfer);
+    });
   }
 
   /** From now on, the city is one around this spot. */
@@ -84,33 +112,46 @@ class WallFitter {
     this.axes = axesAt(this.middle);
     // In the files of the city, y is up and the axes are those of the Earth.
     const [east, north, up] = this.axes.map(({ x, y, z }): P3 => [x, z, -y]);
-    this.post({ what: "enter", axes: { east, north, up } });
+    const axes = { east, north, up };
+    this.opener.postMessage({ what: "enter", axes, lon, lat } satisfies OpenRequest);
+    this.post({ what: "enter", axes });
   }
 
-  /** To be called with every model that was unpacked, before anybody else gets to see it. */
-  async measure(unpacked: Unpacked): Promise<Unpacked> {
+  /**
+   * To be called with every piece of a file that was unpacked, before anybody else gets to see it. `origin` is where in
+   * the world its file begins, `eyes` is where the player is, and `links` are the pieces that bridges lack.
+   */
+  async measure(unpacked: Unpacked, { origin, eyes, links, ...more }: Pick<Known, "roofs" | "file"> & { origin?: Cartesian3; eyes?: Cartesian3; links?: Link[] } = {}): Promise<Unpacked> {
     const { indexArray, attributeData } = unpacked;
-    const [position, normal, owner] = [attributeData.POSITION, attributeData.NORMAL, attributeData._BATCHID ?? attributeData._FEATURE_ID_0];
+    const [position, normal, paint, owner] = [attributeData.POSITION, attributeData.NORMAL, attributeData.TEXCOORD_0 ?? attributeData.COLOR_0, attributeData._BATCHID ?? attributeData._FEATURE_ID_0];
     if (!position || !indexArray || !(position.array instanceof Float32Array)) return unpacked;
     const id = this.next++;
-    const [points, normals, owners] = [position.array, normal?.array instanceof Float32Array ? normal.array : undefined, owner?.array];
-    const reply = await new Promise<FitReply>((resolve) => {
-      this.waiting.set(id, resolve);
-      const lists = [points, indexArray.typedArray, normals, owners].filter((list) => list !== undefined);
-      this.post({ what: "measure", id, points, corners: indexArray.typedArray, normals, owners }, lists.map((list) => list.buffer as ArrayBuffer));
-    });
-    if (reply.what === "fitted" || reply.what === "fronts") return unpacked;
-    // They went to the worker and back, without being copied.
+    const exact = (numbers?: { array: Numbers }) => (numbers?.array instanceof Float32Array ? numbers.array : undefined);
+    const [points, normals, paints, owners] = [position.array, exact(normal), exact(paint), owner?.array];
+    // To open houses takes more points, and those need all that the others have.
+    const known = Object.values(attributeData).every((numbers) => !numbers || numbers === owner || (exact(numbers) && [position, normal, paint].includes(numbers)));
+    const shape: Given = { points, corners: indexArray.typedArray, normals, paints, owners };
+    const place = { at: origin && known ? seenFrom(this.middle, this.axes, origin) : undefined, eyes: eyes && seenFrom(this.middle, this.axes, eyes) };
+    const opened = await this.ask<"opened">(this.opener, { what: "open", id, ...shape, ...more, ...place, bridge: !!links }, buffersOf(shape));
+    const reply = await this.ask<"measured" | "failed">(this.worker, { ...opened, what: "measure", links }, buffersOf(opened, opened.carved));
+    // They went to the workers and back, without being copied.
     position.array = reply.points;
     indexArray.typedArray = reply.corners;
     if (normal && reply.normals) normal.array = reply.normals;
+    if (paint && reply.paints) paint.array = reply.paints;
     if (owner) owner.array = reply.owners as Numbers;
     if (reply.what === "failed") return unpacked;
-    const { along, around, low, uprights, whose, plots, box, stretches, sizes } = reply;
-    const part: Measured = { id, along, around, low, uprights, whose, plots, box, stretches, sizes };
+    const { along, around, turns, low, uprights, whose, plots, box, stretches, sizes, bridge, open } = reply;
+    const part: Measured = { id, along, around, turns, low, uprights, whose, plots, box, stretches, sizes, ...bridge, ...(open && { covers: open.covers, covering: open.whose, many: reply.corners.length }) };
     this.parts.set(id, part);
-    this.byPoints.set(reply.points.buffer, [part, reply]);
+    this.byPoints.set(reply.points.buffer, [part, bridge?.rebuilt?.solid ?? reply, 0]);
     return unpacked;
+  }
+
+  /** Says that the points of a shape will come from somewhere else: a file, and how many bytes into it they begin. */
+  moved(points: ArrayBufferLike, file: ArrayBuffer, at: number): void {
+    const known = this.byPoints.get(points);
+    if (known) this.byPoints.set(file, [known[0], known[1], at]);
   }
 
   /** Forgets a part together with its shape. */
@@ -119,7 +160,7 @@ class WallFitter {
     this.byBuffer.set(buffer, part);
     const { destroy } = buffer;
     buffer.destroy = () => {
-      for (const own of part.buffers ?? []) own.destroy();
+      for (const own of [...(part.buffers ?? []), ...(part.more ?? [])]) own.destroy();
       this.parts.delete(part.id);
       this.post({ what: "forget", id: part.id });
       return destroy.call(buffer);
@@ -133,17 +174,49 @@ class WallFitter {
   }
 
   /** Gives a part of a model the numbers that the shader of the walls needs. */
-  attach(primitive: Pick<ModelPrimitive, "attributes">, context: object): void {
-    if (primitive.attributes.some(({ name }) => name === "_FIT_A")) return;
+  attach(resources: PartToDraw, primitive: ModelPrimitive, context: object): void {
     const part = this.of(primitive);
-    part && (part.buffers ??= [part.along, part.around].map((typedArray) => {
+    if (part?.many && primitive.indices) resources.count = primitive.indices.count = part.many;
+    if (primitive.attributes.some(({ name }) => name === "_FIT_A")) return;
+    part && (part.buffers ??= [part.along, part.around, part.turns].map((typedArray) => {
       const buffer = Buffer.createVertexBuffer({ context, typedArray, usage: BufferUsage.STATIC_DRAW });
       buffer.vertexArrayDestroyable = false;
       return buffer;
     }) as Measured["buffers"]);
-    ["_FIT_A", "_FIT_B"].forEach((name, i) =>
-      primitive.attributes.push({ name, type: "VEC4", componentDatatype: i ? ComponentDatatype.SHORT : ComponentDatatype.UNSIGNED_SHORT, normalized: false, count: (part?.along.length ?? 0) / 4, byteOffset: 0, buffer: part?.buffers?.[i], constant: [0, 0, 0, 0] } satisfies ModelAttribute),
+    ["_FIT_A", "_FIT_B", "_FIT_C"].forEach((name, i) =>
+      primitive.attributes.push({ name, type: "VEC4", componentDatatype: i === 1 ? ComponentDatatype.SHORT : ComponentDatatype.UNSIGNED_SHORT, normalized: false, count: (part?.along.length ?? 0) / 4, byteOffset: 0, buffer: part?.buffers?.[i], constant: [0, 0, 0, 0] } satisfies ModelAttribute),
     );
+  }
+
+  /** Draws a bridge as it was built anew, in place of what its file has. */
+  rebuild(resources: PartToDraw, primitive: ModelPrimitive, context: object): void {
+    if (!primitive.attributes.some(({ name }) => name === "_SPAN")) {
+      const part = this.of(primitive);
+      const { rebuilt } = part ?? {};
+      if (!part || !rebuilt) {
+        primitive.attributes.push({ name: "_SPAN", type: "VEC4", componentDatatype: ComponentDatatype.FLOAT, normalized: false, count: 0, constant: [0, 0, 0, 0] });
+        return;
+      }
+      const numbers = (name: string, type: string, typedArray: Float32Array, semantic?: string, setIndex?: number): ModelAttribute => {
+        const buffer = Buffer.createVertexBuffer({ context, typedArray, usage: BufferUsage.STATIC_DRAW });
+        buffer.vertexArrayDestroyable = false;
+        return { name, semantic, setIndex, type, componentDatatype: ComponentDatatype.FLOAT, normalized: false, count: rebuilt.owners.length, byteOffset: 0, buffer };
+      };
+      const owner = ModelUtility.getAttributeBySemantic(primitive, "_FEATURE_ID", 0);
+      const position = numbers("POSITION", "VEC3", rebuilt.points, "POSITION");
+      primitive.attributes = [position, numbers("NORMAL", "VEC3", rebuilt.normals, "NORMAL"), numbers("_SPAN", "VEC4", rebuilt.looks), ...(owner ? [numbers(owner.name, "SCALAR", rebuilt.owners, "_FEATURE_ID", 0)] : [])];
+      const corners = Buffer.createIndexBuffer({ context, typedArray: rebuilt.corners, usage: BufferUsage.STATIC_DRAW, indexDatatype: ComponentDatatype.UNSIGNED_INT });
+      corners.vertexArrayDestroyable = false;
+      primitive.indices = { indexDatatype: ComponentDatatype.UNSIGNED_INT, count: rebuilt.corners.length, buffer: corners };
+      // Its paint and concrete are ours, and photos would need a place on each of them.
+      const paint = primitive.material?.metallicRoughness;
+      if (paint) paint.baseColorTexture = undefined;
+      part.more = [...primitive.attributes.map(({ buffer }) => buffer!), corners];
+      part.rebuilt = undefined;
+      this.byBuffer.set(position.buffer!, part);
+    }
+    resources.indices = primitive.indices;
+    resources.count = primitive.indices!.count;
   }
 
   /** The parts of a model that were measured, and where they are. */
@@ -175,11 +248,7 @@ class WallFitter {
   async fronts(lon: number, lat: number, metres: number): Promise<Front[]> {
     const id = this.next++;
     const at = seenFrom(this.middle, this.axes, Cartesian3.fromDegrees(lon, lat));
-    const reply = await new Promise<FitReply>((resolve) => {
-      this.waiting.set(id, resolve);
-      this.post({ what: "fronts", id, at, turn: this.from(lon, lat).turn, metres });
-    });
-    return reply.what === "fronts" ? reply.fronts : [];
+    return (await this.ask<"fronts">(this.worker, { what: "fronts", id, at, turn: this.from(lon, lat).turn, metres })).fronts;
   }
 
   /** What is known about one part of a model, once it is clear where that is. */

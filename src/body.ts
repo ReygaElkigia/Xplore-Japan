@@ -9,6 +9,7 @@ import { drawOnly, joined } from "./parts";
 import { aimed, back, beside, between, blend, both, clamp, column, dot, hung, mirrored, mix, moved, placed, plus, type Pose, put, REST, turn, unit, X, Y, Z } from "./pose";
 import { OWN_LIGHT } from "./shaders";
 import { moves } from "./shadow-maps";
+import { hypot } from "./shapes";
 import { shareList } from "./shared";
 import { cross, minus } from "./shell";
 import { EYE, LOW } from "./walker";
@@ -187,7 +188,7 @@ export class Body {
     gait.feet.forEach((foot, i) => {
       if (foot.step !== undefined) return;
       const [hx, hy] = hipOf(foot.side);
-      const flat = Math.hypot(ankles[i][0] - hx, ankles[i][1] - hy);
+      const flat = hypot(ankles[i][0] - hx, ankles[i][1] - hy);
       if (flat < long) high = Math.min(high, ankles[i][2] + Math.sqrt(long * long - flat * flat));
     });
     this.high += (Math.max(0.6 - me.low, high) - this.high) * Math.min(1, dt * 20);
@@ -245,7 +246,7 @@ export class Body {
     const rest = (joint: P3) => (foot.side < 0 ? joint : onLeft(joint));
     const hip = moved(pelvis, rest(JOINTS.hip));
     let way = minus(ankle, hip);
-    const far = clamp(Math.hypot(...way), 0.12, (THIGH + SHIN) * 0.9995);
+    const far = clamp(hypot(...way), 0.12, (THIGH + SHIN) * 0.9995);
     way = unit(way);
     ankle = [hip[0] + way[0] * far, hip[1] + way[1] * far, hip[2] + way[2] * far];
     // The knee goes to where hips and toes point.
@@ -309,7 +310,7 @@ export class Body {
     let hand = blend(arm.hand, both(both(eyes, thing), inHand), share);
     const from = moved(arm.upper, shoulder);
     const wanted = minus(moved(hand, wrist), from);
-    const far = clamp(Math.hypot(...wanted), 0.14, (UPPER + LOWER) * 0.997);
+    const far = clamp(hypot(...wanted), 0.14, (UPPER + LOWER) * 0.997);
     const way = unit(wanted);
     const to = plus(from, way, far);
     hand = put(hand, plus(column(hand, 3), minus(to, moved(hand, wrist))));
@@ -351,7 +352,7 @@ export class Body {
           const straight = minus(joints[k + 1], joints[k]);
           const { ways, nail } = grip.hold;
           const held = aimed(handToBody(joints[k]), wayToBody(unit(straight)), wayToBody(up), handToBody(at), wayToBody(ways[k]), wayToBody(nail));
-          at = plus(at, ways[k], Math.hypot(...straight));
+          at = plus(at, ways[k], hypot(...straight));
           show(Bone.finger + k, blend(bone, held, share));
         } else show(Bone.finger + i * 3 + k, bone);
       }

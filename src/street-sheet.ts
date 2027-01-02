@@ -1,11 +1,12 @@
 import type { Region } from "./mesh";
+import { MINCHO } from "./typefaces";
 
 /**
  * The lower part of the sheet in signs.ts: road signs, plates, leaves, twigs and other things
  * that are cut out of the picture, so its background is clear. Signs show the shapes and colours
  * of official Japanese ones; words are general, so no plate or advertisement belongs to anyone.
  */
-export const SHEET = { width: 2048, height: 4096, top: 2048 };
+export const SHEET = { width: 2048, height: 3648, top: 2048 };
 
 /** Part of this lower part, in pixels from its top left corner. */
 const area = (x: number, y: number, w: number, h: number): Region => [(x + 1) / SHEET.width, 1 - (SHEET.top + y + h - 1) / SHEET.height, (x + w - 1) / SHEET.width, 1 - (SHEET.top + y + 1) / SHEET.height];
@@ -34,11 +35,12 @@ export const SIGNS = {
   address: area(1280, 256, 128, 256),
   number: area(1408, 256, 128, 256),
   poleAds: [0, 1, 2, 3].map((i) => area(1536 + i * 128, 256, 128, 256)),
-  /** Notices, and large advertisements for shelters. Those are painted in billboards.ts. */
-  posters: [0, 1, 2, 3].map((i) => area(1536 + i * 128, 832, 128, 192)),
-  ads: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => area(i * 256, 1536, 256, 512)),
+  notices: [0, 1, 2].map((i) => area(1664 + i * 128, 832, 128, 192)),
   bicycle: area(1536, 512, 512, 320),
 } as const;
+/** Boards of wood over the doors of places to eat in old towns, four times as wide as high. What they serve is common, and their names are made up. */
+const NAMES = ["旬菜 松の家", "手打そば 竹の庵", "うなぎ 川風", "豆腐料理 花水木", "天ぷら 月見草", "鮨 青海波", "小料理 ほたる", "酒と肴 雪あかり"];
+export const NAME_BOARDS = NAMES.map((_, i) => area(i * 256, 1536, 256, 64));
 /** Handfuls of leaves. In spring, the shader shows the blossom beside the leaves instead. */
 export const LEAF = area(0, 512, 512, 512);
 export const TWIGS = area(1024, 512, 512, 512);
@@ -321,26 +323,12 @@ export function paintStreetSheet(c: Draw, gothic: string): void {
       write(small, 64, 236, 21, ground, 118, 800);
     }),
   );
-  ([["ようこそ", "わが街へ", "#17265c", "#ffd23f"], ["売地", "お問い合わせ", "#f3f3ef", "#c3191f"], ["駐車禁止", "ご協力ください", "#ffd21f", "#1d1b1a"], ["防犯カメラ", "作動中", "#c3191f", "#f3f3ef"]] as const).forEach(([word, small, ground, ink], i) =>
-    at(1536 + i * 128, 832, () => {
+  ([["売地", "お問い合わせ", "#f3f3ef", "#c3191f"], ["駐車禁止", "ご協力ください", "#ffd21f", "#1d1b1a"], ["防犯カメラ", "作動中", "#c3191f", "#f3f3ef"]] as const).forEach(([word, small, ground, ink], i) =>
+    at(1664 + i * 128, 832, () => {
       c.fillStyle = ground;
       c.fillRect(3, 3, 122, 186);
-      if (i === 0) {
-        const r = random(3);
-        for (let k = 0; k < 7; k++) {
-          const [x, y, s, hue] = [20 + r() * 88, 90 + r() * 80, 10 + r() * 16, Math.floor(r() * 360)];
-          c.strokeStyle = `hsl(${hue} 90% 66%)`;
-          c.lineWidth = 2;
-          for (let a = 0; a < 14; a++) {
-            c.beginPath();
-            c.moveTo(x + Math.cos((a * TAU) / 14) * s * 0.3, y + Math.sin((a * TAU) / 14) * s * 0.3);
-            c.lineTo(x + Math.cos((a * TAU) / 14) * s, y + Math.sin((a * TAU) / 14) * s);
-            c.stroke();
-          }
-        }
-      }
-      write(word, 64, i ? 74 : 40, 118 / Math.max(3, word.length), ink, 116);
-      write(small, 64, i ? 142 : 72, 17, ink, 112, 700);
+      write(word, 64, 74, 118 / Math.max(3, word.length), ink, 116);
+      write(small, 64, 142, 17, ink, 112, 700);
     }),
   );
 
@@ -508,7 +496,9 @@ export function paintStreetSheet(c: Draw, gothic: string): void {
     c.stroke();
   });
   // ---- Wooden boards with white letters
-  for (const [x, y, w, h, back, edge] of [[768, 384, 256, 128, "#4a2d1c", "#8a6238"], [1024, 384, 256, 64, "#5b3419", "#c79a5b"], [1024, 448, 128, 64, "#33463a", "#b9a27a"], [1152, 448, 128, 64, "#5b3419", "#c79a5b"]] as const)
+  const woods = [["#3a2416", "#6b4a2c", "#eadcc0"], ["#241a15", "#7d5a33", "#dcb765"], ["#b08a5c", "#7a5934", "#241811"], ["#57321b", "#8c6239", "#f0e4c8"]] as const;
+  const named = NAMES.map((_, i) => [i * 256, 1536, 256, 64, woods[i % 4][0], woods[i % 4][1]] as const);
+  for (const [x, y, w, h, back, edge] of [[768, 384, 256, 128, "#4a2d1c", "#8a6238"], [1024, 384, 256, 64, "#5b3419", "#c79a5b"], [1024, 448, 128, 64, "#33463a", "#b9a27a"], [1152, 448, 128, 64, "#5b3419", "#c79a5b"], ...named] as const)
     at(x, y, () => {
       c.fillStyle = back;
       c.fillRect(0, 0, w, h);
@@ -521,6 +511,18 @@ export function paintStreetSheet(c: Draw, gothic: string): void {
       c.lineWidth = 4;
       c.strokeRect(6, 6, w - 12, h - 12);
     });
+  NAMES.forEach((name, i) =>
+    at(i * 256, 1536, () => {
+      // A shadow in the letters, as they are cut into the wood.
+      for (const [down, color] of [[-1.4, "rgba(0,0,0,.5)"], [0, woods[i % 4][2]]] as const) {
+        c.fillStyle = color;
+        c.font = `700 ${Math.min(40, 268 / name.length)}px ${MINCHO}`;
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        c.fillText(name, 128, 34 + down, 232);
+      }
+    }),
+  );
   at(896, 384, () => {
     write("富士山 五合目", 0, 42, 38, "#f6ecd6", 226);
     write("標高 二三〇五米", 0, 77, 20, "#f2cf7a", 200);

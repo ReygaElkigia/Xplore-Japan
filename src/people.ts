@@ -2,6 +2,7 @@ import { FACE_ROWS, faceAt, faceWays, headAt, onPicture } from "./face";
 import type { P2, P3 } from "./mesh";
 import { type Random, randomFrom } from "./pen";
 import { AROUND, type Bag, BAGS, type Face, type FaceKind, FACES, HAIR, HAND, type Leg, LEGS, LOCK, LOCKS, PLAIN, type Shoe, SHOES, type Skirt, SKIRTS, type Sleeve, SLEEVES, type Top, TOPS, UMBRELLA } from "./people-sheet";
+import { hypot } from "./shapes";
 import type { Piece, Sheet } from "./sheet";
 import { cross, type Look, minus, type Shell } from "./shell";
 
@@ -371,7 +372,7 @@ export class Tailor {
   private along(rows: P3[][], piece: Piece, half: number, high: (row: number) => number): (row: number, k: number) => P2 {
     const far = rows.map((row) => {
       let sum = 0;
-      return row.map((p, k) => (sum += k ? Math.hypot(p[0] - row[k - 1][0], p[1] - row[k - 1][1]) : 0));
+      return row.map((p, k) => (sum += k ? hypot(p[0] - row[k - 1][0], p[1] - row[k - 1][1]) : 0));
     });
     return (i, k) => this.spot(piece, half * (1 - (2 * far[i][k]) / (far[i].at(-1)! || 1)), high(i));
   }
@@ -635,7 +636,7 @@ export class Tailor {
       const cell = (Math.floor(r() * 4) + 0.5) * LOCK.wide;
       const rows = middle.map((p, i): P3[] => {
         const d = minus(left[i], p);
-        const half = (wide / 2 / (Math.hypot(...d) || 1)) * Math.min(1, 0.25 + Math.hypot(p[0] + 0.6, p[1]) / 6);
+        const half = (wide / 2 / (hypot(...d) || 1)) * Math.min(1, 0.25 + hypot(p[0] + 0.6, p[1]) / 6);
         return [1, 0, -1].map((side) => p.map((v, k) => v + side * d[k] * half) as P3);
       });
       shell.skin(rows, (i, k) => this.spot(LOCKS, cell + (1 - k) * (LOCK.wide / 2 - 0.25), (LOCK.long - 0.4) * (i / (rows.length - 1)) + 0.2), look);
@@ -743,7 +744,7 @@ export class Tailor {
         const way = minus(line[Math.min(line.length - 1, i + 1)], line[Math.max(0, i - 1)]);
         const away = cross(minus(on(z, a * DEG + 0.06, 0.75), on(z, a * DEG - 0.06, 0.75)), minus(on(z + 0.8, a * DEG, 0.75), on(z - 0.8, a * DEG, 0.75)));
         const side = cross(way, away);
-        const l = Math.hypot(...side) || 1;
+        const l = hypot(...side) || 1;
         return [1, -1].map((s) => p.map((v, k) => v + (s * side[k] * wide) / 2 / l) as P3);
       });
       this.shell.skin(rows, () => this.spot(PLAIN, 4, 4), look);

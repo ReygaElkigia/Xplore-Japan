@@ -1,5 +1,5 @@
-import { latOf, lonOf, MAP, type MapTile, mapTile, metresPerUnit, type Point, xOf, yOf } from "./map-data";
-import { inside, widthOf } from "./shapes";
+import { latOf, lonOf, MAP, type MapTile, mapTile, metresPerUnit, type Point, type Road, xOf, yOf } from "./map-data";
+import { boxOf, hypot, inside, widthOf } from "./shapes";
 
 /** A river, canal, moat, pond or drain on the map. */
 export interface Water {
@@ -46,10 +46,33 @@ export async function nearestWater(lon: number, lat: number, reach: number): Pro
             const [dx, dy] = [bx - ax, by - ay];
             const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
             const [u, v] = [ax + dx * t, ay + dy * t];
-            const far = Math.hypot(u - x, v - y);
+            const far = hypot(u - x, v - y);
             if (far < least) [least, found] = [far, { lon: lonOf(u), lat: latOf(v), wide: water.wide }];
           }
       }
+  return found;
+}
+
+const dams = new WeakMap<Road[], Road[]>();
+/** The ways of a map tile that cross the water without a bridge, as on a dam. Those that lead up to a bridge of ours may go a little beyond the shore. */
+export function damsOf(tile: Pick<MapTile, "roads" | "water">, tx: number, ty: number): Road[] {
+  let found = dams.get(tile.roads);
+  if (!found) {
+    const metre = 1 / metresPerUnit(ty + 0.5);
+    const waters = watersOf(tile, tx, ty).filter((water) => !isDrain(water)).map((water) => ({ water, box: boxOf(water.rings[0]) }));
+    const heads = tile.roads.flatMap(({ deck, points }) => (deck ? [points[0], points.at(-1)!] : []));
+    const isWet = (x: number, y: number) =>
+      waters.some(({ water, box: [west, south, east, north] }) => x > west && y > south && x < east && y < north && covers(water, x, y)) && !heads.some(([u, v]) => hypot(u - x, v - y) < 6 * metre);
+    const crosses = ({ points }: Road) =>
+      points.some(([bx, by], i) => {
+        if (!i) return false;
+        const [ax, ay] = points[i - 1];
+        const steps = Math.ceil(hypot(bx - ax, by - ay) / metre) || 1;
+        for (let k = 0; k <= steps; k++) if (isWet(ax + ((bx - ax) * k) / steps, ay + ((by - ay) * k) / steps)) return true;
+        return false;
+      });
+    dams.set(tile.roads, (found = waters.length ? tile.roads.filter((road) => !road.deck && crosses(road)) : []));
+  }
   return found;
 }
 

@@ -4,6 +4,7 @@ import { drawOnly, joined, type View } from "./parts";
 import { OWN_LIGHT } from "./shaders";
 import { shared } from "./shared";
 import { moves } from "./shadow-maps";
+import { hypot } from "./shapes";
 import type { Shell } from "./shell";
 
 /** Metres to the edge of what can move around, and how far the player walks before that follows. */
@@ -127,7 +128,7 @@ export class Movers {
   /** To be called before `put` in every frame. Numbers near zero are exact, so places count from near the player. */
   follow({ x, y, z }: { x: number; y: number; z: number }): void {
     const { models, from, home } = this;
-    if (!models.length || Math.hypot(x - from.x, y - from.y) < STEP * 1.5) return;
+    if (!models.length || hypot(x - from.x, y - from.y) < STEP * 1.5) return;
     Cartesian3.fromElements(Math.round(x / STEP) * STEP, Math.round(y / STEP) * STEP, Math.round(z / 8) * 8, from);
     for (const model of models) Matrix4.multiplyByTranslation(home, from, model.modelMatrix);
   }

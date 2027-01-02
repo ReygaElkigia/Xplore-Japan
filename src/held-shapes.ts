@@ -1,5 +1,6 @@
 import { LABELS, type Label } from "./labels";
 import { Mesh, type P2, type P3, type Paint } from "./mesh";
+import { hypot } from "./shapes";
 import { cross, minus } from "./shell";
 
 /** What the things in the hand are made of. The numbers are read by the shader in held-shader.ts. */
@@ -29,7 +30,7 @@ function skin(m: Mesh, color: Paint, rows: P3[][], { closed = false, spot, extra
   const out = (i: number, k: number): P3 => {
     const n = cross(minus(at(i, k + 1), at(i, k - 1)), minus(at(i + 1, k), at(i - 1, k)));
     // At a tip, all spots of the row are the same one.
-    return Math.hypot(...n) > 1e-12 ? n : cross(minus(at(i ? i - 1 : 1, k + 1), at(i ? i - 1 : 1, k - 1)), minus(at(i + 1, k), at(i - 1, k)));
+    return hypot(...n) > 1e-12 ? n : cross(minus(at(i ? i - 1 : 1, k + 1), at(i ? i - 1 : 1, k - 1)), minus(at(i + 1, k), at(i - 1, k)));
   };
   for (let i = 1; i < rows.length; i++)
     for (let k = 0; k < wide - (closed ? 0 : 1); k++)
@@ -71,7 +72,7 @@ function rounded(corners: P2[], r: number, steps = 5): P2[] {
   return corners.flatMap((at, i) => {
     const [a, b] = [corners.at(i - 1)!, corners[(i + 1) % corners.length]];
     const way = ([x, y]: P2): P2 => {
-      const l = Math.hypot(x - at[0], y - at[1]);
+      const l = hypot(x - at[0], y - at[1]);
       return [(x - at[0]) / l, (y - at[1]) / l];
     };
     const [u, v] = [way(a), way(b)];

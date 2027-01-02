@@ -1,3 +1,4 @@
+import { hypot } from "./shapes";
 
 const part = (id: string) => document.getElementById(id)!;
 /** Pixels for each degree, see #compass in style.css. */
@@ -42,7 +43,7 @@ export class Compass {
     if (!goal) return;
     const aside = wrap((Math.atan2(goal.x, goal.y) * 180) / Math.PI - heading);
     this.goal.style.transform = `translateX(${Math.max(-SIDE, Math.min(SIDE, aside)) * WIDE}px)`;
-    this.goal.lastElementChild!.textContent = `${Math.max(1, Math.round(Math.hypot(goal.x, goal.y)))} m`;
+    this.goal.lastElementChild!.textContent = `${Math.max(1, Math.round(hypot(goal.x, goal.y)))} m`;
   }
   private move(at: number): void {
     this.tape.style.transform = `translateX(${(-at * WIDE).toFixed(1)}px)`;

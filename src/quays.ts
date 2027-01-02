@@ -1,6 +1,6 @@
 import type { Point } from "./map-data";
 import { type Mesh, type P2, type P3, type Paint, Stuff } from "./mesh";
-import { inside, nearestOn } from "./shapes";
+import { hypot, inside, nearestOn } from "./shapes";
 import { bench, gardenLamp } from "./street-details";
 import { isDeep, LEDGE, SLOPE, type Water } from "./waters";
 
@@ -33,6 +33,8 @@ export interface Quay {
 interface Way {
   line: P2[];
   width: number;
+  /** Whether an end lies at narrower ones, which go on along the shore. */
+  met: [boolean, boolean];
   /** Nobody drives there. */
   walked: boolean;
   /** Passes over the shore on a bridge of ours. */
@@ -76,10 +78,10 @@ export function quaysOf(waters: Water[], local: (p: Point) => P2, ways: Way[], h
     const rings = water.rings.map((ring) => ring.map(local));
     const wet = ([x, y]: P2) => rings.reduce((odd, ring) => (inside(ring, x, y) ? !odd : odd), false);
     for (const shore of water.shore) {
-      let line = shore.map(local).filter(([x, y], i, all) => !i || i === all.length - 1 || Math.hypot(x - all[i - 1][0], y - all[i - 1][1]) > 0.8);
+      let line = shore.map(local).filter(([x, y], i, all) => !i || i === all.length - 1 || hypot(x - all[i - 1][0], y - all[i - 1][1]) > 0.8);
       if (!line.some((p) => isHere(p)) && !line.some((p, i) => i && isHere(mix(line[i - 1], p, 0.5)))) continue;
       // The land is on the left.
-      const longest = line.slice(1).map((b, i) => Math.hypot(b[0] - line[i][0], b[1] - line[i][1]));
+      const longest = line.slice(1).map((b, i) => hypot(b[0] - line[i][0], b[1] - line[i][1]));
       const k = longest.indexOf(Math.max(...longest));
       if (!(longest[k] > 0.3)) continue;
       const [a, b] = [line[k], line[k + 1]];
@@ -88,22 +90,22 @@ export function quaysOf(waters: Water[], local: (p: Point) => P2, ways: Way[], h
 
       const spots: P2[] = [line[0]];
       for (let i = 1; i < line.length; i++) {
-        const parts = Math.max(1, Math.ceil(Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]) / STEP));
+        const parts = Math.max(1, Math.ceil(hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]) / STEP));
         for (let n = 1; n <= parts; n++) spots.push(mix(line[i - 1], line[i], n / parts));
       }
-      const closed = Math.hypot(spots[0][0] - spots.at(-1)![0], spots[0][1] - spots.at(-1)![1]) < 0.01;
+      const closed = hypot(spots[0][0] - spots.at(-1)![0], spots[0][1] - spots.at(-1)![1]) < 0.01;
       const left = (i: number): P2 | undefined => {
         const [p, q] = [spots[i], spots[i + 1]];
         if (!p || !q) return undefined;
-        const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+        const l = hypot(q[0] - p[0], q[1] - p[1]) || 1;
         return [-(q[1] - p[1]) / l, (q[0] - p[0]) / l];
       };
       /** Where a street that has no bridge goes out onto the water, as on a dam. */
-      const dams = ways.flatMap((way) => (way.over ? [] : meets(way.line, line).map((at) => ({ way, at })))).filter(({ at: [x, y] }) => !heads.some((p) => Math.hypot(p[0] - x, p[1] - y) < 5));
+      const dams = ways.flatMap((way) => (way.over ? [] : meets(way.line, line).map((at) => ({ way, at })))).filter(({ at: [x, y] }) => !heads.some((p) => hypot(p[0] - x, p[1] - y) < 5));
       let s = 0;
       const crossed: boolean[] = [];
       const stops = spots.map((at, i): Stop => {
-        if (i) s += Math.hypot(at[0] - spots[i - 1][0], at[1] - spots[i - 1][1]);
+        if (i) s += hypot(at[0] - spots[i - 1][0], at[1] - spots[i - 1][1]);
         const before = left(i - 1) ?? (closed ? left(spots.length - 2) : undefined) ?? left(i)!;
         const after = left(i) ?? (closed ? left(0) : undefined) ?? before;
         const sum: P2 = [before[0] + after[0], before[1] + after[1]];
@@ -115,11 +117,11 @@ export function quaysOf(waters: Water[], local: (p: Point) => P2, ways: Way[], h
           const { far, to } = nearestOn(way.line, ...at);
           const edge = far - way.width / 2;
           if (edge > WALK + 0.2) continue;
-          if (way.over || heads.some((p) => Math.hypot(p[0] - to[0], p[1] - to[1]) < 0.3)) {
+          if (way.over || heads.some((p) => hypot(p[0] - to[0], p[1] - to[1]) < 0.3)) {
             if (edge < 0.7) below = true;
-          } else if (edge < 0.5 && dams.some((dam) => dam.way === way && Math.hypot(dam.at[0] - at[0], dam.at[1] - at[1]) < way.width * 1.5 + 2)) crossed[i] = true;
+          } else if (edge < 0.5 && dams.some((dam) => dam.way === way && hypot(dam.at[0] - at[0], dam.at[1] - at[1]) < way.width * 1.5 + 2)) crossed[i] = true;
           // Cars leave less room. Paths along the shore are part of the walk.
-          else if (!way.walked) room = Math.min(room, edge - 0.1);
+          else if (!way.walked && ![way.line[0], way.line.at(-1)!].some((p, end) => way.met[end] && hypot(p[0] - to[0], p[1] - to[1]) < 0.01)) room = Math.min(room, edge - 0.1);
         }
         for (const house of houses) {
           const [x, y] = house[0];

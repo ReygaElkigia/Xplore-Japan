@@ -4,6 +4,7 @@ import { randomAt, walkOf } from "./avenue";
 import { beside, Carpet, Floor, KERB, type Look, type OnRoad, PAVEMENT, type Spot, spotsAlong, STONE } from "./carpet";
 import { streetAt } from "./decks";
 import { groundAt } from "./relief";
+import { hypot } from "./shapes";
 import type { Furnished } from "./street-plan";
 import { type Painted, paintedNear } from "./survey";
 
@@ -27,7 +28,7 @@ export async function pave(px: number, py: number): Promise<Paved | null> {
   const local = ([x, y]: Point): P2 => [(lonOf(x) - lon) * perLon, (latOf(y) - lat) * perLat];
   const half = local([west + size, north + size / 2])[0];
   // Temples have floors of their own, see `stones`.
-  const floors = stones.map(({ corners }) => corners.map(local)).filter((ring) => ring.some(([x, y]) => Math.hypot(x, y) < 600));
+  const floors = stones.map(({ corners }) => corners.map(local)).filter((ring) => ring.some(([x, y]) => hypot(x, y) < 600));
   const inside = ([x, y]: P2) => x >= -half && x < half && y >= -half && y < half && !floors.some((ring) => contains(ring, [x, y]));
   const carpet = new Carpet();
   const survey = new Survey(await paintedNear(lon, lat, half * 1.42 + 60).catch(() => []), (p) => [(p[0] - lon) * perLon, (p[1] - lat) * perLat], half + 60);
@@ -123,7 +124,7 @@ export async function pave(px: number, py: number): Promise<Paved | null> {
   if (!carpet.corners.length) return null;
   const [height] = await streetAt(Float64Array.of(lon, lat));
   if (Number.isNaN(height)) return null;
-  const inDegrees = (at: number[]) => Float64Array.from(at, (v, i) => (i % 2 ? lat + v / perLat : lon + v / perLon));
+  const inDegrees = (at: number[]) => new Float64Array(at).map((v, i) => (i % 2 ? lat + v / perLat : lon + v / perLon));
   const heights = await carpet.fit((at, lies) => streetAt(inDegrees(at), (i) => lies[i]));
   const [streets, ground] = await Promise.all([true, false].map((all) => groundAt(inDegrees(carpet.at), all)));
   return { file: carpet.toFile(heights, height), raised: carpet.raised || streets.some((h, i) => h > ground[i] + 0.04), lon, lat, height };
@@ -141,7 +142,7 @@ class Survey {
       for (let i = 0; i < c.length; i += 3)
         for (const k of [0, 1, 2]) {
           const [[ax, ay], [bx, by]] = [points[c[i + k]], points[c[i + ((k + 1) % 3)]]];
-          const n = Math.ceil(Math.hypot(bx - ax, by - ay));
+          const n = Math.ceil(hypot(bx - ax, by - ay));
           for (let j = 0; j <= n; j++) this.marked.add(this.cell(ax + ((bx - ax) * j) / (n || 1), ay + ((by - ay) * j) / (n || 1)));
         }
   }
@@ -214,7 +215,7 @@ function promenade(carpet: Carpet, inside: (p: P2) => boolean, road: Road, line:
       return Array.from({ length: 5 }, (_, i) => beside(spot, (i / 2 - 1) * w));
     };
     if (!inside(across(0)[2])) continue;
-    const along = (p: P2): P2 => [Math.hypot(p[0] - across(0)[0][0], p[1] - across(0)[0][1]), 0];
+    const along = (p: P2): P2 => [hypot(p[0] - across(0)[0][0], p[1] - across(0)[0][1]), 0];
     carpet.between(across(0), across(0.02), kerb, () => [-0.05, PAVEMENT + 0.012], along);
     carpet.between(across(0.02), across(STONE), { ...kerb, half: 0 }, () => [PAVEMENT + 0.012, PAVEMENT + 0.012], along);
   }
@@ -264,11 +265,11 @@ function joint(road: Road, line: P2[], end: 0 | 1): P2 | undefined {
   const next = road.on[end];
   if (next === undefined) return;
   const [a, b] = end ? line.slice(-2) : line;
-  const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  const l = hypot(b[0] - a[0], b[1] - a[1]) || 1;
   const own: P2 = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
   const sign = end ? 1 : -1;
   const left: P2 = [-own[1] - sign * Math.sin(next), own[0] + sign * Math.cos(next)];
-  const wide = Math.hypot(...left);
+  const wide = hypot(...left);
   if (wide < 0.9) return;
   const reach = Math.min(1.5, 1 / Math.max(0.3, (left[1] * own[0] - left[0] * own[1]) / wide)) / wide;
   return [left[0] * reach, left[1] * reach];
@@ -364,7 +365,7 @@ function meet(a: Mouth, sa: number, b: Mouth, sb: number): P2 {
   if (Math.abs(det) < 0.18) return half;
   const t = ((q[0] - p[0]) * b.out[1] - (q[1] - p[1]) * b.out[0]) / det;
   const x: P2 = [p[0] + a.out[0] * t, p[1] + a.out[1] * t];
-  return t > 0 || Math.hypot(x[0] - half[0], x[1] - half[1]) > 30 ? half : x;
+  return t > 0 || hypot(x[0] - half[0], x[1] - half[1]) > 30 ? half : x;
 }
 /** Pieces of the round kerb between two roads. */
 const ROUND = 8;
@@ -401,12 +402,12 @@ function corners(carpet: Carpet, middle: P2, arms: Arm[], local: (p: Point) => P
     });
     const back = kerb.map((p, k): P2 => {
       const [dx, dy] = [behind[k][0] - p[0], behind[k][1] - p[1]];
-      const l = Math.hypot(dx, dy) || 1;
+      const l = hypot(dx, dy) || 1;
       const reach = Math.min(STONE, l);
       return [p[0] + (dx / l) * reach, p[1] + (dy / l) * reach];
     });
     let walked = 0;
-    const along = new Map(kerb.map((p, k) => [p, (walked += k ? Math.hypot(p[0] - kerb[k - 1][0], p[1] - kerb[k - 1][1]) : 0)]));
+    const along = new Map(kerb.map((p, k) => [p, (walked += k ? hypot(p[0] - kerb[k - 1][0], p[1] - kerb[k - 1][1]) : 0)]));
     const length = walked;
     const high = (k: number) => {
       const s = along.get(kerb[k])!;

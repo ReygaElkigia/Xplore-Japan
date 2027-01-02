@@ -1,4 +1,5 @@
 import { Mesh, type P2, type P3, type Paint, type Region, Stuff } from "./mesh";
+import { hypot } from "./shapes";
 import { PICTURE, SIGNS } from "./temple-paint";
 
 /**
@@ -108,13 +109,13 @@ export function roof(m: Mesh, { w, d, z, rise, hip, lift, walls, scale, tiles = 
     let walked = 0;
     for (let i = 1; i < points.length; i++) {
       const [a, b] = [points[i - 1], points[i]];
-      const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const l = hypot(b[0] - a[0], b[1] - a[1]);
       const at = (p: P2, below: number): P3 => on(p[0], p[1], 0, below);
       m.quad({ ...tiles, stuff: Stuff.TileEnds }, [at(a, 0.24), at(b, 0.24), at(b, -0.02), at(a, -0.02)], [[walked, 0], [walked + l, 0], [walked + l, 0.26], [walked, 0.26]]);
       m.quad(trim.edge, [at(a, thick), at(b, thick), at(b, 0.24), at(a, 0.24)]);
       if (hip > 0) {
         const [c, e] = [inner(a), inner(b)];
-        const deep = Math.hypot(a[0] - c[0], a[1] - c[1]);
+        const deep = hypot(a[0] - c[0], a[1] - c[1]);
         const under = (p: P2): P3 => [p[0], p[1], z - thick + 0.05 * deep];
         m.quad(trim.under, [at(a, thick), at(b, thick), under(e), under(c)], [[walked, 0], [walked + l, 0], [walked + l, deep], [walked, deep]]);
       }
@@ -262,7 +263,7 @@ function railing(m: Mesh, points: P2[], z: number, height = 1): void {
   for (let i = 1; i < points.length; i++) {
     const [[ax, ay], [bx, by]] = [points[i - 1], points[i]];
     for (const [h, t] of [[0.12, 0.1], [0.52, 0.08], [0.9, 0.12]]) m.beam(RED, [[ax, ay, z + h * height], [bx, by, z + h * height]], t, t);
-    const parts = Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / 2.2));
+    const parts = Math.max(1, Math.round(hypot(bx - ax, by - ay) / 2.2));
     for (const s of spread(0, 1, parts)) {
       const [x, y] = [ax + (bx - ax) * s, ay + (by - ay) * s];
       m.box(RED, x - 0.08, y - 0.08, z, x + 0.08, y + 0.08, z + height * 1.05);
